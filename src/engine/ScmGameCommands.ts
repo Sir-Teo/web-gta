@@ -32,6 +32,11 @@ export type ScmCommandHandler=(thread:ScmThread,p:ScmParameter[],i:ScmInstructio
  * command to the retail executable; the port then follows the underlying
  * engine routine or the static field the command is documented to set. */
 
+function changeRelationship(t:ScmThread,p:ScmParameter[],i:ScmInstruction,set:boolean){
+ const id=t.readInt(p[0]),from=t.readInt(p[1]),to=t.readInt(p[2]);
+ if(set)world(t,i,'setRelationship')(id,from,to);else world(t,i,'clearRelationship')(id,from,to);
+ t.host?.game?.recordPedRelationship(id,from,to,set);
+}
 function game(thread:ScmThread,i:ScmInstruction){
  const state=thread.host?.game;if(!state)throw new UnsupportedScmCommand(i.offset,i.opcode&0x7fff,i.name,'no game state');return state;
 }
@@ -455,7 +460,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_CAMERA_BEHIND_PLAYER:(t,_p,i)=>{world(t,i,'setCameraBehindPlayer')();},
  SET_CHAR_HEADING:(t,p,i)=>{world(t,i,'setCharHeading')(t.readInt(p[0]),t.readFloat(p[1]));},
  /** Handler unreversed. */
- SET_RELATIONSHIP:(t,p,i)=>{world(t,i,'setRelationship')(t.readInt(p[0]),t.readInt(p[1]),t.readInt(p[2]));},
+ SET_RELATIONSHIP:(t,p,i)=>{changeRelationship(t,p,i,true);},
  /** Handler unreversed. */
  SET_LA_RIOTS:(t,p,i)=>{world(t,i,'setLaRiots')(bool(t,p[0]));},
  /* SET_PLAYER_CONTROL is MakePlayerSafe with the state inverted, and that routine sets the pad's own safe
@@ -2795,7 +2800,7 @@ const handlers:Record<string,ScmCommandHandler>={
  IS_PLAYER_PERFORMING_STOPPIE:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isPlayerPerformingStoppie')(t.readInt(p[0])),negated(i));},
  // GetPedTypeAcquaintances(id, type) & GetPedFlag(other).
  IS_RELATIONSHIP_SET:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isRelationshipSet')(t.readInt(p[0]),t.readInt(p[1]),t.readInt(p[2])),negated(i));},
- CLEAR_RELATIONSHIP:(t,p,i)=>{world(t,i,'clearRelationship')(t.readInt(p[0]),t.readInt(p[1]),t.readInt(p[2]));},
+ CLEAR_RELATIONSHIP:(t,p,i)=>{changeRelationship(t,p,i,false);},
  GET_CLOSEST_STEALABLE_OBJECT:(t,p,i)=>{t.writeInt(p[4],world(t,i,'getClosestStealableObject')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3])));},
  // iOS 0x1002079c8 stores the operand in the byte DoVehicleLights reads first.
  FORCE_ALL_VEHICLE_LIGHTS_OFF:(t,p,i)=>{game(t,i).forceAllVehicleLightsOff=bool(t,p[0]);},

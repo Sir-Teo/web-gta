@@ -1,3 +1,4 @@
+import {capturePedRelationships,restorePedRelationships,validPedRelationships} from './relationshipCheckpoint';
 import {STAT_CITY_UNLOCKED,STAT_MISSION_ATTEMPTS,STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../engine/ScmGameState';
 import {BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BLIPONLY,BLIP_DISPLAY_BOTH} from '../engine/ScmRadar';
 import type {ScmRuntime} from '../engine/ScmRuntime';
@@ -39,6 +40,7 @@ export interface IntroCheckpoint {
  stage?:1|2|3|4|5|6|7|8|9|10|11|12|13|14;
  attempts?:number;
  lastPassed?:string;
+ pedRelationships?:ReturnType<typeof capturePedRelationships>;
  nodeSwitches?:ReturnType<typeof readPathSwitches>;
  parked?:ReturnType<typeof parkedSwitches>;
  phoneTimerAge?:number;
@@ -175,6 +177,8 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
    saved.denise={rating,progress,carHelp:carHelp===true};
   }
  }
+ const {pedRelationships}=value as Partial<IntroCheckpoint>;
+ if(validPedRelationships(pedRelationships))saved.pedRelationships=structuredClone(pedRelationships);
  const nodeSwitches=readPathSwitches((value as Partial<IntroCheckpoint>).nodeSwitches);
  if(nodeSwitches)saved.nodeSwitches=nodeSwitches;
  const parked=readParkedSwitches((value as Partial<IntroCheckpoint>).parked);
@@ -228,7 +232,7 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  const flags:OpeningFlag[]=flagNames.filter(key=>g.getInt32(OPENING_FLAGS[key],true)===1);
  // CRASH_1 sets one pending event bit. Other events share this word.
  if(g.getUint32(1624,true)&1)flags.push('denisePending');
- return readIntroCheckpoint({flags,nodeSwitches:compactPathSwitches(runtime),parked:parkedSwitches(runtime.game.carGenerators,nowMs),
+ return readIntroCheckpoint({flags,pedRelationships:capturePedRelationships(runtime),nodeSwitches:compactPathSwitches(runtime),parked:parkedSwitches(runtime.game.carGenerators,nowMs),
   phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
   missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
   swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
@@ -399,6 +403,7 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  clear(439);clear(1717);
  const save=radar.setShortRangeCoordBlip(BLIP_CONTACT_POINT,at(886,904,922),BLIP_DISPLAY_BLIPONLY);
  radar.setSprite(save,35);put(1717,save);
+ restorePedRelationships(runtime,g,saved.pedRelationships);
  restorePathSwitches(runtime,saved.nodeSwitches,0);
  for(const close of openingDoors)close();
  runtime.world?.switchEntryExit?.('CARLS',true);
@@ -434,7 +439,6 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
    }
   }
   if(stage>=7){
-   runtime.world?.setRelationship?.(4,7,0);
    if(saved.ryder){
     put(453,saved.ryder);
     // GUNS1's cleanup reopens the house; INITIAL already switches its Boxville generator on.

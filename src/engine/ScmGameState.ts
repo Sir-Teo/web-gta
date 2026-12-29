@@ -216,7 +216,20 @@ const MAXIMUM_CHAOS=[0,115,365,875,1800,3500,6900];
 
 interface PendingCustomPlate {text?:string;design?:number;spawn?:Promise<void>}
 
+export type PedRelationshipEdit=[from:number,to:number,set:number,cleared:number];
 export class ScmGameState {
+ /** CPedType starts from ped.dat. Keep the last SET and any subsequent
+  * CLEARs per directed pair, without storing individual peds' tables. */
+ readonly pedRelationships=new Map<number,PedRelationshipEdit>();
+ recordPedRelationship(id:number,from:number,to:number,set:boolean){
+  if(id<0||id>=5||from<0||from>=32||to<0||to>=32)return;
+  const key=from*32+to;
+  if(set)this.pedRelationships.set(key,[from,to,id,0]);
+  else{
+   const row:PedRelationshipEdit=this.pedRelationships.get(key)??[from,to,-1,0];
+   row[3]|=1<<id;this.pedRelationships.set(key,row);
+  }
+ }
  readonly stats=new ScmStats();
  /** CPlayerInfo's two-wheel, wheelie and stoppie counters, which the host runs each frame (CPlayerInfo::Process). */
  readonly wheelStats=new NativePlayerWheelStats((stat,value)=>this.stats.setNewRecord(stat,value));
