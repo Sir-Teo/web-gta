@@ -10,13 +10,17 @@ const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
 const stadiumRecords=[[8940,172],[9060,48],[9180,212],[8944,221],[9064,220],[9184,219]] as const;
 // SHRANGE opens two, three or four weapon classes as cities unlock.
 const RANGE_SIZE=21092,RANGE_HINT=21096;
-const counters=[7160,7164,32636,720,7216];
+// MTBIKER indexes its three finish timers by course, independently of
+// the one-time progress award and the current attempt's start time.
+const MTB_COURSE=7196,MTB_PASSED=7204;
+const counters=[7160,7164,32636,720,7216,7232,7236,7240];
 // GYMLS, GYMSF and GYMLV track first victories separately from CJ’s
 // current style. The second column is the active-style switch for each gym.
 const trainers=[[32612,32624],[32616,32620],[32632,32628]] as const;
 // STUNT always compares the new time with the record but only credits each
 // challenge once (+1679 BMX and +1748 NRG-500).
-const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184,9300,9304,7764,360,RANGE_HINT,...trainers.map(([won])=>won)];
+const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184,9300,9304,7764,360,RANGE_HINT,MTB_PASSED,...trainers.map(([won])=>won)];
+const savedOffsets=[...flags,...counters,RANGE_SIZE,MTB_COURSE];
 const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,174,...stadiumRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
@@ -30,6 +34,8 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
  const data=input as SideJobCheckpoint,globals:Record<number,number>={},stats:Record<number,number>={};
  for(const at of flags)if(data.globals?.[at]===1)globals[at]=1;
  for(const at of counters)if(positiveInt(data.globals?.[at]))globals[at]=data.globals[at];
+ const course=data.globals?.[MTB_COURSE];
+ if(Number.isInteger(course)&&course>=1&&course<=3)globals[MTB_COURSE]=course;
  const range=data.globals?.[RANGE_SIZE];
  if(Number.isInteger(range)&&range>=2&&range<=4)globals[RANGE_SIZE]=range;
  for(const id of records){
@@ -45,7 +51,7 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
 
 export function captureSideJobCheckpoint(space:DataView,stats:ScmStats){
  const data:SideJobCheckpoint={globals:{},stats:{}};
- for(const at of [...flags,...counters,RANGE_SIZE])if(at+4<=space.byteLength)data.globals[at]=space.getInt32(at,true);
+ for(const at of savedOffsets)if(at+4<=space.byteLength)data.globals[at]=space.getInt32(at,true);
  for(const id of records)data.stats[id]=stats.get(id);
  return readSideJobCheckpoint(data);
 }
@@ -60,7 +66,7 @@ export function restoreSideJobCheckpoint(space:DataView,stats:ScmStats,saved:Sid
   for(const [,at] of trainers)space.setInt32(at,Number(at===trainer[1]),true);
  }
  if(!saved)return;
- for(const at of [...flags,...counters,RANGE_SIZE])if(at+4<=space.byteLength&&saved.globals[at])space.setInt32(at,saved.globals[at],true);
+ for(const at of savedOffsets)if(at+4<=space.byteLength&&saved.globals[at])space.setInt32(at,saved.globals[at],true);
  for(const id of records)if(saved.stats[id])stats.set(id,saved.stats[id]);
  // SHRANGE +5617 compares the current round to the lifetime count before
  // granting skill, progress and the final prize. +5931 mirrors it into stat 174.

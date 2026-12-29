@@ -16,7 +16,7 @@ function fixture(){
  let raw:string|null=null;
  const sim=new Simulation(),storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
  const progress=(fresh=false,inventory=new WeaponInventory())=>new Progression(inventory,sim,storage,fresh);
- const load=(fresh=false,stadium=false)=>{
+ const load=(fresh=false,sports=false)=>{
   const inventory=new WeaponInventory(),p=progress(fresh,inventory),{runtime:r,header}=ScmRuntime.load(file);
   const world={givePedMeleeAttack:(_handle:number,style:number,move:number)=>{
    giveScriptMeleeAttack(inventory,style,move);p.save();
@@ -28,7 +28,8 @@ function fixture(){
    expect(()=>thread.run(0,count)).toThrow(/watchdog/);
    return thread.ip-base;
   };
-  if(stadium){
+  if(sports){
+   run(0,6096,6); // INITIAL starts the Chiliad series at race one.
    run(0,8272,120); // INITIAL seeds best times and places, then completion flags.
    run(0,21072,9);run(1,17791,2);run(1,21902,2);
   }
@@ -355,5 +356,48 @@ test('the shooting range keeps completed rounds, skill gains and its one-time fi
   f.edit({sideJobs:{stats:{174:13},globals:{21092:5}}});
   const invalid=load();
   expect([invalid.at(7444),invalid.at(21092),invalid.stats.get(174)]).toEqual([0,0,0]);
+ }finally{f.sim.dispose();}
+});
+
+test('the Chiliad challenge keeps all three finish timers, the next course and one progress credit',()=>{
+ const f=fixture();
+ try{
+  const load=()=>{
+   const v=f.load(false,true);
+   v.p.bindHistoryStats(v.stats);
+   return v;
+  };
+  const finish=(v:ReturnType<typeof load>,timer:number,entry:number)=>{
+   v.globals.setInt32(64,timer,true);
+   v.run(132,entry,8); // MTBIKER writes the game timer indexed by the current course.
+  };
+  const a=load();
+  for(const [at,value] of [[260,3],[1792,2],[1808,3]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,6);a.stats.set(0,6);a.stats.set(224,17);
+  a.stats.set(12,36.5); // Also used for the longest two-wheel distance.
+  finish(a,163000,10511);a.run(132,14629,4);
+  expect(a.at(7232)).toBe(163000);
+  const intro=captureIntroCheckpoint(a.r,true)!;
+  expect(a.p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}})).toBe(true);
+  const b=load();restoreIntroCheckpoint(b.r,b.p.savedLocation!.intro!,500);
+  expect([b.at(7196),b.at(7232),b.at(7204)]).toEqual([2,163000,0]);
+  finish(b,245000,12603);b.run(132,14629,4);
+  expect(b.p.save()).toBe(true);
+  const c=load();
+  expect(c.at(7196)).toBe(3);
+  finish(c,489000,10511);c.run(132,14629,11);
+  expect(c.p.save()).toBe(true);
+  const d=load();
+  expect(d.stats.get(12)).toBe(36.5);
+  expect([7196,7204,7232,7236,7240].map(d.at)).toEqual([1,1,163000,245000,489000]);
+  const story=captureCampaign(d.r,600,true)!;
+  const e=f.load(true);restoreCampaign(e.r,JSON.parse(JSON.stringify(story)),1100);
+  expect([e.at(7196),e.at(7204),e.at(7240)]).toEqual([1,1,489000]);
+  expect(e.run(132,47,3)).toBe(67); // Already complete, skip REGISTER_MISSION_GIVEN.
+  e.run(132,14629,4);e.run(132,14629,4);
+  expect(e.run(132,14629,7)).toBe(14685); // No second pass or progress award.
+  f.edit({sideJobs:{globals:{7196:4,7232:-1,7204:2}}});
+  const bad=load();
+  expect([7196,7232,7204].map(bad.at)).toEqual([1,0,0]);
  }finally{f.sim.dispose();}
 });
