@@ -184,3 +184,21 @@ test.each([
  before(true);
  expect(clips).toEqual(swap?[]:['bike_fallr']);
 });
+
+test.each([[Math.PI/2,0],[-Math.PI/2,0],[Math.PI/4,0],[Math.PI/2,4]])(
+ 'a tumbling empty police bike counts yaw once at roll %f and rear contact timer %i',async(roll,rear)=>{
+ const {bike,before}=await rider(523);
+ bike.finishExit({x:3,y:0,z:0});bike.mountTimer=0;
+ // A dozer can tip the bike over in QUARRY. With both wheels off
+ // the ground the world yaw axis can coincide with the pitch axis.
+ // The rear contact timer can outlive the last hit by several frames.
+ bike['suspensionTimers'][2]=rear;
+ bike.body.setRotation({x:0,y:0,z:Math.sin(roll/2),w:Math.cos(roll/2)},true);
+ bike.body.setAngvel({x:0,y:2,z:0},true);
+ before(false);
+ const turn=bike.body.angvel();
+ expect(bike.wheelSuspensionRatios).toEqual([1,1,1,1]);
+ expect(turn.y).toBeGreaterThan(1.9);
+ expect(Math.hypot(turn.x,turn.y,turn.z)).toBeLessThanOrEqual(2);
+ expect(Math.abs(turn.x)).toBeLessThan(.001);
+});

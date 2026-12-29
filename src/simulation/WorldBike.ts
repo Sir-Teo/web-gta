@@ -1166,7 +1166,11 @@ export class WorldBike extends DrivableVehicle {
   const roll=this.quad||this.wrecked?0:
    this.occupied||this.autopilot?uprightRollRate(q,forward):
    this.mountTimer>0?mountRollRate(q,forward,airTurn??this.body.angvel(),dt):0;
-  const angular=quadPhysics?{...(airTurn??this.body.angvel())}:{x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
+  // With the front wheel clear, an empty motorcycle can turn freely. Keep
+  // its complete turn after air resistance. On its side the pitch axis
+  // is vertical, so adding pitch to world yaw would count spin twice.
+  const tumbling=!!motorcycleContacts&&freeTurn&&!hasDriver&&this.abandoned;
+  const angular=quadPhysics||tumbling?{...(airTurn??this.body.angvel())}:{x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
   // A neutral rider still has pitch momentum in flight. The support
   // rays can touch for a step or two after the release callback fires.
   const hop=this.hopState?.animation;
@@ -1191,11 +1195,13 @@ export class WorldBike extends DrivableVehicle {
   if(springContacts&&suspensionDown){
    const right=rotate(q,{x:1,y:0,z:0});
    const centerOfMass=nativeBikeVector(rotate(q,this.body.localCom()));
-   const turn=this.body.angvel();
-   const pitch=player&&motorcycleContacts
-    ?this.dampedPitch(q,right,forward,turn,centerOfMass,motorcycleContacts.ratios,rearContactBeforeStep,dt)
-    :turn.x*right.x+turn.y*right.y+turn.z*right.z;
-   angular.x+=right.x*pitch;angular.y+=right.y*pitch;angular.z+=right.z*pitch;
+   if(!tumbling){
+    const turn=this.body.angvel();
+    const pitch=player&&motorcycleContacts
+     ?this.dampedPitch(q,right,forward,turn,centerOfMass,motorcycleContacts.ratios,rearContactBeforeStep,dt)
+     :turn.x*right.x+turn.y*right.y+turn.z*right.z;
+    angular.x+=right.x*pitch;angular.y+=right.y*pitch;angular.z+=right.z*pitch;
+   }
    const loadedSprings=springContacts.some(Boolean);
    if(loadedSprings||drivenMotorcycle){
     let motion:MotorcycleMotion={linear:nativeBikeSpeed(linear),angular:nativeBikeSpeed(angular)};
