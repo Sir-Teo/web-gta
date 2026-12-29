@@ -6381,7 +6381,9 @@ export class WorldPedestrians {
   if(type===EVENT_SCRIPT_COMMAND)return;
   if(type===0){p.highestEvent=undefined;return;}
   const priority=EVENT_PRIORITY[type]??0;
-  if(!p.highestEvent||priority>p.highestEvent.priority)p.highestEvent={type,priority};
+  // The cleared priority byte is zero (Android 0x41281c, 0x5b2cd8).
+  // Even an accepted attractor at priority zero leaves that slot clear.
+  if(priority>(p.highestEvent?.priority??0))p.highestEvent={type,priority};
  }
  clearMissionEvents(){for(const p of this.people)if(p.mission)p.highestEvent=undefined;}
  onDoorSound?:(source:Pedestrian,level:number,origin:{x:number;y:number;z:number})=>void;
@@ -7581,7 +7583,11 @@ export class WorldPedestrians {
   // CEventPotentialWalkIntoPed goes to the decision maker (event 13): TASK_COMPLEX_AVOID_OTHER_PED_WHILE_WANDERING, or
   // no response (R_Tough's neutral column is half and half). The draw is made once for each ped met.
   if(!retry){
-   if(p.walkIntoDecision?.ped!==blocker){const task=this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker));p.walkIntoDecision={ped:blocker,avoid:task===undefined||task===TASK.avoidOtherPed};}
+   if(p.walkIntoDecision?.ped!==blocker){
+    this.noteEvent(p,EVENT.potentialWalkIntoPed);
+    const task=this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker));
+    p.walkIntoDecision={ped:blocker,avoid:task===undefined||task===TASK.avoidOtherPed};
+   }
    if(!p.walkIntoDecision.avoid)return undefined;
   }
   // ComputeAvoidSphere uses 3D overlaps, but ComputeSphere measures the cluster's new radius on the ground plane.

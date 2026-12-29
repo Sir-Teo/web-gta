@@ -3,7 +3,7 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 const ped=(x:number,z:number,heading=0)=>({actor:{player:{position:{x,y:0,z},heading,speed:1.5}},health:100,blocked:0} as any);
 const avoid=(self:any,people:any[],dir:{x:number;z:number},target:{x:number;z:number},scanned=people)=>
- (WorldPedestrians.prototype as any).avoidOtherPeds.call({people,decide:()=>undefined,relationshipTo:()=>3},
+ (WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people,decide:()=>undefined,relationshipTo:()=>3},
   Object.assign(self,{pedScanner:{entities:scanned}}),1/60,dir,target);
 
 test('a wanderer steers round a ped ahead on its line and ignores one off to the side (CTaskComplexAvoidOtherPedWhileWandering)',()=>{
@@ -12,6 +12,7 @@ test('a wanderer steers round a ped ahead on its line and ignores one off to the
  const step=avoid(walker,[walker,ahead,aside],{x:0,z:1},{x:0,z:10});
  expect(step).toBeDefined();expect(Math.abs(step.x)).toBeGreaterThan(1);
  expect(walker.avoid.ped).toBe(ahead);
+ expect(walker.highestEvent).toEqual({type:13,priority:28});
  // The detour clears the 1.05 sphere by another 1.05 across the line.
  expect(Math.abs(walker.avoid.detour.x)).toBeCloseTo(2.1,5);
  const free=ped(0,0);expect(avoid(free,[free,aside],{x:0,z:1},{x:0,z:10})).toBeUndefined();
@@ -45,16 +46,20 @@ test('uncached, grouped, and vertically separated pedestrians do not enlarge a s
 
 test('the decision maker may leave the walker to walk on: a tough ped drawing no response does not sidestep (event 13)',()=>{
  const walker=ped(0,0),ahead=ped(0,2);
- const call=(task:number)=>(WorldPedestrians.prototype as any).avoidOtherPeds.call({people:[walker,ahead],decide:()=>task,relationshipTo:()=>3},walker,1/60,{x:0,z:1},{x:0,z:10});
+ const call=(task:number)=>(WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people:[walker,ahead],decide:()=>task,relationshipTo:()=>3},walker,1/60,{x:0,z:1},{x:0,z:10});
  // TASK_NONE (200): no detour, and the draw holds for this ped until another is met.
- expect(call(200)).toBeUndefined();expect(call(917)).toBeUndefined();
- const other=ped(0,0);expect((WorldPedestrians.prototype as any).avoidOtherPeds.call({people:[other,ahead],decide:()=>917,relationshipTo:()=>3},other,1/60,{x:0,z:1},{x:0,z:10})).toBeDefined();
+ expect(call(200)).toBeUndefined();
+ expect(walker.highestEvent).toEqual({type:13,priority:28});
+ walker.highestEvent=undefined;
+ expect(call(917)).toBeUndefined();
+ expect(walker.highestEvent).toBeUndefined();
+ const other=ped(0,0);expect((WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people:[other,ahead],decide:()=>917,relationshipTo:()=>3},other,1/60,{x:0,z:1},{x:0,z:10})).toBeDefined();
 });
 
 test('a stalled detour waits, then recalculates for the same pedestrian without a fresh event',()=>{
  const walker=ped(0,0),ahead=ped(0,2),other=ped(0,1);
  const decide=vi.fn(()=>917);
- const step=(dt:number)=>(WorldPedestrians.prototype as any).avoidOtherPeds.call({people:[walker,ahead,other],decide,relationshipTo:()=>3},walker,dt,{x:0,z:1},{x:0,z:10});
+ const step=(dt:number)=>(WorldPedestrians.prototype as any).avoidOtherPeds.call({noteEvent:WorldPedestrians.prototype.noteEvent,people:[walker,ahead,other],decide,relationshipTo:()=>3},walker,dt,{x:0,z:1},{x:0,z:10});
  walker.avoid={ped:ahead,detour:{x:2.1,z:2.5},time:.19,stand:0};
  walker.stuck={seconds:1.1};
  const random=vi.spyOn(Math,'random').mockReturnValue(.25);

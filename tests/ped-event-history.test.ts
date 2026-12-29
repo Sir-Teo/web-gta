@@ -5,7 +5,7 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 function encounter(){
  const source={health:100};
  const shot={type:EVENT.shotFired,source};
- const ped={event:shot,health:100,retaliate:5,flee:0,down:0,headingChange:1,mission:false,
+ const ped={event:shot,highestEvent:undefined as {type:number;priority:number}|undefined,health:100,retaliate:5,flee:0,down:0,headingChange:1,mission:false,
   actor:{player:{position:{x:0,y:0,z:-4},heading:0}},view:{reactionDuration:()=>3,playReaction(){}}};
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
   people:[ped],frameDue:true,damageRandom:{next:()=>50},decide:()=>TASK.smartFleeEntity,
@@ -74,6 +74,17 @@ test('new persistent events must beat both slots, temporary responses compete wi
  expect(takesPriorityOverCurrentEvent(current,EVENT.potentialGetRunOver)).toBe(true);
  expect(takesPriorityOverCurrentEvent(current,EVENT.damage)).toBe(true);
 });
+test('zero priority effects cannot fill a cleared script event slot',()=>{
+ const {crowd,ped}=encounter();
+ crowd.decide=()=>TASK.useEffect;
+ expect(crowd.acceptsScriptAttractor(ped)).toBe(true);
+ expect(ped.highestEvent).toBeUndefined();
+ crowd.noteEvent(ped,EVENT.soundQuiet);
+ crowd.noteEvent(ped,0);
+ crowd.noteEvent(ped,EVENT.attractor);
+ expect(ped.highestEvent).toBeUndefined();
+});
+
 test('a received danger is visible to scripts even while a stronger response continues',()=>{
  const {crowd,ped,shot}=encounter();
  crowd.danger(()=>({x:0,y:0,z:-4}),3,undefined);
