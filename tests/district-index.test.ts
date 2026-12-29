@@ -1,4 +1,5 @@
 import {expect,test} from 'vitest';
+import {exteriorHeights,exteriorHeightAt} from '../src/assets/exteriorHeights';
 import {buildDistrictIndex,queryDistrictIndex} from '../src/assets/districtIndex';
 import {selectSceneRegion} from '../src/assets/sceneRegion';
 import type {IplInstance} from '../src/assets/ipl';
@@ -42,4 +43,20 @@ test('directional discovery includes sectors beyond the camera circle without op
   direction:{heading,viewWindowX:.5,height:0,lodMultiplier:1,hour:12}}).map(district=>district.id);
  expect(query(0)).toEqual(['north','near','edge']);
  expect(query(180)).toEqual(['south','near']);
+});
+
+test('outdoor flight clearance includes shared rotated collision across sectors, excluding interior levels',()=>{
+ const heights=exteriorHeights();
+ const coast=placement(-58,45),shared=placement(-51,42,13),inside=placement(-51,42,1);
+ coast.position[2]=50.25;shared.position[2]=79;inside.position[2]=1320;
+ shared.rotation=[0,0,Math.sin(Math.PI/4),Math.cos(Math.PI/4)];
+ buildDistrictIndex([{id:'shore',placements:[coast,shared,inside],boundsFor:()=>bounds}],heights);
+ expect(exteriorHeightAt(heights,-20,75)).toBe(80);
+ expect(exteriorHeightAt(heights,-80,15)).toBe(80);
+ expect(exteriorHeightAt(heights,-51,-1)).toBe(0);
+ expect(exteriorHeightAt(heights,-3010,80)).toBe(0);
+ const separate=exteriorHeights();
+ buildDistrictIndex([{id:'shore',placements:[coast],boundsFor:()=>bounds}],separate);
+ expect(exteriorHeightAt(separate,-10,15)).toBe(52);
+ expect(exteriorHeightAt(separate,-10,75)).toBe(0);
 });

@@ -1,4 +1,5 @@
 import {Box3,Vector3} from 'three';
+import {includeExteriorBounds} from './exteriorHeights';
 import {requireAsset} from './binary';
 import type {ColModel} from './col';
 import type {IplInstance} from './ipl';
@@ -23,7 +24,7 @@ export interface IndexedDistrict {
 }
 /** Build once from text and binary district placements, then reuse for moving
  * region requests. This is source discovery, not loaded-entity ownership. */
-export function buildDistrictIndex(sources:readonly DistrictIndexSource[]):IndexedDistrict[]{
+export function buildDistrictIndex(sources:readonly DistrictIndexSource[],heights?:Uint16Array):IndexedDistrict[]{
  requireAsset(sources.length<=100,'District index exceeds the source limit.');
  const ids=new Set<string>();let total=0;
  return sources.map(source=>{
@@ -39,6 +40,7 @@ export function buildDistrictIndex(sources:readonly DistrictIndexSource[]):Index
     requireAsset(!box.isEmpty()&&[...box.min.toArray(),...box.max.toArray()].every(Number.isFinite),'Invalid district collision bounds.');
     rectangles.set([x,y,box.min.x,-box.max.z,box.max.x,-box.min.z],i*6);hasCollisionBounds[i]=1;collisionBounds++;
     if(p.interior&&p.interior!==13)interiorBounds.push(p.interior,box.min.x,-box.max.z,box.min.y,box.max.x,-box.min.z,box.max.y);
+    else if(heights)includeExteriorBounds(heights,box.min.x,-box.max.z,box.max.x,-box.min.z,box.max.y);
    }else{rectangles.set([x,y,x,y,x,y],i*6);if(p.interior&&p.interior!==13)interiorBounds.push(p.interior,x,y,p.position[2],x,y,p.position[2]);}
    const row=i*6;
    extent.minX=Math.min(extent.minX,x,rectangles[row+2]);

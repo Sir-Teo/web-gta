@@ -8,6 +8,7 @@ import { WORLD_REGIONS } from './worldRegions';
 import type {SceneEnvironmentFiles} from './sceneEnvironment';
 import type {SceneRegion} from './sceneRegion';
 import {indexDistrictSources,discoverIndexedDistricts,NoDistrictOverlapError,type PermanentObjectOptions} from './discoverDistricts';
+import {exteriorHeights} from './exteriorHeights';
 import {indexContentFolderPaths,type WorldFolderFile} from './contentFolderPaths';
 import {NATIVE_VEGETATION_PATHS,selectNativeVegetationFiles} from './nativeVegetationFolder';
 
@@ -56,10 +57,12 @@ export async function prepareWorldFolder(files:WorldFolderFile[],objects?:Perman
   }
   const ideRecords=definitions.flatMap(definition=>definition.records);
   const indexes=new Map<boolean,Promise<Awaited<ReturnType<typeof indexDistrictSources>>>>();
+  // Only the published world builds a complete outdoor index. It is ready alongside interiorBounds.
+  const heights=objects?exteriorHeights():undefined;
   let indexBuilds=0;
   const districtIndex=(bounds:boolean)=>{
     let pending=indexes.get(bounds);
-    if(!pending){indexBuilds++;pending=indexDistrictSources(file,entries,byPath,definitions,bounds,bounds?objects:undefined);indexes.set(bounds,pending);}
+    if(!pending){indexBuilds++;pending=indexDistrictSources(file,entries,byPath,definitions,bounds,bounds?objects:undefined,bounds?heights:undefined);indexes.set(bounds,pending);}
     return pending;
   };
   // Shared objects outside a district folder, included when every definition of their ID agrees on all parsed
@@ -145,7 +148,7 @@ export async function prepareWorldFolder(files:WorldFolderFile[],objects?:Perman
   const datasetIdentity=new Set(placementNames).size===placementNames.length?crypto.randomUUID():undefined;
   /** Starts building the district index before the first request needs it; a failure is left for plan() to report. */
   const prepareIndex=(bounds:boolean)=>{const pending=districtIndex(bounds);pending.catch(()=>{if(indexes.get(bounds)===pending)indexes.delete(bounds);});};
-  return {plan,prepareIndex,datasetIdentity,ideRecords,interiorBounds:async()=>collectInteriorBounds((await districtIndex(true)).districts),
+  return {plan,prepareIndex,datasetIdentity,ideRecords,heights,interiorBounds:async()=>collectInteriorBounds((await districtIndex(true)).districts),
     permanentObjects:async()=>(await districtIndex(true)).permanentObjects,get indexBuilds(){return indexBuilds;}};
 }
 export async function planWorldFolder(files:WorldFolderFile[],regionId:string,selection?:SceneRegion,discover=false){

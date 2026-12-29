@@ -553,6 +553,7 @@ import {setBuildingDualPass} from './assets/buildingAlpha';
 import {modelBuildStats,setRetainedModels} from './assets/ModelObjects';
 import {rehydrateResidentParts,residentModelsOf,type ResidentModel} from './assets/residentModels';
 import {WORLD_START} from './assets/worldStart';
+import {exteriorHeightAt} from './assets/exteriorHeights';
 import {SceneRegionFollower,REGION_FAILURE_LIMIT,REGION_RETRY_MS} from './assets/sceneRegionFollower';
 import type {SceneRegion} from './assets/sceneRegion';
 import type {SceneDirection} from './assets/sceneDirection';
@@ -10044,6 +10045,7 @@ async function boot() {
   /** The interior window's centre (native x, y), where its door or save put the player; none outside. */
   let interiorCentre:{x:number;y:number;z:number}|undefined;
   let scriptInteriorBounds=new Float64Array();
+  let exteriorHeights:Uint16Array|undefined;
   /** CGame::currArea as last seen, and a script teleport of the player since the scene was last checked. */
   let lastScriptArea=0,scriptSceneDirty=false;
   let lastScriptSceneProbe:{scene:typeof importedScene;area:number;x:number;y:number;z:number}|undefined;
@@ -10360,13 +10362,13 @@ async function boot() {
     }
     if(follower)follower.leadSeconds=Math.min(4,Math.max(2,latencyEma/1000+.8));
     const eligible=(!!tripSkipTerrain||playerMayTakeTerrain())&&sim.deathRemaining===0&&importedScene.area===0;
-    // After a teleport the last altitude belongs to the old position. In flight the ray can also lose
-    // the ground before the next hillside streams in. Trust its sea-level fallback only over the sea,
-    // since elevated inland water polygons can run underneath a ridge.
+    // After a teleport the last altitude belongs to the old position. In flight a missing ray measures
+    // from sea level, even over unloaded cliffs. Reuse the worker's collision bounds to fly above them.
     const focusVehicle=fleet?.remoteVehicle??fleet?.occupiedPlane;
     const focus=terrainFocus(),focused=focus!==sim.player.position;
     const airborne=!scriptTeleported&&focusVehicle instanceof WorldPlane&&focusVehicle.altitude>40&&
-      (focusVehicle.hasSurfaceBelow||render.lighting.water.levels?.levelNoWaves(focus.x,-focus.z)===0);
+      (focusVehicle.hasSurfaceBelow||(exteriorHeights?focusVehicle.altitude>40+exteriorHeightAt(exteriorHeights,focus.x,-focus.z):
+        render.lighting.water.levels?.levelNoWaves(focus.x,-focus.z)===0));
     // The published worker accepts a newer follow request while it reads an old one. The workshop provider is serial.
     const obsolete=afterScriptTeleport&&eligible&&staticWorld?follower?.discardPendingOutside(focus):undefined;
     if(obsolete!==undefined)discardFollowWindow(obsolete);
@@ -12482,7 +12484,11 @@ async function boot() {
               return;
             }
             if(data.type==='effects'){importedScene?.supplyEffects(data.effects);return;}
-            if(data.type==='interiorBounds'){scriptInteriorBounds=data.bounds;scriptSceneDirty=true;return;}
+            if(data.type==='interiorBounds'){
+              scriptInteriorBounds=data.bounds;
+              if(data.heights)exteriorHeights=data.heights;
+              scriptSceneDirty=true;return;
+            }
             if(data.type==='ready'){
               flightSchoolLayout=data.flightSchool;
               if(Array.isArray(data.pickups)){

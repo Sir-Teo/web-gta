@@ -9,8 +9,9 @@ export interface SceneDirection {
 }
 
 export const SCENE_DIRECTION_FAR_CLIP=300;
-const SECTOR_SIZE=50,MIN_SECTOR=-60,MAX_SECTOR=59;
-const sector=(coordinate:number)=>Math.floor(coordinate/SECTOR_SIZE);
+const SECTOR_SIZE=50;
+export const MIN_SECTOR=-60,MAX_SECTOR=59;
+export const sector=(coordinate:number)=>Math.floor(coordinate/SECTOR_SIZE);
 
 /** The horizontal triangle sent to CWorldScan by the iOS renderer at 0x10025cd14.
  * Select whole regular world sectors, so objects along a frustum edge remain eligible. */

@@ -20,7 +20,7 @@ function open(){
    self.postMessage({type:'permanentObjects',datasetIdentity:world.datasetIdentity,sources},{transfer:sources.map(source=>source.records.buffer)});
   },()=>self.postMessage({type:'permanentObjects',datasetIdentity:world.datasetIdentity}));
   // Reuse the collision-bounded index without delaying the initial ready message.
-  void world.planner.interiorBounds().then(bounds=>self.postMessage({type:'interiorBounds',bounds}),error=>self.postMessage({type:'error',message:error instanceof Error?error.message:'Interior source indexing failed.'}));
+  void world.planner.interiorBounds().then(bounds=>self.postMessage({type:'interiorBounds',bounds,heights:world.planner.heights}),error=>self.postMessage({type:'error',message:error instanceof Error?error.message:'Interior source indexing failed.'}));
  },error=>{if(ready===opening)ready=undefined;throw error;});
 }
 /** Coalesce overlapping follow requests instead of failing: only the latest follow region matters for streaming

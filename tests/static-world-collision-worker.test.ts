@@ -11,8 +11,9 @@ test('a terrain transfer can complete while a requested collision read is waitin
   vi.stubGlobal('self',worker);
   const debug=vi.spyOn(console,'debug').mockImplementation(()=>{});
   try{
+    const bounds=new Float64Array([1,0,0,0,10,10,10]),heights=new Uint16Array([0,20,30]);
     readers.open.mockResolvedValue({datasetIdentity:'test-world',source:{},planner:{
-      permanentObjects:()=>Promise.resolve([]),interiorBounds:()=>Promise.resolve(new Float64Array()),
+      permanentObjects:()=>Promise.resolve([]),interiorBounds:()=>Promise.resolve(bounds),heights,
     }});
     let finishCollision!:(window:{datasetIdentity:string;placements:[]})=>void;
     const collision=new Promise<{datasetIdentity:string;placements:[]}>(resolve=>{finishCollision=resolve;});
@@ -20,6 +21,7 @@ test('a terrain transfer can complete while a requested collision read is waitin
     readers.terrain.mockResolvedValue({parts:[]});
     await import('../src/assets/staticWorld.worker');
     await worker.onmessage({data:{action:'initialize',base:'http://example.invalid/'}});
+    expect(postMessage).toHaveBeenCalledWith({type:'interiorBounds',bounds,heights});
 
     const collisionRead=worker.onmessage({data:{action:'collision-region',id:-1,point:{x:500,y:300,area:0}}});
     await Promise.resolve();

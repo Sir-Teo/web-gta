@@ -52,29 +52,31 @@ test('a scripted aircraft landing waits for the hillside even after high flight'
 });
 
 for(const route of [
- {name:'waits for an unloaded ridge',x:-760,y:2538,z:132,ridge:true},
- {name:'continues above open sea within the map',x:1200,y:-2700,z:205,ridge:false},
+ {name:'waits for an unloaded ridge',x:-760,y:2538,z:132,heading:90,hold:true},
+ {name:'passes high above an unloaded ridge',x:-760,y:2538,z:350,heading:90,hold:false},
+ {name:'continues above open sea within the map',x:1200,y:-2700,z:205,heading:90,hold:false},
+ {name:'waits for a coastal cliff above a sea-level water polygon',x:-3200,y:2531,z:155,heading:270,hold:true},
 ])test('a jet losing its ground ray '+route.name,async({page})=>{
  test.setTimeout(90000);
  await installTerrainReplyGate(page);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
- const jet=await page.evaluate(async({x,y,z})=>{
+ const jet=await page.evaluate(async({x,y,z,heading})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
-  const id=m.vehicles.create(519,{x:2490,y:-1666,z:170},90);
+  const id=m.vehicles.create(519,{x:2490,y:-1666,z:170},heading);
   await m.vehicles.whenSettled(id);
   w.warpPedIntoCar(1,id);
   w.planeStartsInAir(id);
   w.setVehicleCoordinates(id,x,y,z);
-  w.setVehicleHeading(id,90);
+  w.setVehicleHeading(id,heading);
   return id as number;
  },route);
  await page.waitForFunction(()=>{
   const s=(window as any).__game.state();
   return s.aircraft?.altitude>40&&!s.terrainHold&&s.following?.pending===null;
  });
- // Fly west beyond the loaded seabed. Over the inlet the ridge ahead rises above the plane.
+ // Fly beyond the loaded seabed. Both the reservoir and the ocean extend beneath rising terrain.
  await page.evaluate(jet=>{
   const host=window as any;
   host.terrainReplyGate.hold=true;
@@ -84,7 +86,7 @@ for(const route of [
  try{
   await page.waitForFunction(x=>{
    const s=(window as any).__game.state();
-   return s.terrainHold||s.aircraft.position.x<x-440;
+   return s.terrainHold||Math.abs(s.aircraft.position.x-x)>440;
   },route.x,{timeout:30000});
  }finally{await page.keyboard.up('KeyW');}
  const before=await page.evaluate(()=>{
@@ -92,8 +94,10 @@ for(const route of [
   return {x:p.x,time:g.gameTimeMs(),held:s.terrainHold,pending:s.following.pending,
    floor:g.groundAt(p.x,p.z,300),waiting:gate.replies.map((r:{id:number})=>r.id)};
  });
- expect(before.x).toBeLessThan(route.x-190);
- expect(before.held).toBe(route.ridge);
+ expect(Math.abs(before.x-route.x)).toBeGreaterThan(190);
+ expect(before.held).toBe(route.hold);
+ // The sea-level polygon extends to x = -2832, beyond the cliff face.
+ if(route.heading===270)expect(before.x).toBeLessThan(-2950);
  expect(before.waiting).toContain(before.pending);
  expect(before.floor).toBeNull();
  await page.evaluate(()=>{
@@ -102,14 +106,15 @@ for(const route of [
  });
  await page.waitForFunction(before=>{
   const g=(window as any).__game,s=g.state();
-  return !s.terrainHold&&g.gameTimeMs()>before.time+300&&s.aircraft.position.x<before.x-10;
+  return !s.terrainHold&&g.gameTimeMs()>before.time+300&&Math.abs(s.aircraft.position.x-before.x)>10;
  },before);
- if(route.ridge){
+ if(route.hold){
   const after=await page.evaluate(()=>{
    const g=(window as any).__game,p=g.state().aircraft.position;
    return {height:p.y,floor:g.groundAt(p.x,p.z,300)};
   });
-  expect(after.floor).toBeGreaterThan(0);
+  expect(after.floor).not.toBeNull();
+  if(route.heading===90)expect(after.floor).toBeGreaterThan(0);
   expect(after.height).toBeGreaterThan(after.floor);
  }
 });

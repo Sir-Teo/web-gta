@@ -17,7 +17,7 @@ export interface PermanentObjectOptions {
 /** Local worker-side source discovery. The folder's available IPLs define the
  * search scope; no network, inferred file paths, or missing-terrain substitutes. */
 export async function indexDistrictSources(file:File,entries:ImgEntry[],byPath:ReadonlyMap<string,File>,
- definitions:readonly {path:string;records:IdeAssociation[]}[],includeCollisionBounds:boolean,objects?:PermanentObjectOptions){
+ definitions:readonly {path:string;records:IdeAssociation[]}[],includeCollisionBounds:boolean,objects?:PermanentObjectOptions,heights?:Uint16Array){
  const files=[...byPath].filter(([path])=>path.startsWith('ipl/')&&path.endsWith('.ipl'));
  requireAsset(files.length>0&&files.length<=100,'District discovery requires 1–100 IPL files.');
  let bytes=files.reduce((sum,[,f])=>sum+f.size,0),instances=0;
@@ -48,7 +48,7 @@ export async function indexDistrictSources(file:File,entries:ImgEntry[],byPath:R
   }
   sources.push({id,path,name:staticFile.name,placements,textRows,nameFor,boundsFor:(p:IplInstance)=>{const name=nameFor(p);return name?byModel.get(name)?.bounds:undefined;}});
  }
- const districts=buildDistrictIndex(sources);
+ const districts=buildDistrictIndex(sources,heights);
  const permanentObjects:PermanentObjectSource[]=[];
  if(objects){
   const byPath=new Map(sources.map((source,index)=>[source.path,{source,index}] as const));
