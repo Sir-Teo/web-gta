@@ -68,6 +68,9 @@ export class NativeText {
  get(key:string){
   if(!key||key[0]===' ')return '';
   const hash=gxtKeyHash(key),touch=touchText&&controlNaming()==='touch'?touchText:undefined;
+  if(touch&&key==='GYM1_40')return 'Move your thumb in circles on the lower left control to pedal.';
+  if(touch&&key==='GYM1_42')return 'To run, move your thumb quickly around the lower left control in either direction.';
+  if(touch&&(key==='GYM1_41'||key==='GYM1_43'))return 'Tap ◀ or ▶ to change the level. Tap X to quit.';
   if(touch&&key==='TRAINS')return 'Tap NEXT STATION to skip to the next station.';
   if(touch&&naming.winch&&key==='WINCH_V')return 'Drag ~k~~PED_FIREWEAPON~ up or down to move the magnet close to a vehicle. Tap ~k~~PED_FIREWEAPON~ to release.';
   if(this.mission?.name==='RIOT4'&&key==='RM4_54'){

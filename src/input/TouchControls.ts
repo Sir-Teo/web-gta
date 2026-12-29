@@ -1,3 +1,4 @@
+import type {GymCircle} from './GymCircle';
 import {TouchSprintJump} from './touchSprintJump';
 import {TouchBikeBalance} from './touchBikeBalance';
 import {fitTouchRows,type TouchBox} from './touchRows';
@@ -237,6 +238,7 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Nitrous',code:'ControlLeft',className:'nitro',modes:['vehicle'],contextual:true,icon:'bolt',art:'hud_nitro'},
  // A cutscene, or a scripted scene in the widescreen bars: the cluster gives way to Skip (CCutsceneMgr's skip is Space or
  // Return just pressed), offered while the scene can be skipped.
+ {label:'Quit exercise',code:'MenuBack',className:'gym-quit',modes:['foot'],slot:'enter',contextual:true,onRelease:true,art:'hud_x'},
  {label:'Quit pool',code:'PoolQuit',className:'pool-quit',modes:['foot'],slot:'enter',contextual:true,onRelease:true,art:'hud_x'},
  {label:'Confirm export',code:'ConfirmExport',className:'export-confirm',modes:['cutscene'],contextual:true,onRelease:true,art:'mission_start'},
  {label:'Skip',code:'SceneSkip',className:'skip',modes:['cutscene'],contextual:true},
@@ -361,6 +363,22 @@ export class TouchControls {
  /** A tablet takes the port's iPad layouts. */
  private readonly tablet=isTabletScreen();
  private safeArea?:DOMRectReadOnly;
+ private readonly gymRing=document.createElement('div');
+ private readonly gymKnob=document.createElement('div');
+ private gymPointer?:number;
+ private gym?:GymCircle;
+ setGymCircle(circle?:GymCircle){
+  if(this.gym===circle)return;
+  this.releaseGym();
+  this.gym=circle;
+  this.gymRing.hidden=!circle;
+  if(circle)this.gymRing.setAttribute('aria-label',circle.exercise==='bike'?'Pedal':'Run');
+ }
+ private releaseGym(){
+  this.gym?.reset();
+  this.gymPointer=undefined;
+  this.gymKnob.style.transform='';
+ }
  private offered=new Set<string>();
  private abort=new AbortController();
  constructor(private readonly input:Input,parent:HTMLElement,actions:{pause:()=>void;arsenal?:()=>void;playOn?:()=>void},private settings:TouchSettings=DEFAULT_TOUCH,private readonly changeSettings:(settings:TouchSettings)=>void=()=>{}){
@@ -501,7 +519,27 @@ export class TouchControls {
     if(step>0)row.append(this.sizeReadout);
     row.append(button);
    }}
-  this.element.append(look,stickZone,pad,top,context,this.steeringPopup,this.adjustBar);parent.append(this.element,rotate);
+  const ring=this.gymRing;
+  ring.className='touch-gym-circle';ring.hidden=true;ring.setAttribute('role','group');
+  this.gymKnob.className='touch-stick-knob';ring.append(this.gymKnob);
+  const rotateGym=(e:PointerEvent)=>{
+   if(e.pointerId!==this.gymPointer||!this.gym)return;
+   const box=ring.getBoundingClientRect(),x=e.clientX-box.left-box.width/2,y=e.clientY-box.top-box.height/2;
+   this.gym.point(x,y);
+   const scale=Math.min(1,box.width*.32/Math.hypot(x,y));
+   this.gymKnob.style.transform=`translate(${x*scale}px,${y*scale}px)`;
+  };
+  ring.addEventListener('pointerdown',e=>{
+   if(!this.gym||this.gymPointer!==undefined||e.button!==0)return;
+   e.preventDefault();capture(ring,e.pointerId);this.gymPointer=e.pointerId;rotateGym(e);
+  },options);
+  ring.addEventListener('pointermove',rotateGym,options);
+  for(const type of POINTER_END)ring.addEventListener(type,e=>{
+   if(e.pointerId!==this.gymPointer)return;
+   if(type==='pointerup')this.gym?.release();else this.gym?.reset();
+   this.gymPointer=undefined;this.gymKnob.style.transform='';
+  },options);
+  this.element.append(look,stickZone,ring,pad,top,context,this.steeringPopup,this.adjustBar);parent.append(this.element,rotate);
   // The HUD's weapon icon is the weapon button, as the mobile ports': a tap takes the next weapon (E) and a swipe to the
   // left the one before (Q), on foot.
   const slot=parent.querySelector<HTMLElement>('.weapon-slot');
@@ -923,6 +961,7 @@ export class TouchControls {
   this.input.cancel('AltLeft');
  }
  private releaseButtonsAndStick(){
+  this.releaseGym();
   this.sprintJump.reset();this.bikeBalance.reset();
   this.steeringPress=undefined;this.input.tilt=undefined;
   this.input.cancelTouchTaps();
@@ -943,6 +982,14 @@ export class TouchControls {
   if(this.element.dataset.layout!==file){this.element.dataset.layout=file;
    for(const [name,value] of Object.entries(portLayoutFrame(file)))document.documentElement.style.setProperty(name,String(value));}
   const {width,height}=this.safeArea??{width:innerWidth,height:innerHeight};
+  // WIDGET_POSITION_THUMB_CIRCLE is a region in each default layout.
+  const [cx,cy,radius]={
+   TouchDefaultPhoneWidescreen:[90,338,80],TouchDefaultPhone3x2:[110,333,100],
+   TouchDefaultTabletWidescreen:[80,338,80],TouchDefaultTablet4x3:[100,353,90],
+  }[file];
+  this.gymRing.style.setProperty('--gym-x',cx/640*width+'px');
+  this.gymRing.style.setProperty('--gym-y',cy/448*height+'px');
+  this.gymRing.style.setProperty('--gym-r',radius*Math.min(width/640,height/448)+'px');
   const fitted=fittedPad(file,group,width,height,this.settings.buttonScale);
   const frame=document.documentElement.style;
   const rightEdge=Math.min(...[...fitted].filter(([name])=>PORT_LAYOUTS[file][group][name][0]>=320).map(([,box])=>box.left));

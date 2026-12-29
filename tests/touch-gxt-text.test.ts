@@ -398,6 +398,15 @@ test('the Stinger hint names the release widget and keeps physical fire controls
  setControlNaming({keys:false,pad:'xbox'});expect(help()).toContain('B');
 });
 
+test('cardio controls explain the circle and quit widget only on touch',()=>{
+ const text=new NativeText(pc);setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(text.get('GYM1_40')).toContain('in circles');
+ expect(text.get('GYM1_42')).toContain('either direction');
+ for(const key of ['GYM1_41','GYM1_43'])expect(text.get(key)).toContain('X to quit');
+ setControlNaming({keys:true});expect(text.get('GYM1_40')).toContain('~k~~PED_SPRINT~');
+ setControlNaming({keys:false,pad:'playstation'});expect(text.get('GYM1_42')).toContain('~k~~PED_SPRINT~');
+});
+
 test('POOL2 offers the quit icon for touch placement and aiming while physical controls still hold',()=>{
  const text=new NativeText(pc);text.loadMissionText('POOL');setTouchText(TOUCH_GXT_TEXT);
  for(const key of ['PL_H3','PL_H6']){

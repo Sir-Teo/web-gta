@@ -7,6 +7,7 @@ import {requireScmWorldAdapter as world,SCM_GAME_COMMANDS} from './ScmGameComman
 import {STAT_MAX_HEALTH} from './ScmGameState';
 import {TIMER_DECREASE} from './ScmOnscreenTimer';
 import {BUTTON} from './ScmPads';
+import {GymCircle} from '../input/GymCircle';
 import {scmOpcode} from './scmOpcodes';
 
 // Only the literal substitutions can run offline without game state.
@@ -183,7 +184,32 @@ export function restoreOddJobScripts(runtime:ScmRuntime,script:string,oddJob:1|2
 }
 
 /** Keep the streamed file's own labels and address globals through web MAIN. */
-export function androidStreamedOrders(bytes:Uint8Array):MissionOrderRules|undefined{
+export function androidStreamedOrders(bytes:Uint8Array,touch=false):MissionOrderRules|undefined{
+ // GYMBIKE +2733/+2786 and GYMTREAD +2257 sample widget 164. Both
+ // use its value before clamping power. Keep the web Sprint keys live.
+ const bike=touch&&bytes.length===6341&&fingerprint(bytes)===867067153;
+ if(bike||touch&&bytes.length===5909&&fingerprint(bytes)===800254284){
+  const circle=new GymCircle(bike?'bike':'treadmill');
+  const rules=new Map<number,Adjustment>();
+  rules.set(bike?2569:2157,()=>circle.reset());
+  rules.set(bike?2816:2259,t=>{
+   if(!t.host?.game)return;
+   t.host.game.pads.gymCircle=circle;
+   const level=t.readInt({type:2,value:bike?34872:35000});
+   const {power,released}=circle.step(level,(t.timeStep??0)/50);
+   const meter={type:3 as const,value:bike?14:17};
+   let current=t.readFloat(meter);
+   if(bike&&released&&!t.readInt({type:3,value:22}))current+=t.readFloat({type:3,value:16});
+   t.writeFloat(meter,current+(bike?power:power*2));
+  });
+  if(!bike){
+   // Android +2137 starts the treadmill empty. At +3354 the runner
+   // cannot fall until the first positive power tick (web g7344).
+   rules.set(2147,(_,i)=>{i.parameters[1].value=0;});
+   rules.set(3303,(t,i)=>{if(!t.readInt({type:2,value:7344}))i.parameters[0].value=-1;});
+  }
+  return rules;
+ }
  // Ryder's tutorial allowances. Keep the original progress checks, cash
  // snapshot and branch targets. Android compares and grants the same sum
  // at BARB +3134/+3149 and JFUD +1751/+1765, independent of item prices.

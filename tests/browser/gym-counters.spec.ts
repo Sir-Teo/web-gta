@@ -82,9 +82,23 @@ test('the Ganton exercise bike pauses at frame zero and starts counting pedal st
   return {progress:bike?.locals.getFloat32(15*4,true),distance:counters.find((v:any)=>v.key==='GYM1_3')?.value};
  });
  await expect.poll(reading,{timeout:12000}).toMatchObject({progress:0,distance:0});
- for(let i=0;i<6;i++){
-  await page.keyboard.press('ShiftLeft',{delay:90});
-  await page.waitForTimeout(80);
+ const ring=page.getByRole('group',{name:'Pedal'});
+ await expect(ring).toBeVisible();
+ const box=(await ring.boundingBox())!;
+ const touch=await page.context().newCDPSession(page);
+ for(let i=0;i<64;i++){
+  const angle=(i+.5)*Math.PI/4;
+  const x=box.x+box.width*(.5+.35*Math.cos(angle)),y=box.y+box.height*(.5+.35*Math.sin(angle));
+  await touch.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{x,y,id:1}]});
+  await page.waitForTimeout(40);
  }
+ await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await touch.detach();
  await expect.poll(async()=>(await reading()).distance).toBeGreaterThan(0);
+ await page.keyboard.press('ShiftLeft',{delay:100});
+ await expect(ring).toBeHidden();
+ await page.touchscreen.tap(420,320);
+ await expect(ring).toBeVisible();
+ await page.getByRole('button',{name:'Quit exercise'}).tap();
+ await expect(ring).toBeHidden();
 });

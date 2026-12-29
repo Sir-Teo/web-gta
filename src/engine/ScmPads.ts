@@ -1,3 +1,4 @@
+import type {GymCircle} from '../input/GymCircle';
 import {requireAsset} from '../assets/binary';
 /* The pad as a script reads it, pinned gta-reversed ead3051 (`PadCommands.cpp` and
  * `CRunningScript::GetPadState` 0x4859F0, both reversed). A host writes what its own controls are doing into
@@ -32,6 +33,7 @@ export class ScmPads {
  /** Widget 69 confirms an export at the container ship. */
  exportConfirmation=false;
  /** POOL2 widget 74 cancels on release while aiming or placing the cue ball. */
+ gymCircle?:GymCircle;
  poolQuit=false;
  poolQuitReleased=false;
  /** Android widget 167 is touched even when the thumb is inside the stick dead zone. */

@@ -397,6 +397,12 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
  top:min(var(--stick-y),100% - env(safe-area-inset-bottom,0px) - var(--stick-edge));
  width:calc(var(--stick-r) * 2 + 16px);height:calc(var(--stick-r) * 2 + 16px);margin:calc(-8px - var(--stick-r)) 0 0 calc(-8px - var(--stick-r));border-radius:50%;background:#0003;border:2px solid #fff6;pointer-events:none}
 .touch-stick[hidden]{display:none}
+.touch-gym-circle{position:absolute;pointer-events:auto;touch-action:none;box-sizing:border-box;
+ left:calc(env(safe-area-inset-left,0px) + var(--gym-x) - var(--gym-r));
+ top:calc(env(safe-area-inset-top,0px) + var(--gym-y) - var(--gym-r));
+ width:calc(2 * var(--gym-r));aspect-ratio:1;--stick-r:calc(.65 * var(--gym-r));
+ border-radius:50%;background:#0003;border:2px solid #fff8}
+.touch-controls.keys .touch-gym-circle,.touch-gym-circle[hidden]{display:none}
 .touch-stick-guide{display:none;position:absolute;pointer-events:none;box-sizing:border-box;
  width:min(24vmin,38%,112px);aspect-ratio:1;border-radius:50%;border:2px solid #fffc;
  left:calc(env(safe-area-inset-left,0px) + min(26vmin,38%));top:calc((100% - env(safe-area-inset-bottom,0px)) * .50);
