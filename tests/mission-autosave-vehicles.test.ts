@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect,test,vi} from 'vitest';
+import {setDriverFreebie,removeDriverFreebie,type FreebieVehicle} from '../src/vehicle/nativeFreebies';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {ScmVehiclePool,type ScmVehiclePoolHost} from '../src/simulation/ScmVehiclePool';
 import {captureVehicles,checkpointVehicleSlots,prepareVehicles} from '../src/simulation/campaignVehicles';
@@ -223,4 +224,61 @@ test('invalid rail payloads, unsupported models and non-driver trains are refuse
    .map(fields=>({...row.train,...fields}))].map(train=>({...data,rows:[{...row,train}]}))];
  for(const bad of invalid)expect(()=>prepareVehicles(runtime,pool,bad as typeof data,true)).toThrow('Invalid campaign vehicle table');
  expect(pool.nextHandle).toBe(1024);
+});
+
+const bonusCar=(modelId:number):FreebieVehicle=>({modelId,freebies:true});
+async function restoreCar(data:ReturnType<typeof captureVehicles>){
+ const b=fixture(async model=>bonusCar(Number(model)));
+ prepareVehicles(b.runtime,b.pool,JSON.parse(JSON.stringify(data)),true)();
+ return await b.pool.whenSettled(data.rows[0].handle) as FreebieVehicle;
+}
+
+test.each([416,420,438,427,588])('restoring driver model %i cannot repeat its entry reward, including in older saves',async model=>{
+ const a=fixture(),entity=bonusCar(model);
+ expect(setDriverFreebie(entity)).toBeDefined();
+ const saved=captureVehicles(a.runtime,a.pool,{entity});
+ const car=await restoreCar(saved);
+ expect(setDriverFreebie(car)).toBeUndefined();
+ expect(setDriverFreebie(car)).toBeUndefined();
+ delete saved.rows[0].freebies;
+ const legacy=await restoreCar(saved);
+ expect(setDriverFreebie(legacy)).toBeUndefined();
+});
+
+test.each([457,596])('model %i keeps a pending exit reward through remount but cannot regenerate a used one',async model=>{
+ const a=fixture(),entity=bonusCar(model);
+ setDriverFreebie(entity);
+ const saved=captureVehicles(a.runtime,a.pool,{entity});
+ const pending=await restoreCar(saved);
+ expect(setDriverFreebie(pending)).toBeUndefined();
+ expect(removeDriverFreebie(pending)).toEqual(model===457?{weapon:2,ammo:1}:{weapon:25,ammo:5});
+ setDriverFreebie(pending);
+ const used=await restoreCar(captureVehicles(a.runtime,a.pool,{entity:pending}));
+ setDriverFreebie(used);
+ expect(removeDriverFreebie(used)).toBeUndefined();
+ // Legacy slots lack both flags. Keep the first exit reward available once.
+ delete saved.rows[0].freebies;
+ delete saved.rows[0].pendingClub;
+ const legacy=await restoreCar(saved);
+ setDriverFreebie(legacy);
+ expect(removeDriverFreebie(legacy)).toBeDefined();
+ expect(removeDriverFreebie(legacy)).toBeUndefined();
+});
+
+test('an unattended ambulance retains either a spent or unused bonus and rejects malformed flags',async()=>{
+ const a=fixture(async model=>bonusCar(Number(model)));
+ a.runtime.world!.vehicleHasDriver=()=>false;
+ a.runtime.world!.vehiclePassengerCount=()=>0;
+ const handle=a.pool.create(416,position),entity=await a.pool.whenSettled(handle) as FreebieVehicle;
+ const unused=captureVehicles(a.runtime,a.pool);
+ expect(unused.driver).toBeUndefined();
+ expect(setDriverFreebie(await restoreCar(unused))).toEqual({kind:'health',amount:20});
+ setDriverFreebie(entity);
+ const used=captureVehicles(a.runtime,a.pool);
+ expect(setDriverFreebie(await restoreCar(used))).toBeUndefined();
+ for(const invalid of [{freebies:0},{pendingClub:true},{pendingClub:1}]){
+  const saved={...used,rows:[{...used.rows[0],...invalid}]} as unknown as typeof used;
+  const b=fixture();
+  expect(()=>prepareVehicles(b.runtime,b.pool,saved,true)).toThrow('Invalid campaign vehicle table');
+ }
 });

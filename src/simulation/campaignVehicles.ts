@@ -6,6 +6,7 @@ import {PLAYER_VEHICLE_HANDLE,type SavedTrainPlacement,type ScmVehiclePool,type 
 import type {NativeCarDamage} from './nativeCarDamage';
 import {VEHICLE_SLOT_CAPACITY} from './nativeVehicleSlots';
 import type {NativeTrainCarriage} from './nativeTrain';
+import {FREEBIE_MODEL,setDriverFreebie,type FreebieVehicle} from '../vehicle/nativeFreebies';
 import {TRAIN_TRACK_FILES} from './nativeTrainTracks';
 
 interface SavedDamage extends NativeCarDamage {visible:boolean}
@@ -22,6 +23,8 @@ interface SavedVehicle {
  lock:number;
  dirt:number;
  upgradedStereo?:true;
+ freebies?:boolean;
+ pendingClub?:true;
  damage?:SavedDamage;
  train?:SavedTrainPlacement;
 }
@@ -99,7 +102,7 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    continue;
   }
   const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
-   train?:boolean;occupied?:boolean;carriage?:NativeTrainCarriage;colourIndices?:readonly number[]}|undefined;
+   freebies?:boolean;freebieModelRequested?:boolean;train?:boolean;occupied?:boolean;carriage?:NativeTrainCarriage;colourIndices?:readonly number[]}|undefined;
   if(!entity)continue;
   const model=entity.modelId??(synthetic?undefined:pool.modelOf(handle));
   if(typeof model!=='number')continue;
@@ -123,6 +126,10 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    // CVehicle::Save (0x565e68) keeps vehicleFlags, including bUpgradedStereo.
    // The fitted parts, remap and nitro in a garage's CStoredCar are separate.
    ...(entity.upgradedStereo?{upgradedStereo:true as const}:{}),
+   // SetDriver spends bFreebies on entry. Police cars re-arm it for
+   // the shotgun, while a Caddy leaves a separate club request pending.
+   ...(entity.freebies!==undefined?{freebies:entity.freebies}:{}),
+   ...(model===FREEBIE_MODEL.caddy&&entity.freebieModelRequested?{pendingClub:true as const}:{}),
    rotation:basis&&quaternionFromRows(basis.right,basis.forward,basis.up),
    health,colours,lock:w.vehicleDoorLockStatus?.(read)??1,dirt:entity.dirtLevel??0});
   if(driven){
@@ -168,6 +175,8 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   check(p&&[p.x,p.y,p.z,row.heading,row.health,row.dirt].every(finite)&&row.health>0&&row.dirt>=0&&row.dirt<=15);
   check(c&&[c.primary,c.secondary,c.tertiary,c.quaternary].every(byte)&&byte(row.lock));
   check(row.upgradedStereo===undefined||row.upgradedStereo===true);
+  check(row.freebies===undefined||(!row.train&&typeof row.freebies==='boolean'));
+  check(row.pendingClub===undefined||(row.pendingClub===true&&model===FREEBIE_MODEL.caddy&&row.freebies!==undefined));
   const d=row.damage;
   if(d!==undefined)check(d&&typeof d.visible==='boolean'&&states(d.doors,6,4)&&states(d.panels,7,3)&&states(d.wheels,4,2)
    &&Array.isArray(d.lights)&&d.lights.length===4&&Array.from(d.lights).every(v=>typeof v==='boolean'));
@@ -191,10 +200,19 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    // The saved position is already the body's centre. Don't apply the model's height again.
    // A restored engine is projected onto its rails and painted at creation.
    if(!row.train)pool.setPosition(handle,position);
-   pool.apply(handle,()=>{
+   pool.apply(handle,entity=>{
     pending.delete(handle);
     const w=runtime.world;
     if(row.train){w?.setVehicleHealth?.(handle,health);return;}
+    // Extract restores vehicleFlags (+0x568) before LoadVehiclePool
+    // seats CJ. Older driver saves already include entry rewards in
+    // the player state. Rebuild the flag without paying those again.
+    const bonus=entity as FreebieVehicle;
+    if(typeof bonus.freebies==='boolean'){
+     if(row.freebies!==undefined)bonus.freebies=row.freebies;
+     else if(data.driver===handle)setDriverFreebie(bonus);
+     if(row.pendingClub)bonus.freebieModelRequested=true;
+    }
     if(q)w?.setVehicleQuaternion?.(handle,q.x,q.y,q.z,q.w);
     w?.changeVehicleColour?.(handle,c.primary,c.secondary);
     w?.setExtraCarColours?.(handle,c.tertiary,c.quaternary);
