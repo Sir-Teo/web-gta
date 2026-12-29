@@ -74,6 +74,11 @@ export class NativeText {
    if(touch)return 'Swipe the center of the screen to aim. Tap ~k~~PED_FIREWEAPON~ to shoot.';
    if(naming.pad)return 'Use the RIGHT STICK to aim. Press ~k~~PED_FIREWEAPON~ to fire.';
   }
+  if(touch&&this.mission?.name==='BS'){
+   if(key==='BS_A_1')return 'Hold H-BRAKE while stopped to start a burnout.';
+   if(key==='BS_A_2')return 'Keep holding H-BRAKE and steer left or right to spin the bike.';
+   if(key==='BS_B_1')return 'Build up speed, then hold H-BRAKE to slide around the cone and ride back.';
+  }
   if(touch&&this.mission?.name==='STEAL2'&&key==='STE2_03')return 'Tap NITROUS to trigger a boost.';
   if(this.mission?.name==='ZERO2'&&key==='ZER2_4'){
    if(touch)return 'Tap CANCEL to self-destruct.';

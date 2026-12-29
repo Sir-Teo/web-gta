@@ -52,7 +52,7 @@ import {NativeBodyExercise,applyBodyExercise} from './simulation/nativeBodyExerc
 import {NativeDrivingTraining} from './simulation/nativeDrivingTraining';
 import {NativeCyclingTraining} from './simulation/nativeCyclingTraining';
 import {NativeMotorbikeTraining,motorbikeTrainingMoving} from './simulation/nativeMotorbikeTraining';
-import {bikeContactPointCount} from './simulation/nativeBikeControls';
+import {bikeContactPointCount,touchBikeBurnout} from './simulation/nativeBikeControls';
 import {STAT_CALORIES,STAT_CITY_UNLOCKED,STAT_FIRES_STARTED,STAT_PHOTOGRAPHS_TAKEN,STAT_COST_OF_PROPERTY_DAMAGED,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_MONEY_SPENT_ON_PROPERTY,STAT_MAX_HEALTH,STAT_PEOPLE_YOUVE_WASTED,STAT_PROGRESS_MADE,STAT_TOTAL_RESPECT,ScmStats} from './engine/ScmGameState';
 import {NativeShinyTexts} from './render/NativeShinyTexts';
 import {pedSignalQuad,type ShinyQuad} from './world/nativeShinyTexts';
@@ -8907,14 +8907,16 @@ async function boot() {
          bike.aircraftImpacts=aircraftImpacts;
          bike.wetRoads=weatherStarted?weather.wetRoads:0;
          if(!bike.occupied||bike.scriptDriven){bike.beforeStep(step,bike.autopilotInput(),importedScene?.sources,gameFrameDue);continue;}
-         const held=!boatOrBikeInput||bikeMount.active&&bikeMount.bike===bike;
+         const burnout=boatOrBikeInput&&input.touchHandbrake&&touchBikeBurnout(bike.motorbike,bike.quad,bike.speed());
+         const bikeInput=burnout?{throttle:0,steer:steerAxes.x,brake:false,pedals:{accelerate:1,reverse:1}}:boatOrBikeInput;
+         const held=!bikeInput||bikeMount.active&&bikeMount.bike===bike;
          // INTRO's bicycle help names Accelerate. Its digital buttons also feed the sprint controller, including
          // Cross and touch Gas which both emit KeyW. Shift remains an alternate way to pedal on a keyboard.
          const pedalHeld=!bike.motorbike&&input.down('KeyW');
          const pedalPressed=!bike.motorbike&&acceleratePressed;
          // The hop is VEHICLE_FIREWEAPON_ALT, Left Ctrl (CBmx::ProcessBunnyHop reads LeftShoulder1): the mouse and Right Ctrl only fire.
          bike.beforeStep(step,held?{throttle:0,steer:0,brake:true,disabled:!canDriveBoatOrBike,driveBy:bikeDriveBy}
-          :{...boatOrBikeInput,leanForward:cycling?.lean,hop:input.down('ControlLeft'),sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources,gameFrameDue);
+          :{...bikeInput,leanForward:cycling?.lean,hop:input.down('ControlLeft'),sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources,gameFrameDue);
         }
         // CBmx::ProcessAI calls cycling immediately after its player pedal/boost decision. Preserve that frame's
         // gas and pre-integration velocity, and native 30-Hz counter scheduling shared by other training tasks.
@@ -9828,7 +9830,7 @@ async function boot() {
        if(!game.help.statId){
         const [key,number]=(blackjackResult?'BJ_H4':help).split('#');
         // CWidgetHelpText::AddMessageToQueue gives Android's 0A6D help nine seconds.
-        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&key==='HM9_49'?9000:5000;
+        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1')?9000:5000;
         hud.help(key?()=>{
          if(controlNaming()==='touch'&&game.miniGameInProgress){
           const table=touchCasinoActions(game.miniGameOwner as ScmThread|undefined);

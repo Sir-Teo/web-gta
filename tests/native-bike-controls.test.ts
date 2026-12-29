@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {bikePedals,bikeSteerFraction,bikeSteeringAngle} from '../src/simulation/nativeBikeControls';
+import {touchBikeBurnout,bikePedals,bikeSteerFraction,bikeSteeringAngle} from '../src/simulation/nativeBikeControls';
 import {steerFraction} from '../src/simulation/nativeQuadSteer';
 
 test('CBike::ProcessControlInputs steers in proportion to the raw steer; CAutomobile squares it',()=>{
@@ -33,4 +33,13 @@ test('motorcycle steering matches iOS ARM64 captures for limited lock and return
   {input:{requested:-.23924800753593445,lean:.25,velocityX:.4,forwardSpeed:.4,frontContact:false},angle:-.23924800753593445},
  ];
  for(const {input,angle} of captures)expect(bikeSteeringAngle({...base,...input})).toBe(angle);
+});
+
+test('only a nearly stationary motorcycle converts the touch handbrake into both pedals',()=>{
+ for(const sign of [-1,1]){
+  expect(touchBikeBurnout(true,false,sign*.116)).toBe(true);
+  expect(touchBikeBurnout(true,false,sign*.117)).toBe(false);
+ }
+ expect(touchBikeBurnout(false,false,0)).toBe(false);
+ expect(touchBikeBurnout(true,true,0)).toBe(false);
 });

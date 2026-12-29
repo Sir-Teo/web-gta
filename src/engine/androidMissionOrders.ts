@@ -529,7 +529,41 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    rules.set(52433,(_,i)=>{if(i.name==='SKIP_CUTSCENE_START_INTERNAL')i.opcode=0;});
    before(57523,'RETURN','SWITCH_ENTRY_EXIT',{type:9,value:'CARLS'},1);
    break;
-  case 120:literal('SET_VAR_INT',[3487],1,16000);break; // Bike school, second lesson
+  case 120:{ // BSKOOL
+   literal('SET_VAR_INT',[3487],1,16000);
+   // Android +2040 and +2168 split the burnout and steering instructions.
+   // The second hint is a one-shot even if the player waits on the bike.
+   for(const at of [1970,2078,3722,3798])rules.set(at,(t,i)=>{
+    if(i.name!=='PRINT_NOW')return;
+    if(at===1970)t.locals.setInt32(82*4,0,true);
+    if(at===2078){
+     if(t.locals.getInt32(82*4,true)){i.opcode=0;return;}
+     t.locals.setInt32(82*4,1,true);
+     i.parameters[0].value='BS_A_2';
+    }
+    i.name='PRINT_HELP';i.opcode=scmOpcode(i.name);i.parameters.length=1;
+   });
+   // +15891 starts the timer on motion without requiring a digital pedal.
+   rules.set(17531,(t,i)=>{i.opcode=0;i.end=t.base+17554;});
+   // +2819 compares successive speed vectors to finish the 360, while
+   // retaining the existing exit and timeout checks. The web block leaves
+   // the mobile velocity slots 79..81 unused. Ignore resting solver jitter.
+   rules.set(2725,(t,i)=>{
+    const v=world(t,i,'getCarSpeedVector')(t.locals.getInt32(38*4,true));
+    const stopped=Math.hypot(v.x,v.y,v.z)<.01;
+    let changed=false;
+    for(const [n,value] of [v.x,v.y,v.z].entries()){
+     const at=(79+n)*4,current=stopped?0:Math.fround(value);
+     if(t.locals.getFloat32(at,true)!==current)changed=true;
+     t.locals.setFloat32(at,current,true);
+    }
+    if(changed){i.parameters[0].value=21;i.end=t.base+2741;}
+    else{i.opcode=0;i.end=t.base+2763;}
+   });
+   literal('IS_FLOAT_VAR_GREATER_THAN_NUMBER',[17728],1,1);
+   literal('SUB_VAL_FROM_FLOAT_VAR',[17766],1,1);
+   break;
+  }
   case 122:cancelDelay(8311);cancelDelay(11157);break;
   case 123:cancelDelay(6138);cancelDelay(8506);break;
   case 124: // Vigilante, APK local 170

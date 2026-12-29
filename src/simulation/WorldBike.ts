@@ -1,3 +1,4 @@
+import {nativeForceVelocityDelta} from './nativeSpring';
 import {BIKE_KNOCK_OFF,type BikeKnockOffMode} from '../engine/bikeKnockOffMode';
 import {nativeSeatPosition} from '../vehicle/nativeSeatPosition';
 import {CarExitSpace} from './nativeCarExit';
@@ -1084,6 +1085,10 @@ export class WorldBike extends DrivableVehicle {
   let yaw=tyres?bicycleHeadingRate(forward,airTurn??this.body.angvel(),this.lastCollisionSeconds===0?this.stepTurn:undefined)
    :freeTurn?(airTurn??this.body.angvel()).y
    :Math.max(-2.5,Math.min(2.5,speed*Math.tan(steerAngle)/KINEMATIC_WHEELBASE));
+  // A burnout pivots on the front tyre even with no forward travel.
+  // Carry its spin into the next step instead of resetting it to speed / radius.
+  const pivot=drivenMotorcycle&&burnout&&!this.brake;
+  if(pivot)yaw=this.body.angvel().y;
   if(freeTurn){
    // A ridden CBmx can keep turning with the stick in the air (CBmx::ProcessAI, iOS 0x100458ddc).
    if(bicycle&&this.occupied){
@@ -1175,6 +1180,7 @@ export class WorldBike extends DrivableVehicle {
     // CBike applies both tyre forces to the motion already updated by the springs.
     if(drivenMotorcycle)motion=this.stepBikeTyres(dt,q,forward,motion,centerOfMass,drivenMotorcycle,
      {steering:steerAngle,thrust,brake:nativeBrake,handbrake:this.brake||!!input.disabled,burnout:burnout&&!this.brake,player});
+    if(pivot)angular.y=motion.angular.z*50;
     Object.assign(linear,browserBikeSpeed(motion.linear));
    }
   }
@@ -1491,6 +1497,13 @@ export class WorldBike extends DrivableVehicle {
     ({normal,groundSpeed,material}=tyre);
    }
    const burnout=rear&&input.burnout;
+   if(burnout&&!bicycle){
+    // CBike::ProcessControl (Android 0x6b8480) applies the rear contact
+    // as force and the scaled right axis as lever. Only yaw is free here.
+    const scalar=-.0007*input.steering*h.turnMass*timeStep,right=chassis.right;
+    const delta=nativeForceVelocityDelta({force:point,point:{x:right.x*scalar,y:right.y*scalar,z:right.z*scalar},centerOfMass,mass:h.mass,turnMass:h.turnMass});
+    motion={linear:motion.linear,angular:{...motion.angular,z:motion.angular.z+delta.angular.z}};
+   }
    const brakeBias=input.player?f(2*(rear?f(1-h.brakeBias):h.brakeBias)):1;
    const basis=motorcycleWheelBasis(chassis,normal,rear?0:input.steering);
    const result=stepMotorcycleTyre({...basis,chassis,motion,point,centerOfMass,

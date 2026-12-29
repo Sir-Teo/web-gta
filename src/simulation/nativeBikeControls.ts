@@ -3,6 +3,13 @@
  * angle is the steering lock times the raw steer itself, not its square as CAutomobile has it. */
 export function bikeSteerFraction(raw:number){return Math.max(-1,Math.min(1,raw));}
 
+/** Touch widget 4 sets both pedals at low forward speed instead of locking
+ * the rear wheel. CPad::GetHandBrake (Android 0x49da3c, 0x49db10)
+ * divides native speed by 0.00555556 before the 0.42 threshold. */
+export function touchBikeBurnout(motorbike:boolean,quad:boolean,speed:number){
+ return motorbike&&!quad&&Math.abs(speed)<.42*.00555556*50;
+}
+
 const f=Math.fround;
 const STEER_REST_SPEED=f(.01),STEER_RETURN=f(.96),BIKE_TRACTION_SCALE=f(.0039999997);
 

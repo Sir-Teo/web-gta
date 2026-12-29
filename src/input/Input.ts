@@ -310,6 +310,7 @@ export class Input {
     const roll=stick?(this.stickFromPad?stick.x:stickSteering(stick.x)):Number(this.down('KeyD'))-Number(this.down('KeyA'));
     return {pitch,roll,brake,throttle:Number(this.down('KeyW'))-Number(this.down('KeyS')),rudder:Number(this.down('KeyE'))-Number(this.down('KeyQ'))};
   }
+  get touchHandbrake(){return this.buttons.touch.has('Space');}
   vehiclePedals(){
     const stick=this.activeStick,{forward,back}=this.heldPedals(!stick&&this.tilt===undefined);
     return forward||back?{accelerate:Number(forward),reverse:Number(back)}:splitThrottle(stick?.y??0);
