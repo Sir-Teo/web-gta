@@ -34,7 +34,7 @@ function fixture(){
   }
   p.bindScriptProgress(r);
   const globals=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength);
-  return {p,r,run,stats:r.game.stats,globals,at:(offset:number)=>globals.getInt32(offset,true)};
+  return {p,r,run,inventory,stats:r.game.stats,globals,at:(offset:number)=>globals.getInt32(offset,true)};
  };
  return {sim,load,progress,edit:(data:object)=>{raw=JSON.stringify({...JSON.parse(raw!),...data});}};
 }
@@ -304,5 +304,56 @@ test('an old compact save identifies only the trainer who taught the equipped fi
    expect([32612,32616,32632,32620,32624,32628].map(b.at)).toEqual(expected);
    expect(b.stats.get(198)).toBe(0);
   }
+ }finally{f.sim.dispose();}
+});
+
+test('the shooting range keeps completed rounds, skill gains and its one-time final award',()=>{
+ const f=fixture();
+ try{
+  const load=()=>{
+   const v=f.load();
+   for(const id of [69,75,72,77])v.stats.bind(id,{
+    get:()=>v.inventory.practice.get(id-47)??0,set:n=>{v.inventory.practice.set(id-47,n);},
+   });
+   return v;
+  };
+  const win=(v:ReturnType<typeof load>,round:number)=>{
+   v.globals.setInt32(32496,round,true);
+   // SHRANGE +5617 through SET_INT_STAT, including each weapon's third-round bonus.
+   expect(v.run(113,5617,33+(round===11?6:round%3===2?2:1))).toBe(5939);
+   expect(v.at(7444)).toBe(round+1);
+  };
+  const a=load();
+  for(const [at,value] of [[260,3],[1792,2],[1808,8],[1816,1],[1820,2],[1824,1],[5372,1],[5384,1]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,14);a.stats.set(0,14);a.stats.set(224,86);
+  a.run(113,770,1); // Only pistol and Micro SMG before the countryside unlocks.
+  for(let i=0;i<6;i++)win(a,i);
+  const intro=captureIntroCheckpoint(a.r,true)!;
+  expect(intro.stage).toBe(10);
+  expect(a.p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}})).toBe(true);
+  const b=load();restoreIntroCheckpoint(b.r,b.p.savedLocation!.intro!,500);
+  expect([b.stats.get(69),b.stats.get(75),b.stats.get(0)]).toEqual([200,200,16]);
+  expect(b.run(113,5617,3)).toBe(5939); // Round zero skips the old skill award.
+  expect([b.at(7444),b.stats.get(174),b.at(21092),b.at(21088)]).toEqual([6,6,2,0]);
+  b.run(113,795,5); // First visit after opening San Fierro.
+  expect([b.at(21092),b.at(21096)]).toEqual([3,1]);
+  expect(b.p.save()).toBe(true);
+  expect(load().at(21096)).toBe(1);
+  b.run(113,4068,1);
+  for(let i=6;i<9;i++)win(b,i);
+  b.run(113,870,1);
+  const money=b.r.game.money;
+  for(let i=9;i<12;i++)win(b,i);
+  expect(b.r.game.money-money).toBe(10000);
+  expect(b.p.save()).toBe(true);
+  const c=load();
+  expect([c.at(7444),c.stats.get(174),c.at(21092),c.at(21088),c.at(21096)]).toEqual([12,12,4,1,0]);
+  const story=captureCampaign(c.r,600,true)!;
+  const d=load();restoreCampaign(d.r,JSON.parse(JSON.stringify(story)),1100);
+  d.globals.setInt32(32496,11,true);
+  expect(d.run(113,5617,3)).toBe(5939); // Skip the final $10,000.
+  f.edit({sideJobs:{stats:{174:13},globals:{21092:5}}});
+  const invalid=load();
+  expect([invalid.at(7444),invalid.at(21092),invalid.stats.get(174)]).toEqual([0,0,0]);
  }finally{f.sim.dispose();}
 });
