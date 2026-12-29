@@ -176,3 +176,34 @@ test('the optional partner reward and one-time hint survive between GFAGNT visit
  a.flags.setInt32(1624,0,true);
  expect(captureIntroCheckpoint(a.r,true)).toBeDefined();
 });
+
+test('GFAGNT keeps Denise’s date history through a breakup and a campaign reload',()=>{
+ const a=losSantos();
+ for(const [at,value] of [[260,3],[1792,2],[1808,8],[1816,1],[1820,2],[1824,1],[5372,1],[5384,1]])a.flags.setInt32(at,value,true);
+ a.r.game.stats.set(147,14);a.r.game.stats.set(0,14);a.r.game.stats.set(224,86);
+ a.run(41340,1,22);
+ const agent=(r:ScmRuntime,from:number,stop:number)=>{
+  const code=r.scriptSpace.slice();code.set([1,0,4,0],55976+stop); // WAIT in place of RETURN
+  const t=new ScmThread(code,55976+from,0,undefined,{game:r.game,world:r.world,startScript(){}},r.scriptSpace);
+  expect(t.run(0,256)).toBe('waiting');
+ };
+ const history=(r:ScmRuntime)=>[184,185,186,187,188,189].map(id=>r.game.stats.get(id));
+ agent(a.r,88049,88868); // first home marker
+ expect(history(a.r)).toEqual([1,0,1,0,0,0]);
+ expect(captureIntroCheckpoint(a.r,true)?.stage).toBe(10);
+ for(const bits of [1<<2,(1<<2)|(1<<4),0]){
+  a.flags.setInt32(1560,bits,true);agent(a.r,93763,94137);
+ }
+ expect(history(a.r)).toEqual([1,1,1,1,2,0]);
+ expect(captureIntroCheckpoint(a.r,true)).toBeUndefined();
+ const b=losSantos();
+ restoreCampaign(b.r,JSON.parse(JSON.stringify(captureCampaign(a.r,0,true))),100);
+ agent(b.r,88049,88868);
+ expect(history(b.r)).toEqual([1,1,1,1,2,0]);
+ agent(b.r,88870,89425); // remove the marker and count a breakup
+ expect(history(b.r)).toEqual([0,1,1,1,2,1]);
+ expect(captureIntroCheckpoint(b.r,true)).toBeUndefined();
+ const c=losSantos();
+ restoreCampaign(c.r,JSON.parse(JSON.stringify(captureCampaign(b.r,100,true))),200);
+ expect(history(c.r)).toEqual([0,1,1,1,2,1]);
+});

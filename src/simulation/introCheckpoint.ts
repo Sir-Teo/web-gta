@@ -227,6 +227,10 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  // in one campaign snapshot. Denise has her own compact record.
  const partners=g.getUint32(1624,true);
  if(partners&(0x1e|(0x1e<<20)|(0x1e<<25)))return;
+ // GFAGNT records individual date outcomes and breakups separately from
+ // the rating. Keep them with the home marker so respawning it cannot
+ // double-count an active or lifetime relationship (stats 184 and 186).
+ if([185,187,188,189].some(id=>runtime.game.stats.get(id)>0))return;
  // Missions 3–6 seed their arcade leaderboards on first use. Keep each
  // switch with its score, level and initials arrays in the full save.
  if([21416,21700,24636,25620].some(at=>at+4<=g.byteLength&&g.getInt32(at,true)===1))return;
