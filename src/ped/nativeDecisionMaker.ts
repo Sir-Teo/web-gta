@@ -12,14 +12,14 @@
  * (CDecisionMakerTypes::LoadEventIndices is a stub); they are read but never asked for. */
 
 /** eEventType values of the events the decision makers answer (data/decision/PedEvent.txt). */
-export const EVENT={objectCollision:5,draggedOutCar:7,knockOffBike:8,damage:9,deadPed:11,potentialGetRunOver:12,potentialWalkIntoPed:13,shotFired:15,
+export const EVENT={vehicleCollision:1,objectCollision:5,draggedOutCar:7,knockOffBike:8,damage:9,deadPed:11,potentialGetRunOver:12,potentialWalkIntoPed:13,shotFired:15,
  pedEnteredMyVehicle:17,chatPartner:19,sexyPed:20,sexyVehicle:21,pedToChase:25,pedToFlee:26,attractor:27,vehicleThreat:30,gunAimedAt:31,inAir:33,vehicleDied:35,
  acquaintancePedHate:36,acquaintancePedDislike:37,acquaintancePedLike:38,acquaintancePedRespect:39,vehicleDamageWeapon:41,gotKnockedOverByCar:43,
  potentialWalkIntoObject:44,carUpsideDown:45,potentialWalkIntoFire:46,scriptedAttractor:48,shotFiredWhizzedBy:49,lowAngerAtPlayer:50,highAngerAtPlayer:51,
  leaderEnteredCarAsDriver:54,leaderExitedCarAsDriver:55,potentialWalkIntoVehicle:56,onFire:58,fireNearby:59,
  soundQuiet:62,acquaintancePedHateBadlyLit:63,seenPanickedPed:65,inWater:66,playerCommandToGroup:71,seenCop:72,vehicleDamageCollision:73,danger:75,vehicleOnFire:79} as const;
 /** CEvent::GetEventPriority of those events (Events/*.h). */
-export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.objectCollision]:57,[EVENT.potentialWalkIntoObject]:27,[EVENT.knockOffBike]:70,[EVENT.onFire]:66,[EVENT.fireNearby]:17,[EVENT.potentialWalkIntoFire]:31,[EVENT.damage]:65,[EVENT.shotFiredWhizzedBy]:36,
+export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.vehicleCollision]:58,[EVENT.objectCollision]:57,[EVENT.potentialWalkIntoObject]:27,[EVENT.knockOffBike]:70,[EVENT.onFire]:66,[EVENT.fireNearby]:17,[EVENT.potentialWalkIntoFire]:31,[EVENT.damage]:65,[EVENT.shotFiredWhizzedBy]:36,
  [EVENT.draggedOutCar]:40,[EVENT.pedEnteredMyVehicle]:39,[EVENT.chatPartner]:5,[EVENT.sexyPed]:4,[EVENT.sexyVehicle]:3,[EVENT.pedToFlee]:2,[EVENT.pedToChase]:1,[EVENT.potentialWalkIntoPed]:28,[EVENT.potentialWalkIntoVehicle]:29,
  [EVENT.potentialGetRunOver]:51,[EVENT.gunAimedAt]:50,[EVENT.inAir]:61,[EVENT.inWater]:62,[EVENT.shotFired]:35,
  [EVENT.acquaintancePedHate]:26,[EVENT.acquaintancePedDislike]:24,[EVENT.acquaintancePedRespect]:23,[EVENT.acquaintancePedLike]:22,

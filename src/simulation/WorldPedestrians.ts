@@ -71,7 +71,7 @@ import {GUN_FLASH_START,gunFlashAlpha,stepGunFlash} from '../weapons/nativeGunFl
 import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd,shotgunPelletCount,shotgunPelletFrame,shotgunPelletOffset,SHOTGUN_TYPES} from './npcGun';
 import type {DamageKind,ShotCreator} from '../weapons/WeaponSystem';
 import type {PedShotPose} from '../weapons/nativeGunshell';
-import {WALK_ROUND_PAD,crossesObject,crossesVehicle,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
+import {WALK_ROUND_PAD,changesVehicleSide,crossesObject,crossesVehicle,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
 import {fireAvoidanceRadius,fireDetour} from '../ped/nativeWalkRoundFire';
 import {walkRoundObjectPoseChanged} from '../ped/nativeWalkRoundObject';
 import {WalkRoundBuildingRoute,buildingCollisionFacing,type V3 as NativeV3} from '../ped/nativeWalkRoundBuilding';
@@ -6079,8 +6079,13 @@ export class WorldPedestrians {
     (a,b)=>this.fixedAcrossWalk(a,b,q.y)):undefined;
    // A cleared response still allows ComputeVehicleCollisionResponse (0x4f2d84)
    // to start WalkRoundCar after actual contact. A covered waypoint needs its exit route.
-   if(ped&&!covered&&ped.walkCarContact!==body.handle&&
-      (!due||ped.vehicleScanner?.entities[0]!==car||!this.scanWalkRoundCar(ped,target,car,c,footprint)))continue;
+   if(ped&&!covered){
+    if(ped.walkCarContact===body.handle){
+     // CEventVehicleCollision::AffectsPed (Android 0x4e4c14) rejects a destination on the same side.
+     if(!changesVehicleSide(q,target,footprint))continue;
+     this.noteEvent(ped,EVENT.vehicleCollision);
+    }else if(!due||ped.vehicleScanner?.entities[0]!==car||!this.scanWalkRoundCar(ped,target,car,c,footprint))continue;
+   }
    const via=covered?.[0]??walkRoundCar(q,target,footprint,WALK_ROUND_PAD,(from,to)=>this.fixedBetween(from,to,q.y+.5));
    if(!via)continue;
    aim=via;nearest=d2;
@@ -8293,7 +8298,8 @@ export class WorldPedestrians {
    const kind=trainKills||contact.powered||vehicleKillsPeds(speedSquared)?pedVehicleImpact(impact.pedIntensity*(trainKills?2:1),-normal.y):'push';
    // A walker can be pushed clear before the controller sweep records the car.
    // Use the actual closing contact and its facing threshold (Android 0x4e4bb0).
-   if(p.mission&&kind==='push'&&normal.x*Math.sin(heading)+normal.z*Math.cos(heading)>=.35)p.walkCarContact=body.handle;
+   if(p.mission&&kind==='push'&&!vehicleKillsPeds(speedSquared)&&
+      normal.x*Math.sin(heading)+normal.z*Math.cos(heading)>=.35)p.walkCarContact=body.handle;
    // KillPedWithCar 0x598a30–74. DestroyCarMelee protects the attacker
    // only against their own target below 7.5 m/s. The push still applies.
    const attack=this.carAttack(p);

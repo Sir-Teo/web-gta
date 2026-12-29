@@ -42,9 +42,11 @@ for(const mode of ['normal','cleared','default','reset'])test('a scripted walker
  expect(result.events).toContain(56);
  if(mode==='reset')expect(result.dm).toBe(-1);
  if(mode==='cleared'){
+  expect(result.events).toContain(1);
   expect(result.route.x).toBeGreaterThan(2502);
   expect(result.nearest).toBeLessThan(1.8);
  }else{
+  expect(result.events).not.toContain(1);
   expect(result.route.x).toBeLessThan(2501);
   expect(result.nearest).toBeGreaterThan(2);
  }

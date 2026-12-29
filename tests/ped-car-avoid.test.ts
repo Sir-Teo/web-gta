@@ -58,3 +58,23 @@ test('the vehicle scanner rejects destinations on the same side and glancing rou
  expect(crossesVehicle({x:-4,z:2.36},{x:4,z:2.36},footprint)).toBe(false);
  expect(crossesVehicle({x:-2,z:1.5},{x:0,z:3.5},footprint)).toBe(false);
 });
+
+test('actual contact on a crossing leg reports event 1 once and overrides the earlier warning',()=>{
+ const {crowd,walker,step}=fixture();
+ crowd.noteEvent(walker,56);
+ walker.walkCarContact=8;
+ step(0);
+ expect(walker.highestEvent).toEqual({type:1,priority:58});
+ expect(crowd.decide).not.toHaveBeenCalled();
+ crowd.noteEvent(walker,0);step(.1);
+ expect(walker.highestEvent).toBeUndefined();
+});
+
+test('a contact on the destination side of the vehicle leaves the original task untouched',()=>{
+ const {walker,step}=fixture();
+ walker.walkCarContact=8;
+ walker.order.x=-2;
+ expect(step(0)).toEqual({x:2,z:0});
+ expect(walker.highestEvent).toBeUndefined();
+ expect(walker.order.carRoute).toBeUndefined();
+});

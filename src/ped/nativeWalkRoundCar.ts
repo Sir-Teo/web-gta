@@ -36,10 +36,13 @@ export function crossesObject(from:V2,to:V2,box:BoxFootprint,dy=0){
 
 // CEventPotentialWalkIntoVehicle::AffectsPed, Android 0x4e8ab0. A walker
 // going to another point on the same side of the car need not go around it.
-export function crossesVehicle(from:V2,to:V2,box:BoxFootprint,dy=0){
+export function changesVehicleSide(from:V2,to:V2,box:BoxFootprint){
  const a=local(box,from),b=local(box,to),L=box.halfLength+.35,W=box.halfWidth+.35;
  const side=({u,v}:typeof a)=>Math.abs(u)*W>Math.abs(v)*L?Math.sign(u):2*Math.sign(v);
- return side(a)!==side(b)&&segmentCrosses(a,b,L,W,.5,dy);
+ return side(a)!==side(b);
+}
+export function crossesVehicle(from:V2,to:V2,box:BoxFootprint,dy=0){
+ return changesVehicleSide(from,to,box)&&crossesObject(from,to,box,dy);
 }
 
 /** How far inside the padded box still counts as on its edge, so a ped that has just reached a corner, or stands on a
