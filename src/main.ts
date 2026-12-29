@@ -90,7 +90,7 @@ function scriptVehicleSpeed(entity:unknown){
  const v=scriptVehicleMotion(entity);
  return Math.hypot(v.x,v.y,v.z);
 }
-const riderFlags=['getOutUpsideDownCar','canBeShotInVehicle','cantBeDraggedOut','stayInSamePlace','kindaStayInSamePlace','ignoreWeaponRange','ignoreHeightDifferenceFollowingNodes',
+const riderFlags=['getOutUpsideDownCar','canBeShotInVehicle','cantBeDraggedOut','stayInCarOnJack','stayInSamePlace','kindaStayInSamePlace','ignoreWeaponRange','ignoreHeightDifferenceFollowingNodes',
  'doesntDropWeaponsWhenDead','deathPickupsPersist','neverLeavesGroup','signalAfterKill','druggedUp','targetPriority','bleeding',
  'upperBodyDamageAnimsOnly','notAllowedToDuck'] as const;
 type RiderFlags=Pick<NonNullable<Pedestrian['flags']>,typeof riderFlags[number]>;
@@ -2712,7 +2712,11 @@ async function boot() {
     scriptExit:{
      begin(){
       rider.exitingSeat=true;
-      if(clearTask&&owner&&handle!==undefined)owner.beginScriptOccupantExit(handle,rider);
+      if(clearTask&&owner&&handle!==undefined){
+       owner.beginScriptOccupantExit(handle,rider);
+       // Both the pullout and the driver displaced by a passenger-side entry send event 7.
+       if(!onFootExit&&rider.health>0)owner.recordSeatedPedEvent(handle,EVENT.draggedOutCar,EVENT_PRIORITY[EVENT.draggedOutCar]);
+      }
      },
      place(position,heading,lying,release){
       if(rider.gone||owner!==mission){release();return true;}
@@ -2924,7 +2928,7 @@ async function boot() {
    const rider=borrowedPopulationSeats.get(seat)?.rider,handle=rider&&mission?.peds.handleOf(rider);
    return handle!==undefined&&mission?.forcesDeathInCar(handle)===true;
   };
-  const recordRiderVehicleEvent=(rider:object|undefined,event:SeatedVehicleEvent|typeof EVENT.knockOffBike)=>{
+  const recordRiderVehicleEvent=(rider:object|undefined,event:SeatedVehicleEvent|typeof EVENT.knockOffBike|typeof EVENT.pedEnteredMyVehicle)=>{
    const owner=mission,handle=rider&&owner?.peds.handleOf(rider);
    if(handle!==undefined)owner?.recordSeatedPedEvent(handle,event,EVENT_PRIORITY[event]);
   };
@@ -3365,8 +3369,13 @@ async function boot() {
    };
   };
   carEntry.onGotIn=car=>{police?.crewLeave(car);emergency?.crewLeave(car);
-   for(const rider of scriptRiders)if(rider.ambientPassenger&&rider.car===car&&rider.health>0&&!rider.exitingSeat)
-    rider.leaveTrafficAt=gameTimeMs+pedEnteredVehicleLeaveDelay(Math.floor(Math.random()*65536))*1000;
+   // MakeUndraggedPassengerPedsLeaveCar (Android 0x64e6e8) skips the dragged seat
+   // and any passenger told to stay aboard. SYND4 reads the event on its bodyguard.
+   for(const rider of scriptRiders){
+    if(rider.car!==car||rider.seat==='driver'||rider.seat<0||rider.offset||rider.gone||rider.health<=0||rider.exitingSeat||rider.stayInCarOnJack)continue;
+    recordRiderVehicleEvent(rider,EVENT.pedEnteredMyVehicle);
+    if(rider.ambientPassenger)rider.leaveTrafficAt=gameTimeMs+pedEnteredVehicleLeaveDelay(Math.floor(Math.random()*65536))*1000;
+   }
    // A drive-by shooter has no exit of his own: the entry plays it, after ComputePedEnteredVehicleResponse's 300 to
    // 600 ms as the crews wait, and he stands up a gang member by the door.
    const shooter=driveby?.crewLeave(car);
@@ -13574,8 +13583,11 @@ async function boot() {
                  playerStreetGroupFollowers:()=>(pedestrians?.streetFollowers()??0)+carEntry.ridingFollowers(),
                  streetPassengerExiting:ped=>{
                   const passenger=asRider(ped);
-                  if(passenger?.ambientPassenger)return !!passenger.exitingSeat||!!passenger.passengerExit?.running();
-                  if(passenger?.populationSeat)return !!passenger.populationSeat.exiting||!!passenger.exitingSeat||carEntry.isAnimatingPopulationExit(passenger.populationSeat);
+                  // A jack already owns the exit. Let the task that SYND4 assigns through the
+                  // event wait for the same occupant on foot instead of trying that door again.
+                  if(passenger?.exitingSeat)return true;
+                  if(passenger?.ambientPassenger)return !!passenger.passengerExit?.running();
+                  if(passenger?.populationSeat)return !!passenger.populationSeat.exiting||carEntry.isAnimatingPopulationExit(passenger.populationSeat);
                   return false;
                  },
                  requestStreetPassengerExit:(ped,immediate,onFoot,elapsed,skipClose,initialSpeed)=>{
