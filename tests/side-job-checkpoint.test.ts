@@ -1,3 +1,4 @@
+import {readImgEntry,readImgIndex} from '../src/assets/img';
 import {captureIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFileSync} from 'node:fs';
 import {beforeAll,expect,test} from 'vitest';
@@ -399,5 +400,46 @@ test('the Chiliad challenge keeps all three finish timers, the next course and o
   f.edit({sideJobs:{globals:{7196:4,7232:-1,7204:2}}});
   const bad=load();
   expect([7196,7232,7204].map(bad.at)).toEqual([1,0,0]);
+ }finally{f.sim.dispose();}
+});
+
+test('lighter workouts cannot replace a personal best after a compact save',async()=>{
+ const f=fixture();
+ try{
+  const file=new Blob([new Uint8Array(readFileSync('public/play/world/files/scripts/script.img'))]);
+  const index=await readImgIndex(file);
+  const stream=async(name:string)=>readImgEntry(file,index.find(e=>e.name.toLowerCase()===name+'.scm')!);
+  const bench=await stream('gymbench'),dumb=await stream('gymdumb');
+  const bike=await stream('gymbike'),tread=await stream('gymtread');
+  const workout=(v:ReturnType<typeof f.load>,lighter:boolean)=>{
+   const run=(code:Uint8Array,offset:number,count:number,locals=new DataView(new ArrayBuffer(34*4)))=>{
+    const t=new ScmThread(code,offset,0,locals,{game:v.r.game,startScript(){}},v.r.scriptSpace);
+    expect(()=>t.run(0,count)).toThrow(/watchdog/);
+    return t.ip;
+   };
+   // Use each machine's own weight selection and best-lift comparison.
+   if(run(bench,lighter?4101:4231,6)===4272)run(bench,4272,1);
+   if(run(dumb,lighter?4265:4391,6)===4431)run(dumb,4431,1);
+   const locals=new DataView(new ArrayBuffer(34*4));
+   v.globals.setInt32(34876,650,true);locals.setInt32(33*4,80200,true);run(bike,5335,4,locals);
+   v.globals.setInt32(35012,370,true);locals.setInt32(32*4,93000,true);run(tread,5451,4,locals);
+  };
+  const a=f.load();
+  for(const [at,value] of [[260,3],[1792,2],[1808,3]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,6);a.stats.set(0,6);a.stats.set(224,17);
+  workout(a,false);
+  const records=(v:typeof a)=>[46,47,28,29,44,45].map(id=>v.stats.get(id));
+  expect(records(a)).toEqual([320,110,370,650,93,80]);
+  const intro=captureIntroCheckpoint(a.r,true)!;
+  expect(a.p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}})).toBe(true);
+  const b=f.load();restoreIntroCheckpoint(b.r,b.p.savedLocation!.intro!,500);
+  workout(b,true);
+  expect(records(b)).toEqual([320,110,740,1300,186,160]);
+  const c=f.load(true);
+  restoreCampaign(c.r,JSON.parse(JSON.stringify(captureCampaign(b.r,600,true))),1100);
+  expect(records(c)).toEqual(records(b));
+  f.edit({sideJobs:{stats:{46:321,47:115}}});
+  const bad=f.load();
+  expect([bad.stats.get(46),bad.stats.get(47)]).toEqual([0,0]);
  }finally{f.sim.dispose();}
 });

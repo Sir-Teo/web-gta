@@ -21,7 +21,10 @@ const trainers=[[32612,32624],[32616,32620],[32632,32628]] as const;
 // challenge once (+1679 BMX and +1748 NRG-500).
 const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184,9300,9304,7764,360,RANGE_HINT,MTB_PASSED,...trainers.map(([won])=>won)];
 const savedOffsets=[...flags,...counters,RANGE_SIZE,MTB_COURSE];
-const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,174,...stadiumRecords.map(([,id])=>id)];
+// GYMTREAD/GYMBIKE add distance and whole seconds at dismount. The
+// two strength machines compare each completed lift against its own best.
+const gymRecords=[28,29,44,45,46,47];
+const records=[...gymRecords,40,41,191,194,36,171,210,161,162,149,150,154,49,222,178,179,211,198,174,...stadiumRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
@@ -40,6 +43,9 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
  if(Number.isInteger(range)&&range>=2&&range<=4)globals[RANGE_SIZE]=range;
  for(const id of records){
   const value=data.stats?.[id];
+  if(gymRecords.includes(id)&&!Number.isInteger(value))continue;
+  if(id===46&&![40,60,80,100,120,160,200,240,280,320].includes(value))continue;
+  if(id===47&&(value<20||value>110||value%10!==0))continue;
   if(id===174&&value>12)continue;
   if(stadiumRecords.some(([,stat])=>stat===id)&&(!positiveInt(value)||value>=999999999))continue;
   if(id<120){
