@@ -391,10 +391,16 @@ test('an interrupted steering choice cannot select a layout on a later lift', as
     press('pointerup', 7);
     const afterCancel = popup.hidden;
     press('pointerdown', 8);
+    controls.setOddJobResult(true);
+    const duringPayout = popup.hidden;
+    controls.setOddJobResult(false);
     press('pointerup', 8);
-    return { afterBlur, afterScene, afterCancel, fresh: popup.hidden };
+    const afterPayout = popup.hidden;
+    press('pointerdown', 9);
+    press('pointerup', 9);
+    return { afterBlur, afterScene, afterCancel, duringPayout, afterPayout, fresh: popup.hidden };
   });
-  expect(values).toEqual({ afterBlur: false, afterScene: false, afterCancel: false, fresh: true });
+  expect(values).toEqual({ afterBlur: false, afterScene: false, afterCancel: false, duringPayout: true, afterPayout: false, fresh: true });
 });
 
 test('turning the phone and resuming wait for a fresh tilt reading', async ({ page }) => {

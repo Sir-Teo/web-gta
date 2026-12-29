@@ -9847,8 +9847,10 @@ async function boot() {
         const current=menus.menus[menus.currentMenuInUse];if(menus.inUse[menus.currentMenuInUse]&&current)draws.push(layoutMenu(current,true,menuText,paintColour,touchView));
        }
        hud.menus(draws);}
-      hud.bigMessages(hudBigMessages.draw(Math.max(0,gameTimeMs-hudBigMessagesClock),elementSize(hud.element).width||innerWidth,game.drawOddJobTitleBeforeFade,()=>{
-       hud.names.hideZoneName();game.help.set(undefined,true,false,false,game.messages);}));
+      const bigMessages=hudBigMessages.draw(Math.max(0,gameTimeMs-hudBigMessagesClock),elementSize(hud.element).width||innerWidth,game.drawOddJobTitleBeforeFade,()=>{
+       hud.names.hideZoneName();game.help.set(undefined,true,false,false,game.messages);});
+      hud.bigMessages(bigMessages);
+      touch?.setOddJobResult(!!bigMessages.whiteMiddleSmaller);
       hud.missionTitleShowing=hudBigMessages.missionTitleShowing;hudBigMessagesClock=gameTimeMs;
       // Each set is drawn afresh, the same text included; a stat update's "+" or "-" is drawn by displayStatUpdate itself.
       // INTRO clears the brief queue on mounting, leaving the instruction to get on the bike in the help box.

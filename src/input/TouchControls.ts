@@ -796,6 +796,14 @@ export class TouchControls {
  }
  private grabOffered=false;
  private courseChoice=false;
+ private oddJobResult=false;
+ // The first-drive question can cover the amount in a centered payout.
+ // Reuse showButtons so an interrupted choice also releases its pointer.
+ setOddJobResult(visible:boolean){
+  if(this.oddJobResult===visible)return;
+  this.oddJobResult=visible;
+  this.showButtons();
+ }
  private showButtons(){
   this.element.dataset.steering=this.steering;
   const mode=this.mode??'foot';
@@ -809,7 +817,7 @@ export class TouchControls {
    if(hideStick)this.releaseStick();
    this.stickZone.hidden=hideStick;
   }
-  const hideChoice=mode!=='vehicle'||this.hovercraft||hideStick||scriptButtons||this.settings.steeringChosen||!!this.editing;
+  const hideChoice=mode!=='vehicle'||this.hovercraft||hideStick||scriptButtons||this.oddJobResult||this.settings.steeringChosen||!!this.editing;
   if(this.steeringPopup.hidden!==hideChoice){
    this.steeringPopup.hidden=hideChoice;
    this.steeringPress=undefined;
