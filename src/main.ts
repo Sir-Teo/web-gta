@@ -6486,7 +6486,7 @@ async function boot() {
   };
   /** Streaming and the pause menu can hold the simulation independently. */
   let terrainPause=false;
-  let modelLoad:{ready:Promise<void>;startedAt:number}|undefined;
+  let modelLoad:{ready:Promise<void>;startedAt:number;finishesTurn?:boolean}|undefined;
   let resumeModelLoad=false;
   let coveredModelWaitAt:number|undefined;
   const streamingPaused=()=>terrainPause||!!modelLoad||!!cutscenes?.decision;
@@ -6498,6 +6498,7 @@ async function boot() {
     clock.reset();sound.setPlaying(false);
     const finish=(failed:boolean)=>{
       if(!alive||modelLoad?.ready!==ready)return;
+      if(!failed&&modelLoad.finishesTurn)resumeModelLoad=false;
       modelLoad=undefined;clock.reset();last=performance.now();
       if(failed){
         pause();menuBusy(false);hud.menuMessage('Mission data could not be loaded. Resume to retry.');
@@ -7804,6 +7805,9 @@ async function boot() {
       // Startup binding and campaign restore must run after the entire
       // scheduler pass, including any resumed asset commands.
       if(pending){
+       // This entity load completes the current pass. Only a replacement
+       // hold (e.g. LOAD_ALL_MODELS_NOW) needs input gated into the next.
+       if(modelLoad?.ready===pending)modelLoad.finishesTurn=true;
        void pending.then(()=>{
         if(alive&&mission===owner)guard('mission.resume',()=>finishMissionFrame(set,turretTap));
        });
