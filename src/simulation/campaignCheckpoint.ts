@@ -207,6 +207,23 @@ function restorePartnerRewards(runtime:ScmRuntime,g:DataView){
   runtime.world?.switchDeathPenalties?.(!katie);
  }
 }
+// C3dMarkers::SaveUser3dMarkers / LoadUser3dMarkers (Android 0x56f470 /
+// 0x56f410) persist five slots. MAIN owns all five through literal creates.
+// Restore the active ones from those commands, including for older slots whose
+// handles may overlap after a previous reload with an empty marker table.
+function restoreUserMarkers(runtime:ScmRuntime,g:DataView){
+ const world=runtime.world;
+ if(!world?.createUser3dMarker||!world.removeUser3dMarker)return;
+ const plane=runtime.hasNamedThread('ADPLANE'),card=runtime.hasNamedThread('KEYCARD');
+ for(let i=0;i<5;i++)world.removeUser3dMarker(i);
+ for(const [ip,flag,handle] of [[84747,3168,3180],[85052,3172,3184],[85357,3176,3188],[86787,0,3284],[86809,0,3288]]){
+  if(flag?(!plane||g.getInt32(flag,true)!==1):!card)continue;
+  const [create]=runtime.readMissionInstructions('MAIN',ip,ip+22);
+  check(create?.name==='CREATE_USER_3D_MARKER'&&create.parameters[4].value===handle);
+  const [x,y,z,colour]=create.parameters.map(p=>Number(p.value));
+  g.setInt32(handle,world.createUser3dMarker(x,y,z,colour),true);
+ }
+}
 export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
  const data=structuredClone(saved),{globals,locals,restoreEntrances,restoreObjects,restoreVehicles,restoreParked}=validate(runtime,data,true,entryExits,vehicles),game=runtime.game;
  const threads=runtime.replaceMainThreads(data.threads);
@@ -294,6 +311,7 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
   else if(g.getInt32(453*4,true)===3)setGangWeapons(1,22,32,0);
  }
  restorePartnerRewards(runtime,g);
+ restoreUserMarkers(runtime,g);
  restoreEntrances?.();
  runtime.world?.setGangWarsActive?.(data.gangWars);
 }

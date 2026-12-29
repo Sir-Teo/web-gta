@@ -9,6 +9,8 @@ import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {captureCampaign,restoreCampaign} from '../src/simulation/campaignCheckpoint';
 import {gangWeapons,randomGangWeapon,resetGangWeapons,setGangWeapons} from '../src/simulation/nativeGangWeapons';
 import {ENEX,EntryExitManager} from '../src/world/nativeEntryExits';
+import {Native3dMarkers} from '../src/world/native3dMarkers';
+import {HUD_COLOURS} from '../src/ui/nativeHudColours';
 import type {IplEntryExit} from '../src/assets/iplEntryExit';
 
 const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
@@ -686,4 +688,62 @@ test('pre-table slots keep awarded planes, stadium prizes and quarry equipment w
  const earned=rewards().filter(([,on])=>on);
  expect(earned).toHaveLength(11);
  expect(restored()).toEqual(earned);
+});
+
+function markerWorld(){
+ const markers=new Native3dMarkers();
+ return {...setup({fade(){},createUser3dMarker:(x,y,z,c)=>markers.userMarkerSet(x,y,z,HUD_COLOURS[c]),
+  removeUser3dMarker:i=>markers.userMarkerDelete(i)}),markers};
+}
+
+test.each([[84747,3168],[85052,3172],[85357,3176]])('ADPLANE restores the active airport at MAIN %i and can remove it on departure',(at,flag)=>{
+ const a=markerWorld(),ad=a.r.start(at).thread;
+ ad.name='ADPLANE';
+ expect(()=>ad.run(0,2)).toThrow(/watchdog/); // CREATE_USER_3D_MARKER and its guard
+ ad.ip=84634;
+ expect(a.g.getInt32(flag,true)).toBe(1);
+ expect(a.markers.drawUserMarkers()).toHaveLength(1);
+ const b=markerWorld();
+ restoreCampaign(b.r,JSON.parse(JSON.stringify(captureCampaign(a.r,0,true))),100);
+ expect(b.markers.drawUserMarkers()).toEqual(a.markers.drawUserMarkers());
+ const plane=b.r.active.find(s=>s.thread.name==='ADPLANE')!.thread;
+ plane.ip=at-18;
+ expect(()=>plane.run(100,3)).toThrow(/watchdog/);
+ expect(plane.ip).toBe(at+29); // marker guard skips CREATE after reload
+ plane.ip=at+177;
+ expect(()=>plane.run(100,2)).toThrow(/watchdog/);
+ expect(b.g.getInt32(flag,true)).toBe(0);
+ expect(b.markers.drawUserMarkers()).toEqual([]);
+});
+
+test('KEYCARD restores both markers alongside ADPLANE and deletes only its own pair after a legacy slot collision',()=>{
+ const a=markerWorld(),ad=a.r.start(84747).thread;
+ ad.name='ADPLANE';
+ expect(()=>ad.run(0,2)).toThrow(/watchdog/);
+ ad.ip=84634;
+ const key=a.r.start(86787).thread;
+ expect(key.run(0,4)).toBe('waiting');
+ expect(key.name).toBe('KEYCARD');
+ expect(a.markers.drawUserMarkers()).toHaveLength(3);
+ // Older loads start with an empty table. A new marker can alias a saved handle.
+ a.g.setInt32(3284,a.g.getInt32(3180,true),true);
+ a.g.setInt32(3288,-1,true);
+ const b=markerWorld(),data=JSON.parse(JSON.stringify(captureCampaign(a.r,0,true)));
+ restoreCampaign(b.r,data,100);
+ restoreCampaign(b.r,data,200);
+ expect(b.markers.drawUserMarkers()).toEqual(a.markers.drawUserMarkers());
+ const restored=b.r.active.find(s=>s.thread.name==='KEYCARD')!.thread;
+ restored.ip=87447;
+ expect(()=>restored.run(200,2)).toThrow(/watchdog/);
+ expect(b.markers.drawUserMarkers()).toEqual(a.markers.drawUserMarkers().slice(0,1));
+});
+
+test('inactive airport flags and a terminated KEYCARD pair leave the user marker table empty on load',()=>{
+ const a=markerWorld(),b=markerWorld();
+ a.r.start(84634).thread.name='ADPLANE';
+ // A deleted marker leaves the old index in its SCM handle global.
+ a.g.setInt32(3180,3,true);a.g.setInt32(3284,1,true);a.g.setInt32(3288,2,true);
+ for(let i=0;i<5;i++)b.markers.userMarkerSet(i,i,i,[0,0,0]);
+ restoreCampaign(b.r,captureCampaign(a.r,0,true)!,100);
+ expect(b.markers.drawUserMarkers()).toEqual([]);
 });
