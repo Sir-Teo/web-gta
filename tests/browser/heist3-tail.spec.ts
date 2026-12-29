@@ -30,6 +30,8 @@ test('HEIST3 follows both routes without alerting the driver',async({page},info)
    const i=(n:number)=>r.missionLocals.getInt32(n*4,true),a=(n:number)=>r.globals.getInt32(n*4,true);
    const ms=g.gameTimeMs(),hold=g.state().terrainHold,p=w.pedPosition(1),v=w.pedVehicle(1),stage=i(47),step=i(35),control=m.playerControl;
    const h=i(65),e=h>0?m.vehicles.entity(h):null,who=i(56),runner=m.runners.get(who);
+   const drive=runner?.step?.request,route=runner?.tasks[runner.progress]?.route;
+   const leg=route&&drive?.kind==='carDriveToCoord'?1+route.findIndex((point:any)=>point.x===drive.x&&point.y===drive.y&&point.z===drive.z):undefined;
    const car=e?{pos:w.vehiclePosition(h),speed:w.vehicleSpeed(h),driver:w.vehicleDriver(h)}:undefined;
    const ped=(h:number)=>h>0&&m.peds.exists(h)?{h,p:w.pedPosition(h),seat:w.pedVehicle(h),hp:m.peds.healthOf(h)}:undefined;
    const actor=ped(who),visitor=ped(i(57)),q=actor?.p;
@@ -70,7 +72,7 @@ test('HEIST3 follows both routes without alerting the driver',async({page},info)
     if(stage===9)go('door',2037.307,2722.106,10.299);
    }
    return {active:!!t,ms,ip:t&&t.ip-t.base,control,area:r.game.currentArea,fade:g.state().fadeAlpha,hold,hp:g.sim.player.health,
-    p,v,stage,step,act,actor,visitor,car,dist,seq:runner?.progress,route:runner?.step?.route?.next,kind:runner?.step?.kind,alert:a(7801),ready:i(51),done:i(55),task:i(34),
+    p,v,stage,step,act,actor,visitor,car,dist,seq:runner?.progress,route:leg,kind:runner?.step?.kind,alert:a(7801),ready:i(51),done:i(55),task:i(34),
     cues,wanted:r.game.wanted.level,pass:r.game.missionPassedKey,money:r.game.money,passes:r.game.stats.get(stats.pass),progress:r.game.stats.get(stats.progress),
     story:a(600),key:a(2555),failed:m.snapshot().gaveUp,skipped:m.snapshot().skipped,faults:g.state().subsystemFaults};
   },stats);
