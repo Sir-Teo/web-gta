@@ -1510,7 +1510,9 @@ export class WorldPedestrians {
    const maxRange=senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense);
    if((seat?Math.hypot(seat.x-q.x,seat.y+q.z):distance)>Math.min(maxRange,GANG_SEEING_RANGE))return false;
   }
-  const targetOnFoot=target?true:!seat&&this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled();
+  // Android sets bInVehicle at SetDriver (0x646d14), clears it at SetPedOut
+  // (0x64675c). Door animations and attachments can also disable collision.
+  const targetOnFoot=target?true:this.playerSeatOrigin?!seat:this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled();
   if(targetOnFoot&&(t.x-q.x)*Math.sin(heading)+(t.z-q.z)*Math.cos(heading)<=0)return false;
   // CanPedTargetPed (Android 0x59d084–13c) measures from the observer's origin to
   // the target's eye, including elevation and ducking. Only the sight ray starts higher.
