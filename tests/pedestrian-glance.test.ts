@@ -13,7 +13,7 @@ function scene(){
  const observer=Object.assign(ped(0,20),{scriptPedType:4,pedScanner:{entities:[] as unknown[]}});
  const candidate=ped(4);observer.pedScanner.entities=[candidate];
  const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
-  people:[observer,candidate],clock:0,canSpawn:()=>false,wanderSightClear:()=>true,scriptDecisionMaker:()=>dm,
+  people:[observer,candidate],clock:0,canSpawn:()=>false,hangoutRandom:()=>0,wanderSightClear:()=>true,scriptDecisionMaker:()=>dm,
  });
  const scan=(ms:number)=>{crowd.clock=ms/1000;crowd.scanForSexyPed(observer,observer.sexiness);};
  scan(0);
@@ -69,4 +69,60 @@ test('receipt is independent of camera visibility and of the decision row',()=>{
   expect(observer).toHaveProperty('highestEvent.type',20);
   expect(observer).not.toHaveProperty('look');
  }
+});
+
+test('task 1212 independently approaches for 10 to 30 seconds and stops when time expires',()=>{
+ const {crowd,observer,candidate,scan}=scene();
+ Object.assign(observer,{runSpeed:4,headingChange:10});
+ crowd.hangoutRandom=()=>.99;crowd.canSpawn=()=>true;
+ candidate.actor.player.position.z=7;
+ crowd.seekStep=(_:unknown,point:{z:number})=>({dx:0,dz:point.z});
+ scan(500);
+ expect(crowd.isRespondingToEvent(observer,20)).toBe(true);
+ expect(observer).not.toHaveProperty('look');
+ expect(observer).toMatchObject({event:{hassle:{radius:4.98,until:30300}}});
+ expect(crowd.stepHassle(observer,1/30)).toEqual({dx:0,dz:7,speed:4});
+ candidate.actor.player.position.z=4;
+ expect(crowd.stepHassle(observer,1)).toEqual({dx:0,dz:0,speed:0});
+ crowd.hangoutRandom=()=>.5;
+ crowd.stepHassle(observer,1/30);
+ expect(observer).toMatchObject({event:{hassle:{radius:4}}});
+ crowd.clock=30.3;
+ expect(crowd.stepHassle(observer,1/30)).toBeUndefined();
+ expect(crowd.isRespondingToEvent(observer,20)).toBe(false);
+});
+
+test('an active script task, seat or threat prevents the approach without blocking the glance',()=>{
+ for(const setting of [{order:{kind:'standStill'}},{event:{type:9},retaliate:1},{mission:true,view:{inVehiclePose:true}}]){
+  const {crowd,observer,scan}=scene();Object.assign(observer,setting);
+  crowd.hangoutRandom=()=>.99;scan(500);
+  expect(observer).toHaveProperty('look');
+  expect(crowd.isRespondingToEvent(observer,20)).toBe(false);
+ }
+});
+
+test('a new order or a removed target ends the approach',()=>{
+ for(const order of [true,false]){
+  const {crowd,observer,scan}=scene();crowd.hangoutRandom=()=>.99;scan(500);
+  expect(crowd.isRespondingToEvent(observer,20)).toBe(true);
+  if(order)Object.assign(observer,{order:{kind:'standStill'}});
+  else crowd.people.pop();
+  expect(crowd.stepHassle(observer,1/30)).toBeUndefined();
+  expect(crowd.isRespondingToEvent(observer,20)).toBe(false);
+ }
+});
+
+test('a temporary dodge suspends the approach and a stronger alert replaces it',()=>{
+ const {crowd,observer,scan}=scene();crowd.hangoutRandom=()=>.99;scan(500);
+ const a=observer as any;
+ a.event={type:EVENT.potentialGetRunOver,stored:a.event};a.evade={};
+ expect(crowd.isRespondingToEvent(a,20)).toBe(true);
+ expect(crowd.stepHassle(a,1/30)).toBeUndefined();
+ a.evade=undefined;
+ expect(crowd.currentResponse(a).type).toBe(20);
+ expect(crowd.takesPriority(a,EVENT.shotFired)).toBe(true);
+ crowd.replaceResponse(a,{type:EVENT.shotFired});a.flee=2;
+ expect(crowd.isRespondingToEvent(a,20)).toBe(false);
+ expect(crowd.stepHassle(a,1/30)).toBeUndefined();
+ expect(crowd.isRespondingToEvent(a,EVENT.shotFired)).toBe(true);
 });

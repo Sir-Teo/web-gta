@@ -357,6 +357,10 @@ function endScriptDuck(p:Pedestrian){
  if(!p.armedDuck&&p.duckTimer===undefined)p.actor.player.crouched=false;
  if(p.view.reactionName==='duck_cower')p.view.clearReaction();
 }
+function clearHassle(p:Pedestrian){
+ if(p.event?.hassle){p.event=undefined;p.seekRoute=undefined;}
+ else if(p.event?.stored?.hassle){p.event.stored=undefined;p.seekRoute=undefined;}
+}
 function clearScriptArrest(p:Pedestrian){
  const order=p.order;if(order?.kind!=='arrestPed')return;
  endArrestDoor(order);
@@ -371,7 +375,8 @@ interface PedJumpLaunch {
  action:NativeCharacter['currentAction'];
 }
 type ExtinguishTask={fire:NativeFire;stand?:number;command?:{shotsLeft:number}};
-type PedResponse={type:number;extinguish?:ExtinguishTask;source?:Pedestrian;enemies?:Pedestrian['party'];vehicleSource?:FleeSourcePosition;playerSource?:boolean;weapon?:number};
+type HassleTask={target:Pedestrian;until:number;radius:number;point:NativeV3;refresh:number;seconds:number;finish?:'face'|'tired'};
+type PedResponse={type:number;extinguish?:ExtinguishTask;hassle?:HassleTask;source?:Pedestrian;enemies?:Pedestrian['party'];vehicleSource?:FleeSourcePosition;playerSource?:boolean;weapon?:number};
 export interface Pedestrian {
  /** Decoded brightness from the most recent ground contact. */
  contactBrightness?:number;
@@ -1539,7 +1544,7 @@ export class WorldPedestrians {
  }
  private answering(p:Pedestrian){return !!p.evade||!!p.carReact||this.persistentResponse(p);}
  private persistentResponse(p:Pedestrian){
-  if(p.event?.extinguish)return p.health>0;
+  if(p.event?.extinguish||p.event?.hassle||p.event?.stored?.hassle)return p.health>0;
   if(p.event?.type===EVENT.onFire)return p.health>0&&p.onFire>0;
   return !!p.partyCover||p.retaliate>0||p.flee>0||!!p.gunReact||!!p.duckTimer||!!p.gunAimPose||!!p.turnToFace||!!p.investigate||!!p.disturbance;
  }
@@ -2777,13 +2782,13 @@ export class WorldPedestrians {
   }
   private stepCopSeek(p:Pedestrian,dt:number){
    const chase=p.chase!;
-   return this.stepCopEntitySeek(p,dt,chase,chase.target.actor.player.position,1,()=>this.clearCopSeek(p));
+   return this.stepEntitySeek(p,dt,chase,chase.target.actor.player.position,1,()=>this.clearCopSeek(p));
   }
   private clearPursuitCarSeek(p:Pedestrian){
    if(p.pursuitCarSeek?.finish==='tired'&&p.view.reactionName==='idle_tired')p.view.clearReaction();
    p.pursuitCarSeek=undefined;p.seekRoute=undefined;p.pursuitRetry=this.clock+3;
   }
-  private stepCopEntitySeek(p:Pedestrian,dt:number,chase:{point:NativeV3;seconds:number;refresh:number;finish?:'face'|'tired'},target:NativeV3,radius:number,finish:()=>void){
+  private stepEntitySeek(p:Pedestrian,dt:number,chase:{point:NativeV3;seconds:number;refresh:number;finish?:'face'|'tired'},target:NativeV3,radius:number,finish:()=>void){
    const state=p.actor.player;
    const stop={dx:0,dz:0,speed:0};
    if(chase.finish==='tired'){
@@ -5528,7 +5533,7 @@ export class WorldPedestrians {
  giveSequence(ped:Pedestrian,orders:readonly ScriptedPedOrder[],repeat:boolean,sequence=true,start=0){
   if(ped.health<=0)return;
   if(ped.trainBoarding)this.cancelTrainBoarding(ped.trainBoarding.train,ped);
-  ped.killResponse=undefined;
+  clearHassle(ped);ped.killResponse=undefined;
   // CPedIntelligence::SetTaskDuringLife replaces the primary task, so whatever the ped was busy with stops:
   // an attractor it had queued for, and a road crossing it had begun.
   if(ped.attract)this.leaveAttractor(ped);
@@ -6314,7 +6319,7 @@ export class WorldPedestrians {
  /** Internal resets and FlushImmediately discard the primary task synchronously. */
  clearTasks(ped:Pedestrian,mode:'ordinary'|'immediate'='immediate'){
   if(ped.trainBoarding)this.cancelTrainBoarding(ped.trainBoarding.train,ped);
-  ped.killResponse=undefined;
+  clearHassle(ped);ped.killResponse=undefined;
   // Priority 2 stops the strike's own footwork immediately (0x614a88,
   // 0x610a34). A hit reaction from another actor is independent.
   if(mode==='immediate'){
@@ -6541,6 +6546,31 @@ export class WorldPedestrians {
    fire.extinguish();p.event=undefined;return;
   }
   return {x:0,z:0,speed:0,command:task.command,point:{x:fire.position.x,y:fire.position.z,z:-fire.position.y}};
+ }
+ private canHassle(p:Pedestrian){
+  return !this.hasScriptTask(p)&&!p.follow&&!p.attract&&!p.party&&!p.officer&&!p.frozen&&!p.fight&&!p.chat&&
+   !p.rage&&!p.drowning&&!p.onFire&&!p.air&&!p.gunReact&&!p.gunAimPose&&!p.turnToFace&&!this.pursuingVehicle(p)&&!(p.down>0||p.flee>0||p.retaliate>0||p.stagger>0);
+ }
+ /** CTaskGangHasslePed (0x662fdc, 0x662ec0, 0x663128) repeats the seek
+  * with a fresh 3–5 m radius. Mode zero ends peacefully at the deadline. */
+ private stepHassle(p:Pedestrian,dt:number){
+  const task=p.event?.hassle;if(!task)return;
+  const target=task.target;
+  if(this.pedClockMs()>=task.until||!this.canHassle(p)||p.view.inVehiclePose||
+   target.health<=0||target.outsideArea||!this.people.includes(target)){
+   p.event=undefined;p.seekRoute=undefined;return;
+  }
+  if(this.frameDue&&this.gangAnimsAllowed()&&!p.view.reactionName){
+   const draw=Math.floor(this.hangoutRandom()*200);
+   const clip=draw>=51&&draw<=55?GANG_TALK_CLIPS[Math.floor(this.hangoutRandom()*8)]:
+    draw===100&&this.canHandSignal(p)?this.handSignalClip(p,this.hangoutRandom):undefined;
+   if(clip&&p.view.hasReaction(clip))p.view.playReaction(clip);
+  }
+  const at=target.actor.player.position;
+  return this.stepEntitySeek(p,dt,task,at,task.radius,()=>{
+   task.finish=undefined;task.radius=3+this.hangoutRandom()*2;
+   task.refresh=1;task.point={...at};p.seekRoute=undefined;
+  });
  }
  private stepDisturbance(p:Pedestrian,dt:number):{x:number;z:number;speed:number}|undefined{
   const task=p.disturbance;if(!task)return;
@@ -7220,6 +7250,7 @@ export class WorldPedestrians {
   ped.decisionMaker=this.pedModelStats(ped.modelRef)?.decisionMaker??(ped.officer?1:2);
   // bKeepTasksAfterCleanUp: the ped carries on with what it was doing.
   if(keepTask)return;
+  clearHassle(ped);
   // A released driver must not reserve or pull open the door after cleanup.
   if(ped.stealBack?.reclaim){
    endArrestDoor(ped.stealBack.reclaim.doors);
@@ -7442,7 +7473,7 @@ export class WorldPedestrians {
  private calmWanderer(p:Pedestrian){
   // A retained pavement target does not make a pedestrian on an
   // active car entry or steal-back task eligible for a wander scan.
-  return !this.pursuingVehicle(p)&&!p.officer&&!p.follow&&!p.party&&!p.attract&&p.health>0&&p.down===0&&p.flee<=0&&p.retaliate<=0&&p.stagger<=0
+  return !p.event?.hassle&&!this.pursuingVehicle(p)&&!p.officer&&!p.follow&&!p.party&&!p.attract&&p.health>0&&p.down===0&&p.flee<=0&&p.retaliate<=0&&p.stagger<=0
    &&!p.drowning&&!p.onFire&&!p.fight&&!p.gunReact&&!p.evade&&!p.carReact&&!p.investigate&&!p.disturbance&&!p.rage&&!p.chat&&!p.collisionWait&&p.duckTimer===undefined&&!p.turnToFace
    &&!p.air&&p.landing===undefined&&!p.frozen&&!p.walkRound&&!p.walkRoundObject;
  }
@@ -7478,13 +7509,22 @@ export class WorldPedestrians {
   p.nextSexyPedScanMs=(now+3000)>>>0;
   if(nearest.health<=0||p.look&&p.lookTarget===nearest)return;
   this.noteEvent(p,EVENT.sexyPed);
+  const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers?.[p.decisionMaker];
+  const relation=this.relationshipTo(p,nearest);
+  // 0x4f7a8c: the normal street tables draw task 1212 separately from the glance.
+  if(!seated&&this.canHassle(p)&&this.takesPriority(p,EVENT.sexyPed,nearest)&&
+     makeDecision(dm,EVENT.sexyPed,relation,false,this.hangoutRandom)===TASK.gangHasslePed){
+   const radius=3+this.hangoutRandom()*2,until=now+10000+Math.floor(this.hangoutRandom()*20000);
+   const hassle={target:nearest,radius,until,seconds:1000,refresh:1,point:{...nearest.actor.player.position}};
+   if(p.crossing)this.cancelCrossing(p);
+   p.seekRoute=undefined;this.replaceResponse(p,{type:EVENT.sexyPed,source:nearest,hassle});
+  }
   // IKChainManager_c::CanAcceptLookAt checks visibility and camera range
   // separately from the event. A scripted look keeps control of the head.
   if(p.look||p.down>0||!this.onScreen(p))return;
   const camera=this.lookAtCamera?.();
   if(camera&&nativeDistanceSquared({x:q.x,y:origin.z,z:q.z},camera)>400)return;
-  const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers?.[p.decisionMaker];
-  if(hasResponseTask(dm,EVENT.sexyPed,this.relationshipTo(p,nearest),seated,TASK.lookAt)){
+  if(hasResponseTask(dm,EVENT.sexyPed,relation,seated,TASK.lookAt)){
    this.startTrackedLook(p,2000,()=>this.people.includes(nearest)?nearest.view.headPosition():undefined,nearest);
   }
  }
@@ -10275,7 +10315,7 @@ export class WorldPedestrians {
    if(p.fight&&(p.down>0||p.health<=0||p.retaliate<=0&&!p.officer&&!this.carAttack(p)?.melee))p.fight=undefined;
    // CTaskComplexWander::ComputeTargetPos: each ped walks to its own point beside the node.
    if(p.eventDuck)this.stepEventDuck(p,dt);
-   const holdingEventPose=p.duckTimer!==undefined||!!p.gunAimPose||!!p.turnToFace;
+   const holdingEventPose=!!p.event?.hassle||p.duckTimer!==undefined||!!p.gunAimPose||!!p.turnToFace;
    const pursuingVehicle=this.pursuingVehicle(p);
    if(!pursuingVehicle&&!p.target&&!p.order&&!p.interiorWander&&!(p.loiter&&p.areaCode)&&p.health>0&&this.catalog?.areas.size)p.target=this.nearestNode(state.position);
    const interiorWalking=!pursuingVehicle&&p.interiorWander&&!holdingEventPose&&!p.order&&!p.attract&&!p.frozen&&!p.air&&p.health>0&&p.down===0&&p.flee<=0&&p.retaliate<=0
@@ -10314,9 +10354,10 @@ export class WorldPedestrians {
    }
    let orderSpeed:number|undefined,walkingStraightToDoor=false,busStanding=false,attractorSlide:{x:number;z:number}|undefined;
    let attractorCollisionGoal:{x:number;z:number}|undefined;
-   const extinguish=this.stepExtinguish(p,dt);
+   const extinguish=this.stepExtinguish(p,dt),hassle=this.stepHassle(p,dt);
    const objectSteer=p.walkRoundObject&&this.stepWalkRoundObject(p,dt);
    if(objectSteer){dx=objectSteer.dx;dz=objectSteer.dz;orderSpeed=objectSteer.speed;}
+   else if(hassle){dx=hassle.dx;dz=hassle.dz;orderSpeed=hassle.speed;}
    else if(extinguish){dx=extinguish.x;dz=extinguish.z;orderSpeed=extinguish.speed;}
    else if(p.order&&!p.eventDuck&&p.health>0&&p.down===0){
     if(p.order.kind==='dive'){dx=0;dz=0;if(!p.evade)this.startNextOrder(p);}
@@ -10677,7 +10718,7 @@ export class WorldPedestrians {
     if(this.wanderNodeBlocked(p,to))p.allNodesBlocked=true;
     dx=to.x-state.position.x;dz=to.z-state.position.z;
    }
-   if(p.loiter&&p.flee<=0&&p.down===0&&p.retaliate<=0){dx=0;dz=0;}
+   if(p.loiter&&!hassle&&p.flee<=0&&p.down===0&&p.retaliate<=0){dx=0;dz=0;}
    if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.admiredVehicle&&!p.crossing&&!copAssigned&&!p.follow&&!p.party&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.health>0&&p.down===0){
     p.attractScan-=dt;if(p.attractScan<=0){p.attractScan=ATTRACTOR_SCAN_SECONDS;this.noticeAttractor(p);}
    }
@@ -11366,7 +11407,7 @@ export class WorldPedestrians {
       }
      }
     }else if(p.pursuitCarSeek&&p.down===0){
-     const seek=p.pursuitCarSeek,step=this.stepCopEntitySeek(p,dt,seek,seek.car.body.translation(),seek.car.boundRadius+1,()=>this.clearPursuitCarSeek(p));
+     const seek=p.pursuitCarSeek,step=this.stepEntitySeek(p,dt,seek,seek.car.body.translation(),seek.car.boundRadius+1,()=>this.clearPursuitCarSeek(p));
      ({dx,dz}=step);policeSpeed=step.speed;
     }else if(crimTarget&&combat){
      const {aim,offset,distance,visible}=combat;
@@ -11497,7 +11538,7 @@ export class WorldPedestrians {
      const retaliating=!carMeleeOrder&&!p.officer&&p.retaliate>0&&p.health>0&&p.down===0&&(!p.follow||(p.foe?.health??0)>0)&&p.taunt===undefined;
      const retaliateDist=retaliating?Math.hypot((p.foe&&p.foe.health>0?p.foe.actor.player.position:this.sim.player.position).x-state.position.x,(p.foe&&p.foe.health>0?p.foe.actor.player.position:this.sim.player.position).z-state.position.z):Infinity;
      const wanderSpeed=seekingClient?(this.solicitation.current?.waiting?0:p.walkSpeed):p.target||interiorGoal?(p.evacuating?p.sprintSpeed:p.walkSpeed):0;
-     const length=Math.hypot(dx,dz),target=p.down>0||p.stagger>0||p.scratch>0||p.taunt!==undefined||p.drowning||p.landing!==undefined||p.air||p.rage||p.chat||p.loiter&&!extinguish&&!p.partyCover&&p.flee<=0&&p.retaliate<=0?0:walkRoundSpeed??reactionHold??coverSpeed??(fleeing||retaliating?undefined:orderSpeed)??policeSpeed??gunHold??followSpeed??reactSpeed??investigateSpeed??stealSpeed??hangoutSpeed??fleeEntry?.speed??fleeDriveUp?.speed??(retaliating?(retaliateDist>MELEE_SEEK_REACH&&!p.fight&&canSeekInCombat?p.runSpeed:0):(p.flee>0?p.sprintSpeed:wanderSpeed));
+     const length=Math.hypot(dx,dz),target=p.down>0||p.stagger>0||p.scratch>0||p.taunt!==undefined||p.drowning||p.landing!==undefined||p.air||p.rage||p.chat||p.loiter&&!extinguish&&!hassle&&!p.partyCover&&p.flee<=0&&p.retaliate<=0?0:walkRoundSpeed??reactionHold??coverSpeed??(fleeing||retaliating?undefined:orderSpeed)??policeSpeed??gunHold??followSpeed??reactSpeed??investigateSpeed??stealSpeed??hangoutSpeed??fleeEntry?.speed??fleeDriveUp?.speed??(retaliating?(retaliateDist>MELEE_SEEK_REACH&&!p.fight&&canSeekInCombat?p.runSpeed:0):(p.flee>0?p.sprintSpeed:wanderSpeed));
     // Eased gait: peds burst from their current pace instead of teleporting
     // to full sprint, so hit-frame strikes still connect mid-exchange.
     // TASK_STAY_IN_SAME_PLACE can interrupt a route and turn a guard in
