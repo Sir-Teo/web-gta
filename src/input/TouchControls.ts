@@ -734,9 +734,11 @@ export class TouchControls {
   const activity=mode==='vehicle'||this.element.dataset.activity==='casino'?this.element.dataset.activity:undefined;
   const scriptButtons=!!activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
   const coach=mode==='vehicle'&&!this.editing&&this.coach;
-  if(!!coach!==this.stickZone.hidden){
-   if(coach)this.releaseStick();
-   this.stickZone.hidden=!!coach;
+  // A passenger aims with a swipe. The driver's stick must not intercept the left thumb.
+  const hideStick=mode==='vehicle'&&!this.editing&&this.passenger;
+  if(hideStick!==this.stickZone.hidden){
+   if(hideStick)this.releaseStick();
+   this.stickZone.hidden=hideStick;
   }
   const hideChoice=mode!=='vehicle'||this.passenger||scriptButtons||this.settings.steeringChosen||!!this.editing;
   if(this.steeringPopup.hidden!==hideChoice){

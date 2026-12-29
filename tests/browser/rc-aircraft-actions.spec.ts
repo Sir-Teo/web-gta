@@ -23,6 +23,7 @@ for(const [id,model,key,label,helpAt,readAt] of [
   w.loadMissionText(key);
  },{model,key});
  await expect(page.locator('.touch-controls')).toHaveAttribute('data-mode','aircraft');
+ await expect(page.getByRole('button',{name:'Exit',exact:true})).toBeHidden();
  const action=page.getByRole('button',{name:label,exact:true}),help=page.locator('.help-box');
  await expect(action).toBeHidden();
 

@@ -7578,7 +7578,9 @@ async function boot() {
      nextEntrySearchMs=gameTimeMs+125;
     }
     const target=ride??approaching??touchEntry?.vehicle;
-    const touchEnterNear=asked.includes('VEHICLE_ENTER_EXIT')||!onCall&&(!!touchCarry||inVehicle||!!sim.jetPack||!!target);
+    // Mission passengers and RC pilots can be locked in. Preserve a script's own use of the button.
+    const exitBlocked=inVehicle&&(remoteMode()||padSwitchedOff('enterCar'));
+    const touchEnterNear=asked.includes('VEHICLE_ENTER_EXIT')||!onCall&&!exitBlocked&&(!!touchCarry||inVehicle||!!sim.jetPack||!!target);
     if(onCall)touch.setEnterArt('hud_Cellphone','End call');
     else if(touchEnterNear){
      touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,

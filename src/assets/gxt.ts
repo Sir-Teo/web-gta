@@ -70,6 +70,10 @@ export class NativeText {
   const hash=gxtKeyHash(key),touch=touchText&&controlNaming()==='touch'?touchText:undefined;
   if(touch&&key==='TRAINS')return 'Tap NEXT STATION to skip to the next station.';
   if(touch&&naming.winch&&key==='WINCH_V')return 'Drag ~k~~PED_FIREWEAPON~ up or down to move the magnet close to a vehicle. Tap ~k~~PED_FIREWEAPON~ to release.';
+  if(this.mission?.name==='RIOT4'&&key==='RM4_54'){
+   if(touch)return 'Swipe the center of the screen to aim. Tap ~k~~PED_FIREWEAPON~ to shoot.';
+   if(naming.pad)return 'Use the RIGHT STICK to aim. Press ~k~~PED_FIREWEAPON~ to fire.';
+  }
   if(touch&&this.mission?.name==='STEAL2'&&key==='STE2_03')return 'Tap NITROUS to trigger a boost.';
   if(this.mission?.name==='ZERO2'&&key==='ZER2_4'){
    if(touch)return 'Tap CANCEL to self-destruct.';
