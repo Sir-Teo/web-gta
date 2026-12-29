@@ -125,3 +125,21 @@ test('a replacement walk or immediate clear drops the old building detour and on
   if(!clear)expect(p.order).toMatchObject({kind:'goToPoint',x:4});
  }
 });
+
+test('a detour follows a character up to four metres from its start, then pauses and releases the route',()=>{
+ const crowd=Object.create(WorldPedestrians.prototype);
+ const position={x:8,y:0,z:0},target={health:100,actor:{player:{position}}};
+ crowd.people=[target];
+ const route={route:[{x:2,y:1,z:0}]};
+ const p={health:100,runSpeed:4,actor:{player:{position:{x:0,y:0,z:0}}},order:{kind:'gotoPed',target},
+  walkRound:{target,point:crowd.nativeOrigin(target),route,phase:'follow',moveState:6,at:0,still:{x:0,z:0,seconds:0}}};
+ const step=(dt=1/60)=>crowd.stepWalkRound(p,dt);
+ position.x+=4;
+ expect(step()).toEqual({dx:2,dz:-1,speed:4});
+ position.x+=.01;
+ expect(step()).toEqual({dx:0,dz:0,speed:0});
+ expect(p.walkRound.phase).toBe('abort');
+ expect(step(.95)).toEqual({dx:0,dz:0,speed:0});
+ expect(step(.05)).toBeUndefined();
+ expect(p.walkRound).toBeUndefined();
+});

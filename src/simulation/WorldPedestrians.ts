@@ -7393,14 +7393,14 @@ export class WorldPedestrians {
   * the ped takes this step, or nothing once the task is over. The route is computed an attempt a step until it has
   * points; the first sub-task gives way to following it at once (the clips abort when asked), and with none when its
   * clip ends the ped looks about for a second. Following, it gives up (hit wall) after a second without progress, and
-  * a target that has moved four units from where it was ends it with a second's stand. */
+  * a target more than four units from its start ends it with a second's stand (Android 0x65442c). */
  private stepWalkRound(p:Pedestrian,dt:number):{dx:number;dz:number;speed:number}|undefined{
   const w=p.walkRound!,q=p.actor.player.position;
   const end=()=>{stopBuildingDetour(p);return undefined;};
   if(p.health<=0||p.down>0||p.flee>0||!this.walkRoundGoal(p))return end();
   if(w.phase!=='abort'&&w.target){
    const now=this.nativeOrigin(w.target);
-   if(w.target!=='player'&&(w.target.health<=0||!this.people.includes(w.target))||Math.hypot(now.x-w.point.x,now.y-w.point.y,now.z-w.point.z)>=4){
+   if(w.target!=='player'&&(w.target.health<=0||!this.people.includes(w.target))||(now.x-w.point.x)**2+(now.y-w.point.y)**2+(now.z-w.point.z)**2>16){
     if(w.clip&&p.view.reactionName===w.clip)p.view.clearReaction();
     w.phase='abort';w.clip=undefined;w.time=1;
    }
