@@ -3,7 +3,8 @@ import {Quaternion,Vector3} from 'three';
 import {expect,test,vi} from 'vitest';
 import {WorldCar} from '../src/simulation/WorldCar';
 import {WorldBike} from '../src/simulation/WorldBike';
-import {vehicleAttachmentRelease} from '../src/simulation/vehicleAttachmentRelease';
+import {ScmObjects} from '../src/engine/ScmObjects';
+import {releaseScriptVehicleLoad,vehicleAttachmentRelease} from '../src/simulation/vehicleAttachmentRelease';
 
 const linear={x:1,y:2,z:3},spin={x:.125,y:.5,z:-.25};
 function car(modelId:number,rotation=new Quaternion(),previous=0,angle=previous):WorldCar{
@@ -88,4 +89,37 @@ test('a 523 on a 406 responds to a building hit but ignores a fixed prop at the 
  }
  bike.skipScriptPhysics();
  expect(vehicleAttachmentRelease(dumper,bike)).toBeUndefined();
+});
+
+test('QUARRY 4 drops scripted cargo when the bed starts moving, preserving collision and native speeds',()=>{
+ const objects=new ScmObjects(),dumper=car(406,undefined,1),child=objects.create('DEAD_TIED_COP',linear,{external:false,missionCleanup:true});
+ objects.attach(child.handle,'vehicle',88,{x:.5,y:-.7,z:.7},{x:90,y:0,z:0});
+ child.attachedToEntity=true;child.mass=500;
+ const random=vi.spyOn(Math,'random').mockReturnValue(.75);
+ try{
+  expect(releaseScriptVehicleLoad(dumper,child)).toBe(false);
+  expect(objects.isAttached(child.handle)).toBe(true);
+  // The physics load step already consumed this frame's angle before the script ran.
+  dumper.movingComponent.previous=0;
+  expect(releaseScriptVehicleLoad(dumper,child)).toBe(true);
+  expect(objects.isAttached(child.handle)).toBe(false);
+  expect(child.ignoredAttachment).toBeUndefined();
+  expect(child).toMatchObject({attachedToEntity:false,usesCollision:true,
+   velocity:{x:1.25/50,y:-2.75/50,z:3/50},turnSpeed:{x:.125/50,y:.25/50,z:.5/50}});
+  expect(releaseScriptVehicleLoad(dumper,child)).toBe(false);
+  expect(random).toHaveBeenCalledTimes(1);
+ }finally{random.mockRestore();}
+});
+
+test('scripted loads on forks release only on reaching zero, respecting a collision-force lock',()=>{
+ const objects=new ScmObjects(),fork=car(530),child=objects.create('crate',linear,{external:false,missionCleanup:true});
+ objects.attach(child.handle,'vehicle',88,linear,spin);
+ child.collisionForceDisabled=true;
+ child.velocity=linear;child.turnSpeed=spin;
+ fork.movingComponent.angle=1;
+ expect(releaseScriptVehicleLoad(fork,child)).toBe(false);
+ fork.movingComponent.previous=1;
+ fork.movingComponent.angle=0;
+ expect(releaseScriptVehicleLoad(fork,child)).toBe(true);
+ for(const v of [child.velocity,child.turnSpeed])expect(Math.hypot(v.x,v.y,v.z)).toBe(0);
 });

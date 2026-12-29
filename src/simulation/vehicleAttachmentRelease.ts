@@ -1,4 +1,6 @@
 import {Vector3} from 'three';
+import {objectCollisionForceDisabled,type ScmObject} from '../engine/ScmObjects';
+import type {WorldCar} from './WorldCar';
 import type {Vec3} from '../core/math';
 import {isDirectPlayback,vehicleAngularVelocity,vehicleLinearVelocity} from './nativeFrozenVehicle';
 import {vehicleLoadDetaches,vehicleLoadReleaseVelocity} from './nativeVehicleLoad';
@@ -30,14 +32,36 @@ export function vehicleAttachmentRelease(parent:FleetVehicle,child:FleetVehicle)
   return f(Math.abs(rightY))>tilt||f(Math.abs(forwardY))>tilt?'tip':undefined;
  }
  const hit='lastAttachmentImpact' in child?child.lastAttachmentImpact:undefined;
+ return releaseLoad(parent,model,parent.previousLoadAngle,child.frozen||isDirectPlayback(child.body),hit?.building?hit:undefined);
+}
+
+/** ATTACH_OBJECT_TO_CAR bypasses the contact-based load tracker. It must
+ * still drop a load on bed movement, e.g. QUARRY job 4 never calls DETACH_OBJECT. */
+export function releaseScriptVehicleLoad(parent:WorldCar,child:ScmObject):boolean{
+ const model=parent.modelId;
+ if((model!==406&&model!==530)||child.hanging||child.attachedTo?.kind!=='vehicle')return false;
+ // Scripts run after the physics step has advanced previousLoadAngle.
+ const result=releaseLoad(parent,model,parent.movingComponent.previous,objectCollisionForceDisabled(child));
+ if(!result)return false;
+ const native=(v:Vec3)=>({x:v.x/50,y:-v.z/50,z:v.y/50});
+ child.velocity=native(result.velocity);child.turnSpeed=native(result.turn);
+ // An automatic release keeps contact with the moving surface. Unlike
+ // DETACH_OBJECT there is no ignored collision pair.
+ child.attachedTo=child.ignoredAttachment=undefined;
+ child.attachedToEntity=false;child.usesCollision=true;
+ return true;
+}
+
+function releaseLoad(parent:WorldCar,model:406|530,previous:number,locked:boolean,buildingHit?:AttachmentImpact){
+ const body=parent.body,q=body.rotation();
  const motion={
-  angle:parent.movingComponent.angle,previous:parent.previousLoadAngle,
+  angle:parent.movingComponent.angle,previous,
   forward:new Vector3(0,0,-1).applyQuaternion(q),up:new Vector3(0,1,0).applyQuaternion(q),
   velocity:vehicleLinearVelocity(body)
  };
- if(!vehicleLoadDetaches({...motion,model,impact:parent.lastAttachmentImpact,buildingHit:hit?.building?hit:undefined}))return;
+ if(!vehicleLoadDetaches({...motion,model,impact:parent.lastAttachmentImpact,buildingHit}))return;
  // 0x4ab3a0 and 0x4ab430: a collision-force lock still releases the
  // relationship but clears both speeds and skips the random impulse.
- if(child.frozen||isDirectPlayback(child.body))return {velocity:{x:0,y:0,z:0},turn:{x:0,y:0,z:0}};
+ if(locked)return {velocity:{x:0,y:0,z:0},turn:{x:0,y:0,z:0}};
  return vehicleLoadReleaseVelocity({...motion,right:new Vector3(1,0,0).applyQuaternion(q),turn:vehicleAngularVelocity(body)},Math.random());
 }

@@ -540,6 +540,7 @@ import {instantHitIgnoredVehicle} from './ped/nativeVehicleTargeting';
 import {VehicleFrameMotion,stoppedByTravel} from './simulation/vehicleFrameMotion';
 import {ScriptVehicleAttachments,nativeRowsOf,rowsToPortQuaternion,inFrame} from './simulation/ScriptVehicleAttachments';
 import type {FleetVehicle} from './simulation/WorldFleet';
+import {releaseScriptVehicleLoad} from './simulation/vehicleAttachmentRelease';
 import {vehicleLinearVelocity,vehicleAngularVelocity,frozenVehicleLinearVelocity,setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity,syncFrozenVehicle} from './simulation/nativeFrozenVehicle';
 import {NativeRopes} from './render/NativeRopes';
 import {PedHarness} from './simulation/pedHarness';
@@ -13978,6 +13979,7 @@ async function boot() {
                   (scriptQuaternionMatrices??=new WeakMap()).set(car as object,{basis,rotation:{...body.rotation()}});
                  },
                  scriptVehicleObjectMotion:(car,object)=>{
+                  if(isScriptCar(car)&&releaseScriptVehicleLoad(car,object))return;
                   // PositionAttachedEntity 4ab05c–78 samples the parent's
                   // velocity at the child about the physical centre of mass.
                   const body=attachedBody(car)!,c=toNative(body.worldCom()),p=object.position;
