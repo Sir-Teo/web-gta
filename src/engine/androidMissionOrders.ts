@@ -25,7 +25,7 @@ const fingerprints=new Map([
 const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
- [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
+ [71,267086188],[72,1692535997],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
  [95,462338663],[99,3152048766],[100,1799003219],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
  [129,2965774416],[131,548913537],[133,2464303366]
@@ -464,6 +464,24 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    for(const [at,next] of [[24773,24798],[25021,25046],[25269,25294]]){
     rules.set(at,(t,i)=>{if(i.name==='GOTO_IF_FALSE'&&t.condition)i.end=t.base+next;});
    }
+   break;
+  }
+  case 72:{ // ZERO1, Android +692…+872 totals four 40-point aerials.
+   literal('SET_LVAR_INT',[692,699,706,713],1,40);
+   rules.set(877,(_,i)=>{if(i.name==='SET_VAR_INT')i.opcode=0;});
+   // Skip jumps over the whole rooftop briefing, then leaves the live defence alone.
+   before(3272,'SET_LVAR_INT','SKIP_CUTSCENE_START_INTERNAL',{type:1,value:-4656});
+   rules.set(4656,(t,i)=>{if(i.name==='IF')t.sceneSkipIp=undefined;});
+   // At the end Android polls Skip after each audio wait. Two sites also clear the print.
+   const clearAudio=SCM_GAME_COMMANDS.get(scmOpcode('CLEAR_MISSION_AUDIO'))!;
+   for(const at of [15788,15880,15941,16098,16168,16235,16305,16588,16725,16953])rules.set(at,(t,i)=>{
+    if(i.name!==(at===15941?'IF':'GOTO'))return;
+    t.compareSceneSkip(world(t,i,'isCutsceneSkipButtonBeingPressed')(),false);
+    if(!t.condition)return;
+    t.locals.setInt32(177*4,10,true);
+    if(at===15941||at===16168)t.host?.game?.messages.clearMessages(false);
+    clearAudio(t,[{type:4,value:1}],i,0);
+   });
    break;
   }
   case 79:before(4178,'SET_CAR_HEADING','SET_CAR_HEALTH',125,2000);break;

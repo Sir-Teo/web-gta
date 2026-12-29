@@ -1122,3 +1122,42 @@ test('HEIST9 keeps the roller door aligned with the forks after releasing Lift o
   expect(door.position.z).toBeCloseTo(tracks?1001.5+offset:1002,3);
  }
 });
+
+test.each([false,true])('ZERO1 totals each antenna and offers the rooftop briefing skip on touch (%s)',touch=>{
+ let skip=false;
+ const {t,runtime}=fixture(72,{isCutsceneSkipButtonBeingPressed:()=>skip},touch);
+ const stop=(at:number)=>runtime.scriptSpace.set([1,0,4,0],t.base+at);
+ stop(884);t.ip=t.base+692;t.run(10);
+ const health=touch?40:25;
+ expect([331,332,333,334].map(n=>t.locals.getInt32(n*4,true))).toEqual(Array(4).fill(health));
+ expect(t.readInt({type:2,value:29684})).toBe(4*health);
+ stop(4660);t.ip=t.base+3272;t.run(20);
+ expect(t.offersSceneSkip).toBe(touch);
+ if(touch)skip=true;
+ else t.ip=t.base+4656;
+ t.run(30);
+ expect(t.ip-t.base).toBe(4664);
+ expect(t.offersSceneSkip).toBe(false);
+});
+
+test('ZERO1 checks Skip after the closing dialogue waits and clears only the two specified prints',()=>{
+ let pressed=false;
+ const clearMissionAudio=vi.fn();
+ const {t,runtime}=fixture(72,{isCutsceneSkipButtonBeingPressed:()=>pressed,clearMissionAudio},true);
+ for(const at of [15788,15880,15941,16098,16168,16235,16305,16588,16725,16953]){
+  const op=decodeScmInstruction(runtime.scriptSpace,t.base+at);
+  const stop=op.name==='GOTO'?t.base-Number(op.parameters[0].value):op.end;
+  runtime.scriptSpace.set([1,0,4,0],stop);
+  runtime.game.messages.addMessageJump('ZER1_FA',10000,1,true,0);
+  t.locals.setInt32(177*4,0,true);
+  pressed=false;t.ip=t.base+at;t.run(at*2);
+  expect(t.offersSceneSkip,String(at)).toBe(true);
+  expect(t.locals.getInt32(177*4,true)).toBe(0);
+  expect(clearMissionAudio).not.toHaveBeenCalled();
+  pressed=true;t.ip=t.base+at;t.run(at*2+1);
+  expect(t.locals.getInt32(177*4,true)).toBe(10);
+  expect(clearMissionAudio).toHaveBeenCalledWith(1);
+  expect(runtime.game.messages.briefs[0]?.key).toBe(at===15941||at===16168?undefined:'ZER1_FA');
+  clearMissionAudio.mockClear();
+ }
+});
