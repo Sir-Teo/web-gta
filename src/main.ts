@@ -625,6 +625,7 @@ import { Input } from './input/Input';
 import { GamepadInput } from './input/GamepadInput';
 import { cacheFirstVisit, initialSceneWriter, registerShell } from './core/serviceWorker';
 import { storagePanel, optionalStorage } from './ui/storagePanel';
+import { hasRaceDisplay } from './ui/touchRaceDisplay';
 import { TouchControls, portLayoutFile, isTabletScreen, enterWidgetArt, goFullscreen, offerInstall, showHelpIcons, touchSettingsPanel, wantsTouchControls } from './input/TouchControls';
 import { attackWidgetArt } from './input/nativeAttackWidgetArt';
 import { DENSITY_SCALE, readTouchSettings, resolutionRatio, saveTouchSettings } from './input/touchSettings';
@@ -9911,7 +9912,7 @@ async function boot() {
      const choosingCourse=shown&&controlNaming()==='touch'&&inSchoolMenu&&schoolPicker(game.introText)==='direction';
      const tattooLayout=shown&&game.introRectangles.spriteBindings[0]?.dictionary==='ld_tatt'&&controlNaming()==='touch'
       ?portLayoutFile(innerWidth,innerHeight,isTabletScreen()):undefined;
-     const raceLayout=shown&&game.introText.count&&controlNaming()==='touch'&&(mission?.runtime.hasNamedThread('CPRACE')||mission?.runtime.hasNamedThread('MTBIKER'))
+     const raceLayout=shown&&game.introText.count&&controlNaming()==='touch'&&hasRaceDisplay(mission?.runtime)
       ?portLayoutFile(innerWidth,innerHeight,isTabletScreen()):undefined;
      scriptText.draw(shown?{tattooLayout,raceLayout,lines:game.introText.lines,count:game.introText.count,rectangles:game.introRectangles.rectangles,rectangleCount:game.introRectangles.count,sprites:game.introRectangles.spriteBindings}:undefined,
       (key,first,second)=>{

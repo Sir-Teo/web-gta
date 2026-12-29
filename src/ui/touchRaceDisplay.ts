@@ -1,3 +1,4 @@
+import type {ScmRuntime} from '../engine/ScmRuntime';
 import type {PortLayoutFile} from '../input/TouchControls';
 import {RECT_MONOCOLOR,type ScmIntroRectangle,type ScmIntroTextLine} from '../engine/ScmMessages';
 
@@ -8,7 +9,12 @@ const layout:Record<PortLayoutFile,readonly [number,number]>={
  TouchDefaultTablet4x3:[58,80],TouchDefaultTabletWidescreen:[58,60],
 };
 
-/** CPRACE +18826 and MTBIKER +12000 on Android use widget 177. CWidgetRacing::Draw shows
+// Android 2.11.311 shows widget 177 in CPRACE +18826, MTBIKER +12000 and TRIA +18624.
+export function hasRaceDisplay(runtime:Pick<ScmRuntime,'hasNamedThread'>|undefined){
+ return !!runtime&&(runtime.hasNamedThread('CPRACE')||runtime.hasNamedThread('MTBIKER')||runtime.hasNamedThread('TRIA'));
+}
+
+/** CWidgetRacing::Draw shows
  * position, lap (for a circuit) and time. Replace only the desktop panel
  * in the render copy, leaving script commands and other overlays intact. */
 export function placeRaceDisplay(lines:Row[],rectangles:ScmIntroRectangle[],file:PortLayoutFile,width:number,height:number){

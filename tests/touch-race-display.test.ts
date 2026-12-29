@@ -1,6 +1,8 @@
+import {readFileSync} from 'node:fs';
+import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {expect,test} from 'vitest';
 import {ScmIntroText,ScmIntroRectangles,RECT_MONOCOLOR} from '../src/engine/ScmMessages';
-import {placeRaceDisplay} from '../src/ui/touchRaceDisplay';
+import {hasRaceDisplay,placeRaceDisplay} from '../src/ui/touchRaceDisplay';
 
 const font=new ScmIntroText();
 function entry(key:string,number1=-1,number2=-1){
@@ -36,4 +38,32 @@ test('a one-lap race omits the lap row and an unrelated panel remains untouched'
  placeRaceDisplay(lines,boxes,'TouchDefaultPhoneWidescreen',667,375);
  expect(lines.map(l=>l.text)).toEqual(['POSITION','1/6','TIME','2:16']);
  expect(boxes).toHaveLength(2);
+});
+
+test('the triathlon shows position and time in the touch racing widget',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {runtime}=ScmRuntime.load(file);
+ expect(hasRaceDisplay(runtime)).toBe(false);
+ runtime.touchControls=true;runtime.loadAndLaunchMission(130);
+ const t=runtime.active[0].thread;
+ const slice=(start:number,end:number)=>{
+  const saved=runtime.scriptSpace.slice(t.base+end,t.base+end+4);
+  runtime.scriptSpace.set([1,0,4,0],t.base+end);
+  t.ip=t.base+start;
+  try{t.run(137000,180);}finally{runtime.scriptSpace.set(saved,t.base+end);}
+ };
+ slice(67,78);slice(103,107);slice(196,476); // TRIA name, text mode and panel coordinates.
+ t.locals.setInt32(942*4,1,true);
+ slice(3296,3303); // The first course has nine entrants.
+ t.locals.setInt32(767*4,1000,true);
+ slice(18612,19672);
+ const {introText,introRectangles}=runtime.game;
+ const lines=introText.lines.slice(0,introText.count).map(line=>({line,text:line.key==='TIME'?line.number1+':'+line.number2:line.key}));
+ const boxes=introRectangles.rectangles.slice(0,introRectangles.count);
+ expect(lines.map(l=>l.text)).toEqual(['ND','NUMBER','OUT_OF','2:16']);
+ expect(boxes).toHaveLength(3);
+ if(hasRaceDisplay(runtime))placeRaceDisplay(lines,boxes,'TouchDefaultPhoneWidescreen',844,390);
+ expect(lines.map(l=>l.text)).toEqual(['POSITION','2/9','TIME','2:16']);
+ expect(boxes).toHaveLength(2);
+ expect(boxes[1].cornerB.y).toBeLessThan(100);
 });
