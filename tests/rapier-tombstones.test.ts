@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {installRapierTombstones,tombstoneLog} from '../src/simulation/rapierTombstones';
+import {installRapierTombstones,removedBodyPose,tombstoneLog} from '../src/simulation/rapierTombstones';
 test('a removed body answers as a tombstone and the world keeps working',async()=>{
  await RAPIER.init();installRapierTombstones(RAPIER);
  const warnings:string[]=[];tombstoneLog.warn=m=>{warnings.push(m);};
@@ -9,7 +9,14 @@ test('a removed body answers as a tombstone and the world keeps working',async()
  const collider=world.createCollider(RAPIER.ColliderDesc.ball(.5),body);
  const other=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,5,0));world.createCollider(RAPIER.ColliderDesc.ball(.5),other);
  world.step();
+ const pose={translation:{...body.translation()},rotation:{...body.rotation()}};
+ expect(removedBodyPose(body)).toBeUndefined();
  world.removeRigidBody(body);
+ const saved=removedBodyPose(body)!;
+ expect(saved).toEqual(pose);
+ saved.translation.x=99;saved.rotation.w=0;
+ expect(removedBodyPose(body)).toEqual(pose);
+ expect(warnings).toEqual([]);
  // Stale reads give the last pose and no speed; setters do nothing; questions answer no.
  expect(body.translation()).toMatchObject({x:1,z:3});expect(body.linvel()).toEqual({x:0,y:0,z:0});
  expect(body.isValid()).toBe(false);expect(body.isEnabled()).toBe(false);

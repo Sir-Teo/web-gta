@@ -70,6 +70,39 @@ test('a mission can still turn and place its passenger after deleting the return
  expect(end.faults).toEqual([]);
 });
 
+test('High Noon can read the dead driver’s last pose after deleting the Buffalo',async({page})=>{
+ test.setTimeout(120000);
+ const warnings:string[]=[];
+ page.on('console',msg=>{if(msg.text().includes('Removed Rapier body used'))warnings.push(msg.text());});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await page.waitForFunction(()=>(window as any).__game?.state().player.grounded);
+ await endStoryMission(page);
+ const car=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(402,{x:p.x+6,y:-p.z,z:-100},0);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car);
+ const driver=await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.createInCar(4,'MALE01',h,'driver'),car);
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),driver);
+ const result=await page.evaluate(({car,driver})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,p=w.vehiclePosition(car);
+  w.setCarCoordinatesNoOffset(car,p.x+7,p.y+4,p.z);
+  w.setVehicleHeading(car,72);
+  m.peds.kill(driver);
+  const position=w.vehiclePosition(car),heading=w.pedHeading(driver);
+  // VCR2 +2907 and Android VCRASH2 +2911 query the corpse in the same tick.
+  w.deleteVehicle(car);
+  const dead=w.deadPedCoordinates(driver),after=w.pedHeading(driver);
+  w.deletePed(driver);
+  return {position,heading,dead,after,held:!!m.peds.entity(driver)};
+ },{car,driver});
+ expect(result.dead).toEqual(result.position);
+ expect(result.after).toBeCloseTo(result.heading,4);
+ expect(result.held).toBe(false);
+ expect(warnings).toEqual([]);
+});
+
 test('deleting a pursuit vehicle retires its unclaimed driver and passenger after the script tick',async({page})=>{
  test.setTimeout(120000);
  await page.goto('/');

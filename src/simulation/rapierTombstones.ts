@@ -35,6 +35,11 @@ function answerFor(name:string,pose:{translation:Vec;rotation:Quat}):unknown{
 /** The kept pose, on the removed object itself. */
 const POSE=Symbol('tombstone pose');
 type Pose={translation:Vec;rotation:Quat};
+/** Scripts can still ask for a dead occupant's transform after DELETE_CAR. */
+export function removedBodyPose(body:RAPIER.RigidBody){
+ const pose=(body as RAPIER.RigidBody&{[POSE]?:Pose})[POSE];
+ return pose&&{translation:{...pose.translation},rotation:{...pose.rotation}};
+}
 /** Per prototype, the one made for its removed objects: each method answers from the object's kept pose. A removed
  * object takes it as its prototype, one call where defining each of its hundred methods on the object cost a window
  * swap a fifth of its time (hundreds of colliders go with each). It inherits from the class's own, so instanceof holds. */

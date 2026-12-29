@@ -387,6 +387,13 @@ function riderPedMatrix(rider:ScriptRider,turretFrame=false){
  return pose;
 }
 function riderPedOrigin(rider:ScriptRider){return riderPedMatrix(rider)?.position;}
+/** High Noon deletes the car before asking for the dead driver's coordinates.
+ * A seated ped's coordinate and heading commands use the vehicle centre. */
+function removedRiderFrame(rider:ScriptRider){
+ if(!rider.car.disposed)return;
+ const pose=removedBodyPose(rider.car.car.body);
+ if(pose)return nativeSeatedPedMatrix(pose.translation,pose.rotation,rider.offset??{x:0,y:0,z:0},{headingOffset:rider.headingOffset});
+}
 /** The browser's walking ped behind a script handle, or nothing when the handle names a ped that rides. */
 const onFoot=(entity:unknown)=>asRider(entity)?undefined:entity as import('./simulation/WorldPedestrians').Pedestrian|undefined;
 import {stepOverturn,type OverturnState} from './vehicle/nativeCarUpsideDown';
@@ -616,7 +623,7 @@ import { attackWidgetArt } from './input/nativeAttackWidgetArt';
 import { DENSITY_SCALE, readTouchSettings, resolutionRatio, saveTouchSettings } from './input/touchSettings';
 import { ScreenAwake, SCREEN_IDLE_MS, screenIdle } from './input/screenAwake';
 import { keepStorage, openedInstalled } from './core/persistentStorage';
-import { installRapierTombstones } from './simulation/rapierTombstones';
+import { installRapierTombstones,removedBodyPose } from './simulation/rapierTombstones';
 import { installRapierUnfilteredQueries } from './simulation/rapierUnfilteredQueries';
 import { LocalTimecycle, visionLighting } from './world/LocalTimecycle';
 import { bindLocalLighting } from './ui/localLighting';
@@ -12819,12 +12826,12 @@ async function boot() {
                  setScriptPedRotation:(ped,x,y,z)=>{const p=onFoot(ped);if(p){p.actor.player.heading=scriptYaw(z);p.actor.player.tilt=scriptTilt(x,y);}},
                  scriptPedPosition:ped=>{
                   const r=asRider(ped),exit=r?.streetExit;
-                  if(r&&!exit)return r.offset?riderPedOrigin(r)!:toNative(r.car.car.body.translation());
+                  if(r&&!exit)return removedRiderFrame(r)?.position??(r.offset?riderPedOrigin(r)!:toNative(r.car.car.body.translation()));
                   const q=exit?.position??onFoot(ped)!.actor.player.position;
                   return {x:q.x,y:-q.z,z:q.y+PED_ORIGIN_HEIGHT};
                  },
                  scriptPedHeading:ped=>{
-                  const r=asRider(ped),forward=r?.offset?riderPedMatrix(r)?.forward:undefined;
+                  const r=asRider(ped),forward=r&&!r.streetExit?(removedRiderFrame(r)??(r.offset?riderPedMatrix(r):undefined))?.forward:undefined;
                   const yaw=forward?Math.atan2(forward.x,-forward.y):r?r.streetExit?.heading??r.car.heading():onFoot(ped)!.actor.player.heading;
                   const degrees=(yaw-Math.PI)*180/Math.PI;return ((degrees%360)+360)%360;
                  },
