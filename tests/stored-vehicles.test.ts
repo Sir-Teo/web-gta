@@ -27,6 +27,11 @@ test('RestoreCar: the same place and turn back (to the hundredths the forward is
   expect(dot).toBeGreaterThan(.9999);expect(Math.abs(rotation.x)+Math.abs(rotation.z)).toBeLessThan(1e-6);
  }
 });
+test('RestoreCar adds saved fire protection to the Rhino’s factory proofs',()=>{
+ const tank=vehicle(0,{modelId:432});
+ restoreStoredParts(tank,{...storeVehicle(tank),flags:STORED_CAR.fireProof});
+ expect(tank.proofs).toEqual({bullet:true,fire:true,explosion:true,collision:false,melee:false});
+});
 test('RestoreCar gives an automobile its proofs, nitro and bomb back; a bike none',()=>{
  const calls:number[]=[];const car={proofs:undefined as unknown,bombOnBoard:0,car:{nitrousControl:(boost:number)=>calls.push(boost)}};
  restoreStoredParts(car as never,{model:400,position:[0,0,0],forward:[0,100,0],colours:[0,0,0,0],flags:STORED_CAR.fireProof|STORED_CAR.nitro,nitroBoosts:4,bomb:3});

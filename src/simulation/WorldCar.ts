@@ -478,6 +478,9 @@ export class WorldCar extends DrivableVehicle {
   super();
   this.movingComponent=new NativeMovingComponent(assets.vehicle.id,()=>!!sim.world.specialCollision.acquire(this.body));
   this.modelId=assets.vehicle.id;this.name=assets.vehicle.id===492?'Greenwood':assets.vehicle.model;this.surfaces=road.records;
+  // Android CAutomobile::CAutomobile (0x6a1508, 0x6a15b0) sets physical flags 0x840000
+  // for the Rhino. SET_CAR_PROOFS can subsequently replace these defaults.
+  if(this.modelId===432)this.proofs={bullet:true,fire:false,explosion:true,collision:false,melee:false};
   if(assets.flyingHandling)this.hovercraftDrive={input:{accel:0,pitch:0,roll:0,rudder:0},propeller:0};
   this.car=installNativeCar(sim.world,scene,assets,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.4,restitution:0},takeComponents);
   const self=this;

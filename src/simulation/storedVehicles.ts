@@ -44,7 +44,13 @@ export function storedPlacement(stored:StoredCar){
  * bomb. */
 export function restoreStoredParts(v:{proofs?:PhysicalProofs;bombOnBoard?:number;upgradedStereo?:boolean;fitHydraulics?():void;removeHydraulics?():void;car:object},stored:StoredCar){
  const flag=(bit:number)=>(stored.flags&bit)!==0,automobile='bombOnBoard' in v;
- if(stored.flags&31&&automobile)v.proofs={bullet:flag(STORED_CAR.bulletProof),fire:flag(STORED_CAR.fireProof),explosion:flag(STORED_CAR.explosionProof),collision:flag(STORED_CAR.collisionProof),melee:flag(STORED_CAR.meleeProof)};
+ // CStoredCar::RestoreCar on Android (0x3f7b94) adds the saved flags to the
+ // vehicle's initial proofs, including the Rhino's bullet and blast protection.
+ if(stored.flags&31&&automobile){
+  const p=v.proofs;
+  v.proofs={bullet:p?.bullet||flag(STORED_CAR.bulletProof),fire:p?.fire||flag(STORED_CAR.fireProof),
+   explosion:p?.explosion||flag(STORED_CAR.explosionProof),collision:p?.collision||flag(STORED_CAR.collisionProof),melee:p?.melee||flag(STORED_CAR.meleeProof)};
+ }
  if(automobile)v.upgradedStereo=flag(STORED_CAR.stereo)||!!stored.mods?.includes(1086);
  if(flag(STORED_CAR.hydraulics))v.fitHydraulics?.();
  else if(!stored.mods?.includes(HYDRAULICS_MODEL))v.removeHydraulics?.(); // Undo a fresh random fit. Older saves only recorded the kit.
