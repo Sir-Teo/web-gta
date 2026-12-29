@@ -360,6 +360,12 @@ export class WorldBike extends DrivableVehicle {
  /** Pedal bikes have solid wheel colliders below the model bounds.
   * Scripted floor placements must clear the same tyres as recorded travel. */
  get baseOffset(){return this.motorbike?-this.assets.collision.bounds.min[2]:this.roadClearance;}
+ /** CBike::SetupSuspensionLines (Android 0x6b57d0) extends the collision
+  * bounds to the first line's end before a script reads the model lift. */
+ get scriptBaseOffset(){
+  const front=this.suspensionLines[0];
+  return front?Math.max(this.baseOffset,Math.fround(front.length-front.z)):this.baseOffset;
+ }
  private canUseGhostRoad(){
   return (this.missionCar||this.sim.scriptDriverActive?.(this)===true)&&!this.playersVehicle&&!this.frozen&&!this.wrecked&&!this.carriedByRope&&this.recordingSlot<0&&this.body.isDynamic();
  }

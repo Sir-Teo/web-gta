@@ -337,7 +337,8 @@ function vesselDoorPoint(vessel:WorldPlane|WorldBoat,seat:'driver'|number){
 /** SET_CAR_COORDINATES and a seated SET_CHAR_COORDINATES both place the
  * base on the requested floor. Solid bicycle tyres extend below the hull. */
 function scriptVehicleBaseOffset(vehicle:unknown){
- if(isScriptBike(vehicle)||vehicle instanceof WorldPlane)return vehicle.baseOffset;
+ if(isScriptBike(vehicle))return vehicle.scriptBaseOffset;
+ if(vehicle instanceof WorldPlane)return vehicle.baseOffset;
  if(isScriptCar(vehicle)||vehicle instanceof WorldTrain)return -vehicle.nativeBody.boundsMin.z;
  if(vehicle instanceof WorldBoat)return -vehicle.assets.collision!.bounds.min[2];
  return 0;
