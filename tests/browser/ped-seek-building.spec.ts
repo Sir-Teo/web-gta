@@ -6,9 +6,9 @@ import {expect,test} from '@playwright/test';
 for(const [task,diagonal,weapon,radius] of [
  ['CJ',false,0,1.3],['a point ahead of CJ',false,0,.5],['CJ',true,0,1.3],['a waypoint',true,0,.5],
  ['CJ',false,22,5],
- ['a waypoint',false,22,.5],['a waypoint',false,28,.5],['a waypoint',false,30,1],
+ ['a waypoint',false,22,.5],['a waypoint',false,28,.5],['a waypoint',true,28,.5],['a waypoint',false,30,1],
 ] as const){
-const how=diagonal?' diagonally':weapon===22?' while aiming':weapon===28?' while shooting':weapon===30?' with a rifle':'';
+const how=(diagonal?' diagonally':'')+(weapon===22?' while aiming':weapon===28?' while shooting':weapon===30?' with a rifle':'');
 test('a guard approaches '+task+how+' behind a wall',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async ({task,diagonal,weapon})=>{
@@ -48,6 +48,13 @@ test('a guard approaches '+task+how+' behind a wall',async({page})=>{
     offset?{kind:'gotoPedOffset',target:1,offsetX:1.5,offsetY:0,time:-1}:
     {kind:'gotoPed',target:1,radius:1.3,time:-1},{self:()=>({x,y:-z,z:feet}),ped:()=>waypoint?{x:x+17,y:-z,z:feet+1}:goal});
    if(!order)throw new Error('Could not create seek task');
+   // After the opening burst, grant one single-shot command beyond
+   // the wall. The diagonal walk always lands in the next bucket.
+   let fired=false,atContact:number|undefined;
+   if(weapon===28)crowd.armedMoveRandom=()=>{
+    if(!diagonal&&!fired&&walker.actor.player.position.x>x+4){fired=true;return 0;}
+    return 1/64;
+   };
    crowd.giveOrder(walker,order);
    const branch=walker.order?.kind==='goToPointShooting'?walker.order.aimBranch:undefined;
    const seeking=()=>aiming?walker.order?.kind==='seekAiming'&&walker.order.phase==='seek':
@@ -55,7 +62,7 @@ test('a guard approaches '+task+how+' behind a wall',async({page})=>{
    let headOn:boolean|undefined,maxSide=0,contact=false;
    for(let i=0;i<1200&&seeking();i++){
     tick();
-    if(walker.highestEvent?.type===6)contact=true;
+    if(walker.highestEvent?.type===6){contact=true;atContact??=walker.totalAmmo;}
     if(walker.walkRound){
      if(walker.walkRound.target!==(waypoint?undefined:'player'))throw new Error('Unexpected detour target');
      headOn??=walker.walkRound.route.headOn;
@@ -63,7 +70,7 @@ test('a guard approaches '+task+how+' behind a wall',async({page})=>{
     maxSide=Math.max(maxSide,Math.abs(walker.actor.player.position.z-z));
    }
    const end=walker.actor.player.position;
-   return {headOn,maxSide,contact,distance:Math.hypot(end.x-(x+10-(offset?1.5:0)),end.z-z-side),branch,ammo:walker.totalAmmo,
+   return {headOn,maxSide,contact,atContact,distance:Math.hypot(end.x-(x+10-(offset?1.5:0)),end.z-z-side),branch,ammo:walker.totalAmmo,
     done:aiming?walker.order?.kind==='seekAiming'&&walker.order.phase==='stand':!seeking()};
   }finally{crowd.dispose();sim.dispose();}
  },{task,diagonal,weapon});
@@ -76,8 +83,10 @@ test('a guard approaches '+task+how+' behind a wall',async({page})=>{
   return;
  }
  if(weapon&&task==='a waypoint')expect(result.branch).toBe('arm');
- if(weapon===28)expect(result.ammo).toBeLessThan(100);
- else if(weapon)expect(result.ammo).toBe(100);
+ if(weapon===28){
+  expect(result.ammo).toBe(diagonal?97:96);
+  expect(result.atContact).toBe(97);
+ }else if(weapon)expect(result.ammo).toBe(100);
  expect(result.headOn).toBe(!diagonal);
  if(!diagonal)expect(result.maxSide).toBeGreaterThan(3.2);
  expect(result.distance).toBeLessThan(radius+.1);

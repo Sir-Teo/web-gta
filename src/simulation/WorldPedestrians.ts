@@ -540,7 +540,7 @@ export interface Pedestrian {
   |{kind:'goToPointShooting';x:number;z:number;y?:number;moveState:number;radius:number;target?:Pedestrian;player:boolean;aimOnly?:boolean;point?:{x:number;y:number;z:number};
    /** CTaskComplexGoToPointAiming's branch, by the weapon as it starts: 'arm' aims from the arm while walking,
     * 'gunControl' aim-walks with CTaskSimpleGunControl and does not end on arrival, 'walk' only walks. */
-   aimBranch?:'arm'|'gunControl'|'walk';remaining?:number}
+   aimBranch?:'arm'|'gunControl'|'walk';remaining?:number;command?:{shotsLeft:number}}
   /** CTaskComplexSeekEntityAiming: after a ped (undefined for the player): `seek` to `seekRadius`, aiming within
    * `aimRadius`, then `stand` aiming for `remaining` seconds (or until it is `seekRadius` off again). */
   |{kind:'seekAiming';target?:Pedestrian;seekRadius:number;aimRadius:number;phase:'seek'|'stand';remaining:number}
@@ -5755,6 +5755,9 @@ export class WorldPedestrians {
     ped.order={kind:'goToPointShooting',x:order.x,z:-order.y,y:order.z>MAP_Z_LOW_LIMIT?order.z:undefined,moveState:order.moveState,
      radius:aimBranch==='gunControl'?order.gunControlRadius!:order.radius,
      target:resolved&&resolved!=='player'?resolved:undefined,player:resolved==='player',aimOnly:order.aimOnly,point,aimBranch,
+     // GoToPointShooting starts a fresh arm weapon with FIREBURST, 3
+     // (Android 0x668f5c–80). Recreating a missing UseGun starts at AIM.
+     command:aimBranch==='arm'&&!order.aimOnly&&!ped.gunState?.active?{shotsLeft:3}:undefined,
      remaining:aimBranch==='gunControl'?GUN_CONTROL_AIM_SECONDS:undefined};ped.flee=0;ped.loiter=false;
     break;
    }
@@ -11378,6 +11381,7 @@ export class WorldPedestrians {
    const spray:Extract<NonNullable<Pedestrian['order']>,{kind:'gunAt'}>|undefined=extinguish?.command?
     {kind:'gunAt',point:extinguish.point,player:false,fire:true,remaining:0}:undefined;
    const gunOrder=extinguish?spray:p.order?.kind==='gunAt'||p.order?.kind==='goToPointShooting'&&p.order.aimBranch!=='walk'||seekAiming&&p.order?.kind==='seekAiming'?p.order:undefined;
+   let walkShot:{shotsLeft:number}|undefined;
    const aimWalk=gunOrder?.kind==='goToPointShooting'&&gunOrder.aimBranch==='gunControl'&&!state.crouched;
    const vehicleTask=this.carAttack(p);
    const carAttack=vehicleTask?.melee?undefined:vehicleTask;
@@ -11447,6 +11451,12 @@ export class WorldPedestrians {
      // Aiming alone (CTaskComplexGoToPointAiming, CTaskComplexSeekEntityAiming) never fires.
      const fires=gunOrder.kind==='goToPointShooting'?!gunOrder.aimOnly:gunOrder.kind==='gunAt'&&gunOrder.fire;
      gunEngaged=fires&&alive&&spot.distance<p.weapon!.info.weaponRange;
+     if(fires&&gunOrder.kind==='goToPointShooting'&&gunOrder.aimBranch==='arm'){
+      // ControlSubTask (Android 0x669168–198, 0x669324–340) normally
+      // aims. A 1/64 roll requests one shot, never a GunControl burst.
+      walkShot=gunOrder.command??={shotsLeft:0};
+      if(this.frameDue&&!walkShot.shotsLeft&&!p.gunState?.reload&&this.armedMoveRandom()<1/64)walkShot.shotsLeft=1;
+     }
     }
    }else if(carAttack){
     p.view.setWeaponAim();p.view.setWeaponPose();
@@ -11729,7 +11739,7 @@ export class WorldPedestrians {
      if(!activeGuard?.finishing)stepObstructedGun(p.gunState,p.weapon!.info,dt,p.shootingRate??40);
      clearDuckGunAnim(p);
     }else{
-     this.stepPedGun(p,p.weapon!,spot.eye,spot.aim,cars,dt,gunEngaged&&!obstructed,extinguish?.command??fleeDriveUp?.approach.command??fleeShooting,!fleeDriveUp&&fleeShooting?.phase==='burst',shotTarget,spot.targetHandle,!!activeGuard);
+     this.stepPedGun(p,p.weapon!,spot.eye,spot.aim,cars,dt,gunEngaged&&!obstructed,extinguish?.command??fleeDriveUp?.approach.command??fleeShooting??walkShot,!fleeDriveUp&&fleeShooting?.phase==='burst',shotTarget,spot.targetHandle,!!activeGuard);
      if(activeGuard&&p.gunFight?.lastAttack===this.clock)activeGuard.didFire=true;
     }
    }else{
