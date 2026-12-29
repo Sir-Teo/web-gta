@@ -31,9 +31,19 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
   const alerts:Record<number,{at:number;dx:number;dy:number;dz:number;action:number}>={};
   const posts=[[131,-1324.158447265625,508.45721435546875],[135,-1409.1536865234375,506.4637145996094]];
   const local=(n:number)=>r.missionLocals.getInt32(n*4,true);
-  return {alerts,watch(){
+  const post={at:0,distance:0,height:0};
+  return {alerts,post,watch(){
    m.step=function(now:number,dt:number){
     const result=step.call(this,now,dt);
+    // Guard 136 can turn to patrol before the end of his walk. Web +28184
+    // and Android +28248 set action 16 within this box for one script tick.
+    if(!post.at&&local(188)===16&&m.peds.exists(local(136))){
+     const p=r.world.pedPosition(local(136)),feet=m.peds.entity(local(136))?.actor?.player.position;
+     const dx=p.x+1435.72021484375,dy=p.y-501.0617980957031,z=17.226600646972656;
+     if(feet&&Math.max(Math.abs(dx),Math.abs(dy))<=1.2&&Math.abs(p.z-z)<=2&&Math.abs(feet.y-z)<1){
+      post.at=now;post.distance=Math.hypot(dx,dy);post.height=Math.abs(feet.y-z);
+     }
+    }
     // PC 2502885 and 2503360, Android 2554712 and 2555187.
     for(const [slot,x,y] of posts){
      const action=local(slot+52),handle=local(slot);
@@ -84,8 +94,10 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
     const boat=w.vehiclePosition(i(153));
     h.patrolOffDeck=boat.x<-1440&&boat.z<1.5;
    }
+   if(!h.deck)turns.watch();
+   if(turns.post.at)h.guards[136]=turns.post;
    for(const [slot,x,y,z] of [[131,-1348.171,498.999,10.195],[132,-1340.658,500.823,17.227],
-     [133,-1289.705,489.190,10.203],[136,-1445.235,501.511,17.227]]){
+     [133,-1289.705,489.190,10.203]]){
     if(h.guards[slot]||!m.peds.exists(i(slot)))continue;
     const feet=m.peds.entity(i(slot))?.actor?.player.position;
     if(!feet)continue;
@@ -113,7 +125,7 @@ test('MANSIO2 disables the carrier SAM, fights the jets and ships, and parks the
   }
   if(ready&&phase===5&&step===6&&!ride&&!h.jet){
    const n=[144,142,143,141].find(n=>vehicle(n)?.health>0&&!(w.vehicleDriver(i(n))>0));
-   if(n){h.sam=game.aircraftCarrierSamSite===false;turns.watch();w.warpPedIntoCar(1,i(n));h.jet=now;pic='hydra';}
+   if(n){h.sam=game.aircraftCarrierSamSite===false;w.warpPedIntoCar(1,i(n));h.jet=now;pic='hydra';}
   }
   h.alerts=turns.alerts;
   // The ship stops running its guard logic on departure. Stay aboard until both
