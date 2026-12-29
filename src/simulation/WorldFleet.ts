@@ -1,3 +1,4 @@
+import type {NativeOcclusion} from '../world/nativeOcclusion';
 import type {ObjectClearance} from './nativeObjectIntersection';
 import {scriptPlateText} from '../vehicle/nativeCarPlates';
 import {VehicleScanIndex,vehicleSectorCenter} from './VehicleScanIndex';
@@ -1597,7 +1598,7 @@ export class WorldFleet {
   const boat=!!PLAYABLE_BOATS[record.modelId],assets=boat?await catalog.load(record.modelId):await loadFixedWorldBike(catalog,record);
   if(!this.canPublishGenerator(record,now))return;
   const [x,nativeY,nativeZ]=record.position,z=-nativeY;
-  if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,boat&&!!this.sphereVisible?.(x,nativeZ,z)))return;
+  if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,this.visibleBoat(record)))return;
   const bounds=assets.collision?.bounds;if(!bounds)throw new Error('Generated vehicle has no collision bounds.');
   if(this.blocked(record.position,bounds)){this.deferGenerator(record.id,4);return;}
   const angle=Math.trunc(record.angle*256/(Math.PI*2))*Math.PI*2/256;
@@ -1651,6 +1652,13 @@ export class WorldFleet {
  outside:()=>boolean=()=>true;
  /** TheCamera.IsSphereVisible for a boat generator's origin (browser coordinates), for the 240-unit visible range. */
  sphereVisible?:(x:number,y:number,z:number)=>boolean;
+ occlusion?:Pick<NativeOcclusion,'positionOccluded'>;
+ // CheckIfWithinRangeOfAnyPlayers grants boats the extended range only if
+ // the camera sees the origin and no IPL occluder hides it (Android 0x6c4104).
+ private visibleBoat(record:WorldCarGenerator){
+  const [x,y,z]=record.position;
+  return !!PLAYABLE_BOATS[record.modelId]&&!!this.sphereVisible?.(x,z,-y)&&!this.occlusion?.positionOccluded(record.position,0);
+ }
  update(now:number,skipGenerators=!!this.occupiedTrain){
   if(this.disposed||now<this.nextCheck)return;
   // Game timestamps are whole milliseconds. Four 30 Hz frames span
@@ -1719,7 +1727,7 @@ export class WorldFleet {
    if(state&&state.nextGenTime>now&&this.closeCounter===0)return false;
    const flags=generatorFlags(record.flags);
    // A boat generator the camera sees is in range out to 240 units (CheckIfWithinRangeOfAnyPlayers' bVisible).
-   const boatVisible=!!PLAYABLE_BOATS[record.modelId]&&!!this.sphereVisible?.(record.position[0],record.position[2],-record.position[1]);
+   const boatVisible=this.visibleBoat(record);
    const range=generatorInRange({x:p.x-record.position[0],y:-p.z-record.position[1]},p.y-record.position[2],speed,state?.waitUntilFarFromPlayer??false,flags.forceSpawn,this.closeCounter,1,boatVisible);
    if(state)state.waitUntilFarFromPlayer=range.waitFar;
    return range.eligible;
