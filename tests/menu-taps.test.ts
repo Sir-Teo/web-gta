@@ -18,15 +18,16 @@ test('a tap finds the menu line drawn under it, and nothing outside the box',()=
  expect(menuItemAt(grid,25,45)).toBe(9);expect(menuItemAt(grid,85,5)).toBeUndefined();
 });
 
-test.each(['BCOU_80','BCOU_81','BCOU_82'])('touch courier payouts show three rows clear of the gauges (%s)',title=>{
- const menus=new ScmMenus(),id=menus.create(MENU_TYPE_DEFAULT,title,31,80,99,2,false,true,1);
+test.each(['BCOU_80','BCOU_81','BCOU_82','PIMP_70'])('touch mission payouts show three rows clear of the gauges (%s)',title=>{
+ const menus=new ScmMenus(),id=menus.create(MENU_TYPE_DEFAULT,title,31,80,title==='PIMP_70'?89:99,2,false,true,1);
  menus.insertMenu(id,0,'BCOU_21',['BCOU_22','BCOU_23','BCOU_24']);
  for(let row=0;row<3;row++)menus.insertOneMenuItemWithNumber(id,1,row,'DOLLAR',100*(row+1),-1);
- const menu=menus.menus[id]!,text=(key:string,n:number)=>key==='DOLLAR'?'$'+n:key;
+ if(title==='PIMP_70')menus.insertOneMenuItemWithNumber(id,1,1,'PIMP_75',2,-1);
+ const menu=menus.menus[id]!,text=(key:string,n:number)=>key==='DOLLAR'?'$'+n:key==='PIMP_75'?'X '+n:key;
  for(const [width,height] of [[844,390],[568,320],[480,320],[320,568],[375,667],[390,844],[414,896],[1024,768]]){
   const draw=layoutMenu(menu,true,text,undefined,{width,height}),box=draw.box!;
   expect(box.title).toBeUndefined();
-  expect(draw.texts.map(t=>t.text)).toEqual(['BCOU_22','$100','BCOU_23','$200','BCOU_24','$300']);
+  expect(draw.texts.map(t=>t.text)).toEqual(['BCOU_22','$100','BCOU_23',title==='PIMP_70'?'2':'$200','BCOU_24','$300']);
   const left=box.x*width/640,right=(box.x+box.width)*width/640;
   const top=box.y*height/448,bottom=(box.y+box.height)*height/448;
   if(width>height){
@@ -44,6 +45,7 @@ test.each(['BCOU_80','BCOU_81','BCOU_82'])('touch courier payouts show three row
   }
  }
  const desktop=layoutMenu(menu,true,text);
+ if(title==='PIMP_70')expect(desktop.texts.map(t=>t.text)).toContain('X 2');
  expect(desktop.box).toMatchObject({title,x:31,y:80});
  expect(desktop.texts[0]).toMatchObject({text:'BCOU_21',header:true});
 });

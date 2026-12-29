@@ -19,7 +19,7 @@ const fingerprints=new Map([
  [2,605088348],[17,695818304],[27,1486268816],[29,66724934],
  [35,3668635553],[37,160741538],[39,1920043739],[57,289747072],[59,1118325555],[73,3888883815],
  [77,3024653884],[84,1541361324],[88,2126791197],
- [91,227493157],[92,1172417057],[97,36374605],[113,3855014807],[128,1857047247]
+ [91,227493157],[92,1172417057],[97,36374605],[113,3855014807],[127,3227412983],[128,1857047247]
 ]);
 
 const touchFingerprints=new Map([
@@ -28,7 +28,7 @@ const touchFingerprints=new Map([
  [67,3940185833],[69,2637293877],
  [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
  [95,462338663],[99,3152048766],[100,1799003219],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
- [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
+ [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],
  [129,2965774416],[131,548913537],[133,2464303366]
 ]);
 
@@ -389,6 +389,33 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    t.writeInt(i.parameters[0],t.readInt(i.parameters[1]));
    i.name='WAIT';i.opcode=1;i.parameters=[{type:5,value:ms}];
   });
+ }
+ if(id===127){
+  // PIMP can start another fare before its six-second desktop cleanup.
+  // Refill the open receipt in place instead of losing its handle.
+  rules.set(29344,(t,i)=>{
+   if(i.name!=='CREATE_MENU')return;
+   const game=t.host?.game;
+   if(t.locals.getInt32(34*4,true)===1&&game?.menus.menus[t.locals.getInt32(529*4,true)]?.title==='PIMP_70')i.opcode=0;
+   if(touch){
+    game?.onscreenTimer.clearClock(32984);
+    t.locals.setInt32(32*4,0,true);
+   }
+  });
+  if(touch){
+   // Android +30173..30397 shows widget 178 for five seconds before
+   // paying. Leave the original cleanup armed if death interrupts it.
+   rules.set(29615,(t,i)=>{
+    if(i.name!=='CSET_LVAR_FLOAT_TO_LVAR_INT')return;
+    if(t.locals.getInt32(32*4,true)<5000){
+     i.name='WAIT';i.opcode=1;i.parameters=[{type:4,value:0}];i.end=i.offset;
+     return;
+    }
+    t.host?.game?.menus.switchOff(t.locals.getInt32(529*4,true));
+    t.locals.setInt32(34*4,0,true);
+   });
+   rules.set(29735,(t,i)=>{if(i.name==='IF'){i.opcode=0;i.end=t.base+29809;}});
+  }
  }
  // Mobile mission settings. Keep the desktop challenges on
  // their original thresholds, even if the player changes input mid-mission.

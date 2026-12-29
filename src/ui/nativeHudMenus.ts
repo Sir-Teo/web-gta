@@ -26,19 +26,20 @@ export function layoutMenu(menu:ScmMenu,bright:boolean,text:(key:string,first:nu
   }
   return draw;
  }
- // BCOUR +11033: Android widget 178 shows just three payout rows.
+ // BCOUR +11033 and PIMP +30228: Android widget 178 shows just three payout rows.
  // Keep the passive panel between the radar and cash in landscape,
  // or below the gauges in portrait. Short phones only have space
  // between the steering pad and pedals above the subtitle.
- const courier=touchView&&!menu.interactive[0]&&/^BCOU_8[012]$/.test(menu.title);
- if(courier){
+ const payout=touchView&&!menu.interactive[0]&&(menu.title==='PIMP_70'||/^BCOU_8[012]$/.test(menu.title));
+ const plainCount=payout&&menu.title==='PIMP_70';
+ if(payout){
   const portrait=touchView.height>touchView.width;
   const y=portrait?(touchView.height<780?332:96):6;
   menu={...menu,title:'',headers:[],x:portrait?211:158,y};
  }
- const dim=bright?0:120;let baseY=courier?10:20;
+ const dim=bright?0:120;let baseY=payout?10:20;
  if(menu.background){
-  let width=0,height=courier?20:50;
+  let width=0,height=payout?20:50;
   for(let i=0;i<menu.numColumns;i++){width+=menu.widths[i];if(menu.headers[i]){height=70;baseY=40;}}
   width+=20;height+=menu.numRows*16;
   draw.box={x:menu.x,y:menu.y,width,height,title:menu.title?text(menu.title,-1,-1):undefined,titleColour:[225-dim,225-dim,225-dim]};
@@ -65,7 +66,9 @@ export function layoutMenu(menu:ScmMenu,bright:boolean,text:(key:string,first:nu
  for(let row=0;row<menu.numRows;row++){
   for(let column=0;column<menu.numColumns;column++){
    const key=menu.rowTitles[column][row];if(!key)continue;
-   draw.texts.push({x:columnX(column),y:menu.y+baseY,text:text(key,menu.numbers[column][row],menu.secondNumbers[column][row]),align:menu.alignment[column],colour:colour(row),fit:menu.widths[column]});
+   const n=menu.numbers[column][row];
+   const label=plainCount&&key==='PIMP_75'?String(n):text(key,n,menu.secondNumbers[column][row]);
+   draw.texts.push({x:columnX(column),y:menu.y+baseY,text:label,align:menu.alignment[column],colour:colour(row),fit:menu.widths[column]});
   }
   baseY+=16;
  }

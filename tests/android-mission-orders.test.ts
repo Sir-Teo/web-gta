@@ -1311,6 +1311,62 @@ test('Courier cleanup on touch closes the result only while it is on screen',()=
  expect(menus.menus[0]?.title).toBe('OTHER');
 });
 
+test.each([false,true])('PIMP handles successive fares even if a dropoff restarts TIMERA (touch %s)',touch=>{
+ const {runtime,t}=fixture(127,{},touch);
+ const {game}=runtime,{menus,onscreenTimer}=game;
+ const set=(slot:number,n:number)=>t.locals.setInt32(slot*4,n,true);
+ const other=menus.create(0,'OTHER',0,0,80,1,true,true,0);
+ runtime.scriptSpace.set([1,0,4,0],t.base+29809);
+ let total=game.money;
+ for(let n=1;n<=3;n++){
+  set(49,n);set(37,n%2);set(520,1);
+  onscreenTimer.addClock(32984,undefined,0);
+  const tick=(at:number,ms:number)=>{
+   set(32,ms);t.ip=t.base+at;t.run(0,70);
+  };
+  tick(29178,5001);
+  expect(menus.numInUse).toBe(2);
+  expect(menus.menus[1]?.numbers[1].slice(0,3)).toEqual([300,n,300*n]);
+  expect(onscreenTimer.clock.varId).toBe(touch?0:32984);
+  if(touch){
+   expect(t.locals.getInt32(32*4,true)).toBe(0);
+   expect(t.ip-t.base).toBe(29615);
+   tick(29615,4999);
+   expect(menus.numInUse).toBe(2);
+   expect(game.money).toBe(total);
+   expect(game.stats.get(36)).toBe(150*(n-1)*n);
+   tick(29615,5000);
+  }
+  total+=300*n;
+  expect(game.money).toBe(total);
+  expect(game.stats.get(36)).toBe(150*n*(n+1));
+  expect(menus.numInUse).toBe(touch?1:2);
+  expect(menus.menus[other]?.title).toBe('OTHER');
+ }
+ if(touch){
+  expect(menus.create(0,'LATER',0,0,80,1,true,true,0)).toBe(1);
+  runtime.scriptSpace.set([1,0,4,0],t.base+38045);
+  t.ip=t.base+38022;t.run(0,8);
+  expect(menus.menus[1]?.title).toBe('LATER');
+ }else{
+  set(32,6001);t.ip=t.base+29735;t.run(0,20);
+  expect(menus.numInUse).toBe(1);
+ }
+});
+
+test('PIMP interruption during a touch receipt closes it without awarding earnings',()=>{
+ const {runtime,t}=fixture(127,{},true);
+ const {game}=runtime,money=game.money;
+ t.locals.setInt32(49*4,3,true);
+ t.ip=t.base+29344;t.run(0,30);
+ expect(game.menus.numInUse).toBe(1);
+ runtime.scriptSpace.set([1,0,4,0],t.base+38045);
+ t.ip=t.base+38022;t.run(0,8);
+ expect(game.menus.numInUse).toBe(0);
+ expect(game.money).toBe(money);
+ expect(game.stats.get(36)).toBe(0);
+});
+
 test.each([[126,2145,2773],[127,37316,37455]])('job %i resumes its touch cancellation after 100 ms',(id,at,next)=>{
  const {t}=fixture(id,{},true);
  t.ip=t.base+at;t.run(500,1);
