@@ -733,6 +733,7 @@ export class WorldFleet {
   * loaded indoors waits for two eligible outdoor frames before nearby
   * street parking can fill, even if the initial window has expired. */
  private carsAtStart=2;
+ private generatorCutscene=false;
  /** Vehicle interest persists through a film. CTheCarGenerators::Process
   * skips both films and train rides, including a passenger coach.
   * Count down the nearby window only after processing. */
@@ -740,6 +741,7 @@ export class WorldFleet {
   const ridden=this.occupied??this.occupiedBike??this.occupiedBoat??this.occupiedPlane??passengerOf;
   if(ridden)this.vehiclesOfInterest.register(ridden,timeMs);
   this.vehiclesOfInterest.prune(timeMs,frame,this.sim.player.position.y);
+  this.generatorCutscene=cutscene;
   const skipGenerators=cutscene||!!this.occupiedTrain;
   this.update(timeMs,skipGenerators);
   if(!skipGenerators&&this.closeCounter>0)this.closeCounter--;
@@ -1761,8 +1763,11 @@ export class WorldFleet {
   if(this.disposed||record.timing&&record.timing!==this.generatorState.get(record.id))return false;
   // SwitchOff only clears the count. An explicit clear also holds the
   // driveway vacant while the mission places its own vehicle.
-  // A model requested before boarding can finish loading on the train.
-  if(!this.pendingGenerators.get(record.id)?.cleared)return !this.occupiedTrain&&this.slots.hasSpace()&&record.generateCount?.()!==0;
+  // A model requested on foot can finish loading during a film, on a
+  // train, or after a door changed which set of generators is active.
+  if(!this.pendingGenerators.get(record.id)?.cleared){
+   return !this.generatorCutscene&&!this.occupiedTrain&&(record.position[2]<950)===this.outside()&&this.slots.hasSpace()&&record.generateCount?.()!==0;
+  }
   const state=this.timing(record.id);
   state.nextGenTime=now+GENERATOR_TAKEN_WAIT_MS;
   state.waitUntilFarFromPlayer=true;
