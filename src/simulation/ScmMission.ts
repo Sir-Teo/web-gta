@@ -7335,7 +7335,7 @@ export class ScmMission {
  trafficCarDensity(){return this.runtime.game.carDensityMultiplier;}
  /* CRadar::Draw3dMarkers (0x585BF0), which CHud::Draw runs while the HUD draws 3D markers and the screen is not
   * widescreen: every tracked blip shown as a marker places one. An entity's cone floats above it in the blip's colour
-  * (a car's 2 above its box top raised a fifth, two thirds for the Nevada; a ped's 2.7 above it; an object's or
+  * (2 plus 1.2 times a car's box top, 0.6 for the Nevada; a ped's 2.7 above it; an object's or
   * pickup's 1.8 above its top, or 1.6 indoors). A contact point off a mission is the red cylinder at its point. The
   * handle is the trace index with its counter in the high word. */
  radarMarkers(indoors:boolean){
@@ -7349,13 +7349,17 @@ export class ScmMission {
    if(trace.type===BLIP_CAR){
     if(!this.vehicles.exists(trace.entityHandle))return;
     const car=this.vehicles.entity(trace.entityHandle),top=car===undefined?0:this.world.scriptVehicleBoxTop?.(car)??0;
-    cone(this.vehicles.positionOf(trace.entityHandle),top*(this.vehicles.modelOf(trace.entityHandle)===MODEL_NEVADA?5/3:6/5)+2,2);
+    // Draw3dMarkers (Android 0x51cb48–b8) halves the lift for the Nevada.
+    cone(this.vehicles.positionOf(trace.entityHandle),top*(this.vehicles.modelOf(trace.entityHandle)===MODEL_NEVADA ? .6 : 1.2)+2,2);
    }else if(trace.type===BLIP_CHAR){
     const at=this.blipPosition(trace);if(at)cone(at,2.7,1.2);
    }else if(trace.type===BLIP_OBJECT||trace.type===BLIP_PICKUP){
     // The browser does not know an object's box top before it has streamed; its origin stands in.
     const at=this.blipPosition(trace);if(at)cone(at,(trace.type===BLIP_PICKUP?2:0)+(indoors?1.6:1.8),.8);
    }else if(trace.type===BLIP_CONTACT_POINT&&!onMission){
+    // A contact linked to an entry exit is only marked indoors. Unlinked
+    // contacts are only marked outdoors (Android 0x51c9c4–f0).
+    if((trace.entryExit!==null)!==indoors)return;
     out.push({id,kind:'cylinder',position:[trace.position.x,trace.position.y,trace.position.z],size:2,colour:[255,0,0]});
    }
   });

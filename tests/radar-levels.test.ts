@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
-import {BLIP_CAR,BLIP_CHAR,BLIP_COORD,BLIP_DISPLAY_BOTH,BLIP_OBJECT} from '../src/engine/ScmRadar';
+import {BLIP_CAR,BLIP_CHAR,BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BOTH,BLIP_OBJECT} from '../src/engine/ScmRadar';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {PLAYER_PED_HANDLE,ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
 import {zoomedRadarHeight} from '../src/ui/nativeRadar';
@@ -59,4 +59,35 @@ test('only the on-foot zoom path filters entities, preserving the trace table, c
  expect(m.radarBlips()).toEqual(normal);
  player.vehicle=undefined;target.z=10;
  expect(m.radarBlips()[0]).toMatchObject({zoom:{height:'level',heading:Math.PI/2,remain:true},colour:'rgb(18,52,86)'});
+});
+
+test('the Nevada uses half the normal collision-top lift for its vehicle marker',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
+  scriptVehiclePosition:(_car:unknown)=>({x:1,y:2,z:100}),
+  scriptVehicleHeading:(_car:unknown)=>0,scriptVehicleAlive:(_car:unknown)=>true,scriptVehicleBoxTop:(_car:unknown)=>5,
+ } as ScmMissionWorld);
+ for(const model of [553,519,492]){
+  const handle=m.vehicles.handleFor({},model);
+  m.runtime.game.radar.setEntityBlip(BLIP_CAR,handle,BLIP_DISPLAY_BOTH);
+ }
+ const markers=m.radarMarkers(false);
+ expect(markers.map(marker=>marker.position)).toEqual([[1,2,105],[1,2,108],[1,2,108]]);
+ expect(markers.every(marker=>marker.kind==='cone'&&marker.size===2)).toBe(true);
+});
+
+test('contact cylinders follow the player across an entry exit without changing the radar traces',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{} as ScmMissionWorld);
+ const radar=m.runtime.game.radar;
+ radar.setCoordBlip(BLIP_CONTACT_POINT,{x:1,y:2,z:15},BLIP_DISPLAY_BOTH);
+ const interior=radar.setCoordBlip(BLIP_CONTACT_POINT,{x:3,y:4,z:1010},BLIP_DISPLAY_BOTH);
+ radar.setEntryExit(interior,0);
+ const positions=(inside:boolean)=>m.radarMarkers(inside).map(marker=>marker.position);
+ expect(positions(false)).toEqual([[1,2,15]]);
+ expect(positions(true)).toEqual([[3,4,1010]]);
+ radar.setEntryExit(interior,null);
+ expect(positions(false)).toEqual([[1,2,15],[3,4,1010]]);
+ expect(positions(true)).toEqual([]);
+ expect(radar.tracked).toBe(2);
 });
