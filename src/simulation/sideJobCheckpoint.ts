@@ -3,17 +3,18 @@ import type {ScmStats} from '../engine/ScmGameState';
 // BURGJB tracks the running haul across nights, separately from its one-time
 // sprint and $3000 award. PIMP and TRUCK each guard a single progress credit.
 // TRUCK +16579 advances the route counter, including on repeat deliveries.
-const BURGLARY=5960,TRUCKING=5968,PIMP=7964;
-const counters=[7160,7164,32636];
-const flags=[BURGLARY,TRUCKING,PIMP];
-const records=[40,41,191,194,36,171,210,161,162];
+// TAXIODD +18329 counts lifetime fares independently from the current shift.
+const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
+const counters=[7160,7164,32636,720];
+const flags=[BURGLARY,TRUCKING,PIMP,TAXI];
+const records=[40,41,191,194,36,171,210,161,162,149,150];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
-export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boolean;pimp:boolean}):SideJobCheckpoint|undefined{
- // Older compact slots kept only the two permanent reward switches.
- if(input===undefined&&legacy&&(legacy.doesNotGetTired||legacy.pimp)){
-  input={globals:{[BURGLARY]:legacy.doesNotGetTired?1:0,[PIMP]:legacy.pimp?1:0}};
+export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boolean;pimp:boolean;taxiBoost:boolean}):SideJobCheckpoint|undefined{
+ // Older compact slots kept only the permanent reward switches.
+ if(input===undefined&&legacy&&(legacy.doesNotGetTired||legacy.pimp||legacy.taxiBoost)){
+  input={globals:{[BURGLARY]:legacy.doesNotGetTired?1:0,[PIMP]:legacy.pimp?1:0,[TAXI]:legacy.taxiBoost?1:0}};
  }
  if(!input||typeof input!=='object')return;
  const data=input as SideJobCheckpoint,globals:Record<number,number>={},stats:Record<number,number>={};

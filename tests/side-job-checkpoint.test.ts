@@ -114,3 +114,30 @@ test('full campaign globals and stats replace stale compact job data on load and
   const c=f.load();expect([c.at(32636),c.at(5968),c.stats.get(161)]).toEqual([3,0,3]);
  }finally{f.sim.dispose();}
 });
+
+test('TAXIODD keeps fare 49 between shifts and awards progress and nitro only on fare 50',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  locals.setInt32(52*4,24,true);
+  for(let i=0;i<49;i++){a.run(121,18329,1);a.run(121,18699,2,locals);}
+  expect(a.run(121,18430,4)).toBe(18538);
+  expect(a.p.save()).toBe(true);
+  expect(f.progress().save()).toBe(true);
+  const b=f.load();
+  expect([b.at(720),b.at(5964),b.stats.get(149),b.stats.get(150)]).toEqual([49,0,1176,49]);
+  expect(b.r.game.cheats.isActive(91)).toBe(false);
+  b.run(121,18329,1);
+  expect(b.run(121,18430,4)).toBe(18455);
+  b.run(121,18520,2);b.run(121,18699,2,locals);
+  expect(b.p.save()).toBe(true);
+  const c=f.load();
+  expect([c.at(720),c.at(5964),c.stats.get(149),c.stats.get(150)]).toEqual([50,1,1200,50]);
+  expect(c.r.game.cheats.isActive(91)).toBe(true);
+  c.run(121,18329,1);
+  expect(c.run(121,18430,4)).toBe(18538);
+  f.edit({sideJobs:undefined});
+  const old=f.load();
+  expect([old.at(5964),old.at(720),old.stats.get(149),old.stats.get(150)]).toEqual([1,0,0,0]);
+ }finally{f.sim.dispose();}
+});
