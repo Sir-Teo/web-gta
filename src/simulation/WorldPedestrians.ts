@@ -10265,7 +10265,8 @@ export class WorldPedestrians {
    for(const train of this.trains?.()??[])sample(train);
    for(let i=this.pendingStrikes.length-1;i>=0;i--){const s=this.pendingStrikes[i];s.delay-=dt;if(s.delay<=0){this.pendingStrikes.splice(i,1);this.resolveStrike(s);}}
    this.installPlayerReactions();
-   const bodies=this.people.filter(p=>!p.outsideArea&&p.health>0&&p.down===0).map(p=>p.actor.player.position);
+   const canSeparate=(p:Pedestrian)=>!p.outsideArea&&p.health>0&&p.down===0&&p.body.isEnabled()&&p.collider.isEnabled();
+   const bodies=this.people.filter(canSeparate).map(p=>p.actor.player.position);
    this.stepSwatRopes(dt);
    const attractorClockMs=Math.round(this.clock*1000);
    for(let index=0;index<this.people.length;index++){
@@ -10329,7 +10330,7 @@ export class WorldPedestrians {
     }
    // Crowd separation: standing bodies push apart before anything steers.
    // Scaled by the impulse decay so overlapping peds part at ~push speed.
-   if(p.health>0&&p.down===0){
+   if(canSeparate(p)){
     const push=separationPush(state.position,bodies);
     p.impulse.x+=push.x*dt*5;p.impulse.z+=push.z*dt*5;
    }

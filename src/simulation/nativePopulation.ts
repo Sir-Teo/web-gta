@@ -1,3 +1,5 @@
+import type {Vec3} from '../core/math';
+
 /** Native population creation/removal rules.
  *
  * Sources:
@@ -90,10 +92,14 @@ export function maxGroupMembers(totalRespect:number){
  * ped-vs-ped collision; the browser steers a small impulse instead. */
 export const SEPARATION_RADIUS = 0.55;
 export const SEPARATION_PUSH = 1.0;
-export function separationPush(point:{x:number;z:number},others:readonly {x:number;z:number}[],radius=SEPARATION_RADIUS,strength=SEPARATION_PUSH){
+export function separationPush(point:Vec3,others:readonly Vec3[],radius=SEPARATION_RADIUS,strength=SEPARATION_PUSH){
  let x=0,z=0;
  for(const other of others){
-  const dx=point.x-other.x,dz=point.z-other.z,d=Math.hypot(dx,dz);
+  const dx=point.x-other.x,dz=point.z-other.z,planar=dx*dx+dz*dz;
+  if(!planar||planar>=radius*radius)continue;
+  // Only overlapping standing capsules separate. Each vertical centre line
+  // extends 0.6 m either side of its midpoint, leaving rounded ends.
+  const dy=Math.max(0,Math.abs(point.y-other.y)-1.2),d=Math.sqrt(planar+dy*dy);
   if(d<=1e-4||d>=radius)continue;
   const push=(1-d/radius)*strength;
   x+=dx/d*push;z+=dz/d*push;

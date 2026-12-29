@@ -35,12 +35,24 @@ test('rivals jump the player only through the hate their ped type holds for him'
 
 test('crowd separation pushes overlapping peds apart and ignores distance', () => {
   expect(SEPARATION_RADIUS).toBe(0.55);
-  const push = separationPush({ x: 0, z: 0 }, [{ x: 0.3, z: 0 }]);
+  const origin = { x: 0, y: 0, z: 0 };
+  const push = separationPush(origin, [{ x: 0.3, y: 0, z: 0 }]);
   expect(push.x).toBeLessThan(0);
   expect(push.z).toBe(0);
   expect(Math.hypot(push.x, push.z)).toBeLessThanOrEqual(1);
-  expect(separationPush({ x: 0, z: 0 }, [{ x: 5, z: 5 }])).toEqual({ x: 0, z: 0 });
-  expect(separationPush({ x: 0, z: 0 }, [])).toEqual({ x: 0, z: 0 });
+  expect(separationPush(origin, [{ x: 5, y: 0, z: 5 }])).toEqual({ x: 0, z: 0 });
+  expect(separationPush(origin, [])).toEqual({ x: 0, z: 0 });
+});
+
+test('separation weakens at the rounded ends of standing capsules and never crosses floors', () => {
+  const origin = { x: 0, y: 0, z: 0 };
+  const push = (y:number) => separationPush(origin, [{ x: 0.3, y, z: 0 }]).x;
+  expect(push(0.5)).toBe(push(0));
+  expect(push(1.5)).toBeGreaterThan(push(0));
+  expect(push(1.5)).toBeLessThan(0);
+  expect(push(-1.5)).toBe(push(1.5));
+  expect(push(1.7)).toBe(0);
+  expect(push(-4)).toBe(0);
 });
 
 test('the acquaintance scanner scans every 500 ms and 3 s after an event, the first within 3 s',async()=>{
