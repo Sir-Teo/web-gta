@@ -498,3 +498,25 @@ test.each(['tread','ceiling','high','crouched','moving','thin'])('a stalled foot
   expect(result.movement.y).toBeLessThan(.02);
  }
 });
+
+test.each([0,2506])('a stationary capsule stays on a broad box near coordinate %i', at=>{
+  sim=new Simulation();
+  sim.placePlayerFeet(30,0,0);
+  const {world}=sim;
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(at,1.21,at));
+  const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3).setSolverGroups(PED_SOLVER_GROUPS),body);
+  const controller=world.createCharacterController(.025);
+  controller.enableAutostep(.3,.2,false);controller.enableSnapToGround(.25);
+  const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20).setTranslation(at+.5,-.5,at+.5));
+  world.step();
+  for(let i=0;i<90;i++){
+    const pos=body.translation();
+    const {movement}=characterMovement(controller,collider,{x:0,y:-5/60,z:0});
+    body.setNextKinematicTranslation({x:pos.x+movement.x,y:pos.y+movement.y,z:pos.z+movement.z});
+    world.step();
+    if(i>=4)expect(body.translation().y).toBeCloseTo(.925,2);
+  }
+  const drop=characterMovement(controller,collider,{x:0,y:-5/60,z:0},c=>c.handle!==floor.handle);
+  expect(drop.movement.y).toBeCloseTo(-5/60,5);
+  expect(drop.grounded).toBe(false);
+});

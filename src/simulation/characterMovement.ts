@@ -224,6 +224,22 @@ function moveOnce(controller: RAPIER.KinematicCharacterController, collider: RAP
     controller.computeColliderMovement(collider, desired, undefined, undefined, filter);
     sweptColliders(controller, hits, desired, onImpact);
     const movement = controller.computedMovement();
+    // At the margin of a large box the controller can declare a grounded
+    // contact yet spend the entire downward step with no hit. Recheck
+    // from just above the margin to avoid sinking through the floor.
+    if (desired.y < 0 && movement.y <= desired.y + 1e-6 && controller.computedGrounded() && !controller.numComputedCollisions()) {
+      const start = collider.translation(), lift = 2 * controller.offset();
+      try {
+        collider.setTranslation({ ...start, y: start.y + lift });
+        controller.computeColliderMovement(collider, { x: 0, y: desired.y - lift, z: 0 }, undefined, undefined, filter);
+        const retry = controller.computedMovement(), hit = controller.computedCollision(0);
+        if (hit && hit.normal1.y > .9 && retry.y + lift > movement.y && retry.y + lift <= .001) {
+          sweptColliders(controller, hits, desired, onImpact);
+          return { movement: { x: retry.x, y: retry.y + lift, z: retry.z }, grounded: true, hits: hits ?? NO_HITS };
+        }
+      } finally { collider.setTranslation(start); }
+      return { movement, grounded: true, hits: hits ?? NO_HITS };
+    }
     // At map edges a rounded capsule position can sit just inside the wall margin.
     // If gravity spent its entire sweep on the same vertical face, let Rapier
     // sweep away from it by 2 mm while falling. Keep all obstacles in the query.
