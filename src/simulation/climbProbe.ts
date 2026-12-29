@@ -6,10 +6,13 @@ import {nativeCollisionSurface} from './nativeWheelSurface';
 
 /** A physics body standing in for one CEntity of ScanToGrab's sector lists. */
 export interface ClimbBody extends ClimbEntity{body:RAPIER.RigidBody}
+interface Carriage{moveSpeed:readonly [number,number,number]}
 export interface ClimbProbeOptions{
  /** The entity list a collider's body belongs to, or undefined for bodies ScanToGrab never sees (peds, loose objects,
   * objects with infinite mass). */
  kind(collider:RAPIER.Collider):ClimbEntity['kind']|undefined;
+ /** Kinematic rail bodies store their per-step move speed on the carriage. */
+ train?(body:RAPIER.RigidBody):Carriage|undefined;
  source(collider:RAPIER.Collider):NativeCollisionSource|undefined;
  /** SurfaceInfos_c::CanClimb by surface ID, from SURFINFO.DAT. */
  climbable():ReadonlyMap<number,boolean>|undefined;
@@ -18,8 +21,12 @@ const IDENTITY={x:0,y:0,z:0,w:1};
 const toBrowser=(v:V3)=>({x:v.x,y:v.z,z:-v.y});
 const toNative=(v:{x:number;y:number;z:number}):V3=>({x:v.x,y:-v.z,z:v.y});
 
+function trainSpeed(train:Carriage){
+ const f=Math.fround,v=train.moveSpeed,x=f(v[0]),y=f(v[1]),z=f(v[2]);
+ return f(Math.sqrt(f(z*z+f(x*x+f(y*y)))));
+}
 /** TaskJumpFall.cpp stores a physical handhold and heading relative to the entity. */
-function boatHold(body:RAPIER.RigidBody,hold:ClimbHold){
+function vehicleHold(body:RAPIER.RigidBody,hold:ClimbHold,train?:Carriage){
  const q=new Quaternion().copy(body.rotation());
  const yaw=()=>Math.atan2(2*(q.x*q.z+q.w*q.y),1-2*(q.x*q.x+q.y*q.y));
  const angle=hold.heading-yaw();
@@ -27,14 +34,15 @@ function boatHold(body:RAPIER.RigidBody,hold:ClimbHold){
  const at=new Vector3();
  return {
   update(){
-   if(!body.isValid()||!body.isEnabled())return false;
+   // ProcessPed (Android 0x67da48) keeps an existing hold at exactly 0.1.
+   if(!body.isValid()||!body.isEnabled()||train&&trainSpeed(train)>Math.fround(.1))return false;
    q.copy(body.rotation());
    hold.position=toNative(at.copy(local).applyQuaternion(q).add(body.translation()));
    hold.heading=angle+yaw();
    return true;
   },
   speedAt(target:V3){
-   // Rapier includes angular velocity about the hull's centre of mass.
+   // Rapier includes angular velocity about the vehicle's centre of mass.
    const v=body.velocityAtPoint(toBrowser(target));
    return {x:v.x/50,y:-v.z/50,z:v.y/50};
   },
@@ -61,7 +69,14 @@ export function rapierClimbWorld(world:RAPIER.World,options:ClimbProbeOptions):C
    for(const collider of hits){
     const body=collider.parent();if(!body||bodies.has(body.handle)||collider.isSensor())continue;
     const kind=options.kind(collider);
-    if(kind)bodies.set(body.handle,{kind,body,trackHold:kind==='boat'?hold=>boatHold(body,hold):undefined});
+    if(kind)bodies.set(body.handle,{kind,body,trackHold:kind==='boat'?hold=>vehicleHold(body,hold):undefined});
+    else if(!body.isFixed()){
+     const train=options.train?.(body);
+     // ScanToGrabSectorList (Android 0x680260) requires <0.1 to start.
+     // Faster trains still block the stand-up and vault scans.
+     if(train)bodies.set(body.handle,trainSpeed(train)<Math.fround(.1)?
+      {kind:'train',body,trackHold:hold=>vehicleHold(body,hold,train)}:{kind:'vehicle',body});
+    }
    }
    return bodies.values();
   },

@@ -3574,8 +3574,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   - Entities come from a physics query rather than the sector lists, so
     their order can differ. The hold chosen between two candidates can
     depend on that order.
-  - Physical climb entities are not grabbed: moving objects, boats while
-    swimming, stopped trains. Objects with object.dat's hanging response
+  - Swimmers can grab boats. Trains below 0.1 units per step can be
+    grabbed and release the hold above that speed. Moving objects are
+    still excluded. Objects with object.dat's hanging response
     (infinite mass) are left out of every scan, as in the game.
   - The triangle surface under a contact comes from a ray toward the
     contact point.

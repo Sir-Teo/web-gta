@@ -1213,7 +1213,7 @@ export class Simulation {
     if (!found) return false;
     // CTaskSimpleClimb::ProcessPed sets m_pNOCollisionVehicle until the climb finishes.
     // Without the contact filter the kinematic pull-up can capsize a lightweight hull.
-    if (found.entity.kind === 'boat' && found.entity.body) this.ignorePlayerVehicleContact(found.entity.body,true);
+    if ((found.entity.kind === 'boat' || found.entity.kind === 'train') && found.entity.body) this.ignorePlayerVehicleContact(found.entity.body,true);
     this.climb = new NativeClimbTask(found.entity, found.hold, initialClimbHeight(found.hold.position, ped.position, !launch), !!controls.forceClimb, durations);
     this.climb.playerBuild = this.playerBuild;
     // The climb replaces the in-air task, and a new one starts its fall afresh (TaskSimpleInAir's m_fMinZSpeed = 0).

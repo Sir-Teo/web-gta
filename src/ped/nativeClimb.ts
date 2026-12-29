@@ -13,8 +13,8 @@
  * feet. Approximations, recorded in docs/FIDELITY_AUDIT.md:
  * - ProcessPed eases toward the next hold by a quarter of the gap per frame; the browser steps at 60 Hz, so the quarter
  *   is applied at the PC frame limiter's 30 fps rate.
- * - Entities are scanned in the collision query's order rather than the sector lists' order. Physical climb entities
- *   other than boats (moving objects, stopped trains) are not grabbed. */
+ * - Entities are scanned in the collision query's order rather than the sector lists' order. Moving objects cannot
+ *   be grabbed. */
 
 /** CStats::GetFatAndMuscleModifier modes 0 and 1 (Android 0x4bfb30, 0x4bfe04). */
 export function climbReachTier(fat:number){return fat>800?2:fat>400?1:0;}
@@ -63,7 +63,7 @@ interface MovingClimbHold{
  speedAt(target:V3):V3;
 }
 export interface ClimbEntity{
- kind:'building'|'object'|'vehicle'|'boat';
+ kind:'building'|'object'|'vehicle'|'boat'|'train';
  trackHold?:(hold:ClimbHold)=>MovingClimbHold;
 }
 export interface ClimbSphere{center:V3;radius:number}
@@ -216,7 +216,7 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
  }
  testForVault(world:ClimbWorld<E>,ped:ClimbPed){
   const at=add(this.hold.position,climbOffset3D(CLIMB_OFFSETS.atEdge,this.hold.heading));
-  return this.entity.kind!=='vehicle'&&this.entity.kind!=='boat'&&!scanToGrab(world,ped,'vault',false,{position:at,heading:0},at);
+  return this.entity.kind!=='vehicle'&&this.entity.kind!=='boat'&&this.entity.kind!=='train'&&!scanToGrab(world,ped,'vault',false,{position:at,heading:0},at);
  }
  private offset():Offset{
   switch(this.heightForPos){

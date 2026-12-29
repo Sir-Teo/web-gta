@@ -5131,6 +5131,7 @@ async function boot() {
   // CTaskSimpleClimb::ScanToGrabSectorList's entities: buildings, static objects without infinite mass (object.dat's
   // hanging response, CObjectData::SetObjectData) and vehicles. Peds and loose objects are never scanned.
   sim.climbWorld=rapierClimbWorld(sim.world,{
+   train:body=>{for(const train of fleet?.trains??[])if(!train.disposed&&train.body.handle===body.handle)return train.carriage;},
    kind:collider=>{
     const body=collider.parent();if(!body||collider.handle===sim.playerCollider.handle)return undefined;
     if(!body.isFixed()){
