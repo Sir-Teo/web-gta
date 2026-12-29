@@ -175,7 +175,8 @@ export class WorldTraffic {
   onFire?:(car:WorldCar)=>void;
   onDriverVehicleEvent?:(car:WorldCar,event:SeatedVehicleEvent)=>void;
   onWreckDriver?:(car:WorldCar,pedType:string|undefined)=>void;
-  driverFireTask?:(car:WorldCar)=>number;
+  /** Undefined excludes the driver. TASK.none records the warning without taking action. */
+  driverFireTask?:(car:WorldCar)=>number|undefined;
   driverForcedToDieInCar?:(car:WorldCar)=>boolean;
   /** CTaskComplexRoadRage: the rammed driver gets out to have it out with the player; the host evicts him. */
   onRoadRage?:(car:WorldCar)=>void;
@@ -344,9 +345,10 @@ export class WorldTraffic {
   vehicleOnFire(car:WorldCar){
    const driver=this.driverRecord(car);
    if(!driver||driver.health<=0||driver.dead||driver.dying||driver.fired||car.occupied||car.driverOut)return;
-   const task=this.driverFireTask?.(car)??TASK.none;
-   if(task===TASK.none)return;
+   const task=this.driverFireTask?.(car);
+   if(task===undefined)return;
    this.onDriverVehicleEvent?.(car,EVENT.vehicleOnFire);
+   if(task===TASK.none)return;
    if(car.wrecked||car.health<=0){
     driver.health=0;driver.deathAccounted=true;car.driverDead=true;
     if(this.driverForcedToDieInCar?.(car)){

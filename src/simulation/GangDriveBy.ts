@@ -236,7 +236,8 @@ export class GangDriveBy {
   exitedShooterPosition?:(source:object)=>{x:number;y:number;z:number}|undefined;
   /** CTaskComplexLeaveCarAndDie for a shot driver once the car rests: the host plays his exit and lays him dead. */
   onCrewDiesOut?:(car:WorldCar,model:string,corpse?:{armour:number;accounted:boolean})=>void;
-  fireTask?:(seat:PopulationScriptSeat|undefined)=>number;
+  /** Undefined excludes the occupant. TASK.none records the warning without taking action. */
+  fireTask?:(seat:PopulationScriptSeat|undefined)=>number|undefined;
   onSeatVehicleEvent?:(seat:PopulationScriptSeat,event:SeatedVehicleEvent)=>void;
   onWreckOccupant?:(model:string,pedType:string,seat?:PopulationScriptSeat)=>void;
   isSeatForcedToDieInCar?:(seat:PopulationScriptSeat)=>boolean;
@@ -255,9 +256,10 @@ export class GangDriveBy {
     if(seat===0?car.occupied||car.driverOut||u.fireDriverOut||u.driverDead||u.driverHealth<=0:u.shooterGone||u.shooterDead||u.shooterHealth<=0)continue;
     const rider=seat===0?this.driverOf(car):this.frontPassengerOf(car);
     if(!rider)continue;
-    const ref=seat===0?u.scriptDriver:u.scriptShooter?u.shooterSeat:undefined,task=this.fireTask?.(ref)??TASK.none;
-    if(task===TASK.none)continue;
+    const ref=seat===0?u.scriptDriver:u.scriptShooter?u.shooterSeat:undefined,task=this.fireTask?.(ref);
+    if(task===undefined)continue;
     if(ref)this.onSeatVehicleEvent?.(ref,EVENT.vehicleOnFire);
+    if(task===TASK.none)continue;
     const forced=ref&&this.isSeatForcedToDieInCar?.(ref);
     const canExit=terminal&&!forced&&car.canStepOut();
     if(terminal){

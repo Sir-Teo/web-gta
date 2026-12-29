@@ -1,6 +1,6 @@
 import {expect,test,vi} from 'vitest';
 import {GangDriveBy} from '../src/simulation/GangDriveBy';
-import {EVENT} from '../src/ped/nativeDecisionMaker';
+import {EVENT,TASK} from '../src/ped/nativeDecisionMaker';
 
 function fixture(gang=0){
  const model=['BALLAS1','FAM1','LSV1'][gang],car:any={wrecked:false,occupied:false,driverOut:false};
@@ -112,4 +112,15 @@ test('the drive-by passenger acquires events only on lookup and respects forced 
  expect(shooter.dead).toBe(true);
  shooter.remove();
  expect(host.scriptPassengerInSeat(car,0)).toBeUndefined();
+});
+
+test('gang members can register a fire without an evacuation task while an exempt rider ignores it',()=>{
+ const {car,host,unit}=fixture();
+ const driver=unit.scriptDriver={car,seat:0},passenger=unit.shooterSeat={car,seat:1};
+ unit.scriptShooter=true;
+ host.fireTask=(seat:unknown)=>seat===passenger?undefined:TASK.none;
+ host.onSeatVehicleEvent=vi.fn();host.onCrewExit=vi.fn();
+ host.vehicleOnFire(car);
+ expect(host.onSeatVehicleEvent).toHaveBeenCalledExactlyOnceWith(driver,EVENT.vehicleOnFire);
+ expect(host.onCrewExit).not.toHaveBeenCalled();
 });

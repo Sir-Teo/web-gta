@@ -121,7 +121,9 @@ test.each(['zero health','dying','dead','already exiting','occupied','out'])('a 
 });
 test('a stopped driver exits once if his seated decision selects the fire response',()=>{
  const {car,driver,host}=fixture();car.autopilot=undefined;host.onFire=vi.fn();
+ host.onDriverVehicleEvent=vi.fn();
  host.driverFireTask=()=>TASK.none;host.vehicleOnFire(car);
+ expect(host.onDriverVehicleEvent).toHaveBeenCalledExactlyOnceWith(car,EVENT.vehicleOnFire);
  expect(host.onFire).not.toHaveBeenCalled();expect(driver.fired).toBeUndefined();
  host.driverFireTask=()=>TASK.leaveCarAndFlee;host.vehicleOnFire(car);host.vehicleOnFire(car);
  expect(host.onFire).toHaveBeenCalledExactlyOnceWith(car);expect(driver.fired).toBe(true);
@@ -130,7 +132,7 @@ test.each(['denied','forced','still','moving'])('terminal traffic ignition handl
  const {car,driver,host,killed}=fixture();
  car.health=0;car.canStepOut=()=>kind==='still'||kind==='forced';driver.armour=17;
  host.driverForcedToDieInCar=()=>kind==='forced';
- host.driverFireTask=()=>kind==='denied'?TASK.none:TASK.leaveCarAndFlee;
+ host.driverFireTask=()=>kind==='denied'?undefined:TASK.leaveCarAndFlee;
  host.onFire=vi.fn();host.onDriverVehicleEvent=vi.fn();host.onDriverDiesOut=vi.fn();host.onDriverDeadInSeat=vi.fn();
  host.vehicleOnFire(car);host.vehicleOnFire(car);
  expect(driver.health).toBe(kind==='denied'?5000:0);

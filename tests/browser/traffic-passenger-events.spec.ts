@@ -127,3 +127,27 @@ test('an overturned traffic passenger crawls out after the timer and a flagged p
  expect(result.delay).toBeGreaterThanOrEqual(2000);
  expect(result.started).toBeGreaterThanOrEqual(2100);
 });
+
+test('vehicle fire reaches named occupants with a cleared response and skips seated group followers',async({page})=>{
+ await stagePassengers(page,2);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const car=g.passengerCar,v=g.passengerHandle;
+  const driver=w.vehicleDriver(v),rider=w.pedInPassengerSeat(v,0),follower=w.pedInPassengerSeat(v,1);
+  const dm=m.runtime.game.decisionMakers.load(2,false);
+  w.clearPedDecisionMakerEventResponse(dm,79);
+  for(const h of [driver,rider,follower])w.setPedDecisionMaker(h,dm);
+  const group=w.createGroup();w.setGroupLeader(group,1);w.setGroupMember(group,follower);
+  const seen:number[][]=[],clear=m.world.clearScriptPedEvents;
+  m.world.clearScriptPedEvents=()=>{
+   const events=[driver,rider,follower].map(h=>w.getCharHighestPriorityEvent(h));
+   if(events.includes(79))seen.push(events);
+   clear();
+  };
+  car.onIgnition(car);
+  const deadline=g.gameTimeMs()+1000;
+  while(g.gameTimeMs()<deadline)await new Promise(requestAnimationFrame);
+  return {seen,driver:w.vehicleDriver(v)===driver,count:w.vehiclePassengerCount(v)};
+ });
+ expect(result).toEqual({seen:[[79,79,0]],driver:true,count:2});
+});

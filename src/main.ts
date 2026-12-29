@@ -3168,9 +3168,9 @@ async function boot() {
     if(rider.gone||rider.exitingSeat||rider.health<=0||rider.populationSeat)continue;
     if(ride?.seat==='driver'&&car.occupied)continue;
     if(handle!==undefined&&seatedGroupFollower(handle))continue;
+    recordRiderVehicleEvent(rider,EVENT.vehicleOnFire);
     const response=burningVehicleResponse(rider.decisionMaker??rider.modelDecisionMaker);
     if(response===TASK.none)continue;
-    recordRiderVehicleEvent(rider,EVENT.vehicleOnFire);
     if(car.wrecked||car.health<=0){
      if(isScriptBike(car)){car.knockOffBurningRider(rider.seat==='driver'?'driver':0);continue;}
      rider.health=0;
@@ -11961,7 +11961,7 @@ async function boot() {
             };
             traffic.driverFireTask=car=>{
              const rider=borrowedTrafficDrivers.get(car),handle=rider&&mission?.peds.handleOf(rider);
-             if(handle!==undefined&&seatedGroupFollower(handle))return TASK.none;
+             if(handle!==undefined&&seatedGroupFollower(handle))return;
              return burningVehicleResponse(rider?.decisionMaker??pedestrians?.pedModelStats(occupants.driverModel(car))?.decisionMaker);
             };
             traffic.driverForcedToDieInCar=car=>{
@@ -12184,7 +12184,7 @@ async function boot() {
              driveby.onCrewKilled=(_car,_seat,gang,creator)=>pedestrians?.onKill?.({id:-1,officer:false,pedType:`GANG${gang+1}`,gang,byPlayer:creator==='ped',byPlayerVehicle:creator==='vehicle'});
              driveby.onCrewDiesOut=(car,model,corpse)=>evictPopulationCorpse(car,model,corpse,driveby?.driverOf(car)?.populationSeat);
              driveby.fireTask=ref=>{
-              if(ref&&populationSeatIsGroupFollower(ref))return TASK.none;
+              if(ref&&populationSeatIsGroupFollower(ref))return;
               return burningVehicleResponse((ref&&borrowedPopulationSeats.get(ref)?.rider.decisionMaker)??0);
              };
              driveby.isSeatForcedToDieInCar=populationSeatForcedToDieInCar;
