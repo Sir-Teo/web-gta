@@ -73,6 +73,11 @@ export function populationThemeActive(){
  for(const cheat of CHEATS.active)if(isPopulationTheme(cheat))return true;
  return false;
 }
+/** CCheat::StaminaCheat, Android 0x3e0bfc. */
+export function applyStaminaCheat(stats:{set(stat:number,value:number):void}){
+ stats.set(22,1000);
+ stats.set(225,1000);
+}
 /** CPedDamageResponseCalculator::ComputeWillKillPed (iOS 0x10028a1b8): the player takes nothing from a weapon under 47
  * (WEAPON_LAST_WEAPON) while m_aCheatsActive[0x45] is on, a byte below CHEAT_MEGA_PUNCH's 0x4b; iOS indexes the cheats 8
  * above PC's enum, so that is CHEAT_INFINITE_HEALTH (61), BAGUVIX: explosions, cars, drowning and falls still hurt.

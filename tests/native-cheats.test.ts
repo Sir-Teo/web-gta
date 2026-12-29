@@ -1,5 +1,7 @@
 import {afterEach,expect,test} from 'vitest';
-import {CHEATS,CHEAT_HASHES,NativeCheats,nativeKey,megaPunchBlow,type CheatName} from '../src/simulation/nativeCheats';
+import {ScmStats} from '../src/engine/ScmGameState';
+import {nativeLungCapacity} from '../src/simulation/nativeLungCapacity';
+import {CHEATS,CHEAT_HASHES,applyStaminaCheat,NativeCheats,nativeKey,megaPunchBlow,type CheatName} from '../src/simulation/nativeCheats';
 import {nativeTrafficLights,TRAFFIC_LIGHT} from '../src/world/nativeTrafficLights';
 import {chooseVehicleColors,readCarColors} from '../src/assets/carColors';
 import {NativeWanted} from '../src/simulation/nativeWanted';
@@ -88,4 +90,16 @@ test('a weapon given without the take-up flag leaves the fists in hand',()=>{
  const inv=new WeaponInventory();
  expect(inv.give(4,0,false)).toBe(true);expect(inv.selected).toBe(0);
  expect(inv.give(22,100)).toBe(true);expect(inv.selected).toBe(22);
+});
+
+test('the stamina cheat also raises lung capacity without granting infinite oxygen',()=>{
+ const stats=new ScmStats();
+ expect(type(new NativeCheats(),'ICANGOALLNIGHT')).toBe('maxStamina');
+ applyStaminaCheat(stats);
+ expect([stats.get(22),stats.get(225)]).toEqual([1000,1000]);
+ const capacity=nativeLungCapacity(stats.get(225),stats.get(22));
+ expect(capacity).toBe(4000);
+ const player={breath:capacity,requireHandleBreath:false};
+ handlePlayerBreath(player,true,1,1,capacity);
+ expect(player.breath).toBe(capacity-1);
 });

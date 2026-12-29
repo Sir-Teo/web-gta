@@ -463,7 +463,7 @@ import {WorldWaterCannons,fireTruckEmission,pushPlayerWithWater} from './simulat
 import {initialTankTurret,stepTankTurret,stepTankTurretPad,tankShotDirection,tankDefaultMuzzle,TANK_FIRE_INTERVAL_MS,TANK_SHOT_RANGE,TANK_RECOIL,type TankTurret} from './simulation/nativeTankControl';
 import {carLightPools} from './render/carLightPools';
 import {pedTypeAtLeastDealer,playerKilledADealer,updateDealerStrengths} from './simulation/nativePopCycleEvents';
-import {CHEATS,megaPunchBlow,playerWeaponProofCheat,type CheatName,type PopulationTheme} from './simulation/nativeCheats';
+import {CHEATS,applyStaminaCheat,megaPunchBlow,playerWeaponProofCheat,type CheatName,type PopulationTheme} from './simulation/nativeCheats';
 import {rightDoorAlignSlot,vehicleAnimation,VEHICLE_ANIM,VEHICLE_ANIM_GROUP_TABLES} from './assets/vehicleAnimGroups';
 import {stepFogReduction} from './world/nativeFogReduction';
 import {VehicleAnimationLibrary} from './assets/vehicleAnimations';
@@ -6948,11 +6948,11 @@ async function boot() {
       case 'jetpack':sim.startJetPack();break;
       // CCheat::FatCheat, MuscleCheat and SkinnyCheat set the body stats and, unless the player is driving
       // (PEDSTATE_DRIVING), CClothes::RebuildPlayer him at once: the fat, muscular or plain motion group takes over on the
-      // spot. The body shape itself has no port; StaminaCheat only sets its stat.
+      // spot.
       case 'fat':mission?.runtime.game.stats.set(21,1000);rebuildPlayerUnlessDriving();break;
       case 'muscle':mission?.runtime.game.stats.set(23,1000);rebuildPlayerUnlessDriving();break;
       case 'skinny':mission?.runtime.game.stats.set(21,0);mission?.runtime.game.stats.set(23,0);rebuildPlayerUnlessDriving();break;
-      case 'maxStamina':mission?.runtime.game.stats.set(22,1000);break;
+      case 'maxStamina':if(mission)applyStaminaCheat(mission.runtime.game.stats);break;
       case 'elvis':case 'gangMembers':case 'loveConquersAll':
         cheats.toggle(cheat);if(cheats.isActive(cheat))writeCheatRoster(cheat);break;
       case 'beachParty':case 'countryTraffic':{
