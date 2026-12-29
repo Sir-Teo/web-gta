@@ -1786,3 +1786,69 @@ test.each(['touch','restore','desktop','modified'])('Easter Basin export confirm
  expect(pads.exportConfirmation).toBe(false);
  expect(fade).toHaveBeenCalledWith(500,0,6700);
 });
+
+test.each([[10284,10496],[11882,12094],[15168,15380]])('POOL2 accepts widget 74 on release after the mobile delay at +%i',(check,clear)=>{
+ const {run,t,runtime}=fixture(8,{},true),pads=runtime.game.pads;
+ const step=(ms:number,button='')=>{
+  updateScriptPad(pads,{scriptDown:code=>code===button,scriptMouseMovement:{x:0,y:0},bicycleLean:0},'thirdPerson',false,false,false);
+  pads.poolQuit=false;
+  t.locals.setInt32(182*4,ms,true);run(196);run(check);
+  if(!t.condition)run(clear);
+  return t.condition;
+ };
+ expect(step(900)).toBe(false);expect(pads.poolQuit).toBe(true);
+ expect(step(100,'PoolQuit')).toBe(false);
+ expect(t.locals.getInt32(183*4,true)).toBe(0);
+ t.locals.setInt32(127*4,1,true);expect(step(1,'PoolQuit')).toBe(false);
+ t.locals.setInt32(127*4,0,true);expect(step(1,'PoolQuit')).toBe(true);
+ expect(t.locals.getInt32(183*4,true)).toBe(1002);
+ expect(pads.pads[0].triangle).toBe(0);
+ expect(step(16,'PoolQuit')).toBe(false);
+});
+
+test.each([false,true])('POOL2 keeps physical Enter and the shooting view Back independent of Quit (touch %s)',touch=>{
+ const {run,t,runtime}=fixture(8,{},touch),pads=runtime.game.pads;
+ t.locals.setInt32(182*4,1200,true);run(196);run(15168);run(15380);
+ expect(pads.poolQuit).toBe(touch);
+ expect(t.locals.getInt32(183*4,true)).toBe(0);
+ updateScriptPad(pads,{scriptDown:code=>code==='KeyF',scriptMouseMovement:{x:0,y:0},bicycleLean:0},'thirdPerson',false,false,false);
+ t.locals.setInt32(182*4,50,true);run(196);run(15168);
+ expect(t.condition).toBe(true);run(15193);expect(t.condition).toBe(false);
+ t.locals.setInt32(182*4,951,true);run(196);run(15193);expect(t.condition).toBe(true);
+ pads.poolQuit=false;run(15542);expect(t.condition).toBe(true);expect(pads.poolQuit).toBe(false);
+ updateScriptPad(pads,{scriptDown:code=>code==='PoolQuit',scriptMouseMovement:{x:0,y:0},bicycleLean:0},'thirdPerson',false,false,false);
+ expect(pads.poolQuitReleased).toBe(false);run(15542);expect(t.condition).toBe(false);
+});
+
+test('POOL2 starts its release clock anew on relaunch and ignores a stale release after the pause menu',()=>{
+ const {run,t,runtime}=fixture(8,{},true),pads=runtime.game.pads;
+ run(0);t.locals.setInt32(182*4,2000,true);run(196);run(15168);
+ expect(pads.poolQuit).toBe(true);
+ const input={scriptDown:(code:string)=>code==='PoolQuit',scriptMouseMovement:{x:0,y:0},bicycleLean:0};
+ updateScriptPad(pads,input,'thirdPerson',false,false,true);run(15168);expect(t.condition).toBe(false);
+ runtime.terminateAllWithName('POOL2');
+ runtime.loadAndLaunchMission(8);
+ const next=runtime.active[0].thread;
+ expect(next).not.toBe(t);
+ const step=(at:number)=>{
+  next.ip=next.base+at;
+  expect(()=>next.run(0,1)).toThrow(/watchdog/);
+ };
+ next.locals.setInt32(182*4,16,true);step(196);step(15168);
+ updateScriptPad(pads,input,'thirdPerson',false,false,false);step(15168);
+ expect(next.condition).toBe(false);expect(pads.poolQuitReleased).toBe(false);
+});
+
+test('a simultaneous POOL2 widget release and Triangle press take the exit branch once',()=>{
+ const {run,t,runtime}=fixture(8,{},true),pads=runtime.game.pads;
+ t.locals.setInt32(182*4,1210,true);run(196);run(15168);run(15380);
+ const input={scriptDown:(code:string)=>code==='KeyF'||code==='PoolQuit',scriptMouseMovement:{x:0,y:0},bicycleLean:0};
+ updateScriptPad(pads,input,'thirdPerson',false,false,false);
+ expect(pads.poolQuitReleased).toBe(true);expect(pads.pads[0].triangle).toBe(255);
+ run(15168);expect(t.condition).toBe(true);expect(pads.poolQuitReleased).toBe(false);
+ run(15193);expect(t.condition).toBe(true);
+ run(15334);run(15341);
+ expect(t.locals.getInt32(108*4,true)).toBe(1);expect(t.locals.getInt32(127*4,true)).toBe(1);
+ run(15186);expect(t.condition).toBe(false);
+ pads.pads[0].triangle=0;run(15168);expect(t.condition).toBe(false);
+});

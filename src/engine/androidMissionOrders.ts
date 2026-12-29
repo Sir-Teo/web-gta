@@ -23,7 +23,7 @@ const fingerprints=new Map([
 ]);
 
 const touchFingerprints=new Map([
- [11,601572919],[15,4270780613],[18,367503023],[19,2990547164],[20,1133871053],[22,2183753496],[24,2176424862],[26,1304264308],
+ [8,4033794563],[11,601572919],[15,4270780613],[18,367503023],[19,2990547164],[20,1133871053],[22,2183753496],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
  [67,3940185833],[69,2637293877],
  [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
@@ -427,6 +427,27 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
  // Mobile mission settings. Keep the desktop challenges on
  // their original thresholds, even if the player changes input mid-mission.
  if(touch)switch(id){
+  case 8:{ // POOL2
+   // Android +270 accumulates l192 continuously. The web script clears
+   // l183 on every unpressed frame for the keyboard and pad hold instead.
+   let elapsed=0;
+   rules.set(196,(t,i)=>{
+    if(i.name==='ADD_INT_LVAR_TO_INT_LVAR')elapsed=(elapsed+t.locals.getInt32(182*4,true))|0;
+   });
+   // Release widget 74 while placing or aiming (+7225, +8827, +12143).
+   // Keep the original latch, exits and return from the shooting view.
+   for(const at of [10284,11882,15168])rules.set(at,(t,i)=>{
+    const pads=t.host?.game?.pads;
+    if(!pads||i.name!=='IS_BUTTON_PRESSED'||t.readInt(i.parameters[0])!==0)return;
+    pads.poolQuit=true;
+    const released=pads.poolQuitReleased;pads.poolQuitReleased=false;
+    if(!released||elapsed<=1000||t.locals.getInt32(127*4,true)!==0)return;
+    t.locals.setInt32(183*4,elapsed,true);
+    elapsed=0;
+    t.updateCompareFlag(true,false);i.opcode=0;
+   });
+   break;
+  }
   case 11:literal('SET_CAR_FORWARD_SPEED',[8144,12344],1,10);break;
   case 15:literal('SET_CAR_HEALTH',[5862],1,2700);break;
   case 17:literal('SET_CAR_HEALTH',[3242,13044],1,1800);break;

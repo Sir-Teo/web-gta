@@ -31,6 +31,9 @@ export class ScmPads {
  stinger=false;
  /** Widget 69 confirms an export at the container ship. */
  exportConfirmation=false;
+ /** POOL2 widget 74 cancels on release while aiming or placing the cue ball. */
+ poolQuit=false;
+ poolQuitReleased=false;
  /** Android widget 167 is touched even when the thumb is inside the stick dead zone. */
  moveTouched=false;
  readonly pads:ScmPadState[]=[emptyPadState(),emptyPadState()];

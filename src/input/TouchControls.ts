@@ -237,6 +237,7 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Nitrous',code:'ControlLeft',className:'nitro',modes:['vehicle'],contextual:true,icon:'bolt',art:'hud_nitro'},
  // A cutscene, or a scripted scene in the widescreen bars: the cluster gives way to Skip (CCutsceneMgr's skip is Space or
  // Return just pressed), offered while the scene can be skipped.
+ {label:'Quit pool',code:'PoolQuit',className:'pool-quit',modes:['foot'],slot:'enter',contextual:true,onRelease:true,art:'hud_x'},
  {label:'Confirm export',code:'ConfirmExport',className:'export-confirm',modes:['cutscene'],contextual:true,onRelease:true,art:'mission_start'},
  {label:'Skip',code:'SceneSkip',className:'skip',modes:['cutscene'],contextual:true},
  // The port's default steering: left and right arrows under the left thumb (A and D), in place of the stick.

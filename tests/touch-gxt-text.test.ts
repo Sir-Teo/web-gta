@@ -397,3 +397,14 @@ test('the Stinger hint names the release widget and keeps physical fire controls
  setControlNaming({keys:true});expect(help()).toContain('LEFT MOUSE');
  setControlNaming({keys:false,pad:'xbox'});expect(help()).toContain('B');
 });
+
+test('POOL2 offers the quit icon for touch placement and aiming while physical controls still hold',()=>{
+ const text=new NativeText(pc);text.loadMissionText('POOL');setTouchText(TOUCH_GXT_TEXT);
+ for(const key of ['PL_H3','PL_H6']){
+  useTouchControlNames(true);setControlNaming({keys:false,pad:undefined});
+  expect(text.get(key)).toContain('X to quit');
+  expect(text.get('PL_H4')).not.toContain('X to quit');
+  setControlNaming({keys:true});expect(text.get(key)).toMatch(/Hold to quit/i);
+  setControlNaming({keys:false,pad:'playstation'});expect(text.get(key)).toMatch(/Hold to quit/i);
+ }
+});
