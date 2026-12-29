@@ -4,18 +4,18 @@ import {readImgEntry,readImgIndex} from '../../src/assets/img';
 import {decodeScmInstruction,readScmHeader} from '../../src/assets/scm';
 import {endStoryMission} from './freeRoam';
 
-async function stage(page:Page){
+async function stage(page:Page,model='cardboardbox'){
  test.setTimeout(150000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
- const object=await page.evaluate(()=>{
+ const object=await page.evaluate(model=>{
   const g=(window as any).__game,p=g.state().player.position;
-  return g.missionForProfiling().runtime.game.objects.create('cardboardbox',
+  return g.missionForProfiling().runtime.game.objects.create(model,
    {x:p.x+3,y:-p.z,z:p.y+1},{external:false,missionCleanup:false}).handle as number;
- });
- await page.waitForFunction(h=>!!(window as any).__game.scriptObjectViews()?.bodyOf(h),object);
+ },model);
+ if(model!=='POOLCUE')await page.waitForFunction(h=>!!(window as any).__game.scriptObjectViews()?.bodyOf(h),object);
  return object;
 }
 
@@ -73,4 +73,26 @@ test('SHRANGE empties each old mounted weapon and preserves the next grant throu
  expect(result.before).toBeGreaterThanOrEqual(17);
  expect(result.after).toBe(result.before);
  expect(result).toMatchObject({selected:34,lastAmmo:0,collision:true});
+});
+
+test('SHRANGE raises the pistol above the counter while CJ is attached to the cue stand',async({page})=>{
+ const main=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {start,end}=readScmHeader(main).missions[113],script=main.subarray(start,end);
+ const object=await stage(page,'POOLCUE');
+ await page.evaluate(({object,enter})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  r.globals.setInt32(32260,object,true);
+  r.start(0,[],{space:Uint8Array.of(...enter,0x4e,0)}).thread.run(g.gameTimeMs(),20,0);
+ },{object,enter:commands(script,4576)});
+ const pose=()=>page.evaluate(()=>{
+  const g=(window as any).__game,gun=g.weapons(),muzzle=gun.muzzle?.();
+  return {height:muzzle&&muzzle.y-g.sim.player.position.y,weapon:gun.inventory.selected,
+   aimed:gun.aiming,scoped:!!g.render().firstPerson,attached:!g.sim.playerCollider.isEnabled()};
+ });
+ await expect.poll(pose).toMatchObject({weapon:22,attached:true});
+ await page.mouse.down({button:'right'});
+ await expect.poll(pose).toMatchObject({aimed:true,scoped:false});
+ await expect.poll(async()=>(await pose()).height).toBeGreaterThan(1.1);
+ await page.mouse.up({button:'right'});
+ await expect.poll(async()=>(await pose()).height).toBeLessThan(1);
 });

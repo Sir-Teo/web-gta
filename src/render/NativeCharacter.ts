@@ -930,6 +930,14 @@ export class NativeCharacter {
   /** A ride ends (CTaskSimpleCarSetPedOut leaves the ped standing): the move blend ratio does not carry over from the
    * run up to the car, which would walk him on after the door closes. */
   resetLocomotion(){this.moveBlend=0;this.lastGroundAction='idle';this.moveAnims?.reset();}
+  /** A script mount skips locomotion. Its weapon pose and arm IK still advance. */
+  stepWeaponAim(dt:number,heading:number,fixed=false){
+    // BlendAnimation(aim, 8) on AIM, blend delta -8 on release, -4 when a weapon without bMoveAim lowers on the move.
+    const lowered=!fixed&&this.action==='gunMove'&&this.gunAimLowered;
+    this.ikClockMs+=dt*1000;this.ikFrameMs+=dt*1000;this.stepHeading=heading;
+    this.stepAimLook(dt*1000);
+    this.aimBlend=this.weaponPose&&!lowered?Math.min(1,this.aimBlend+8*dt):Math.max(0,this.aimBlend-(this.weaponPose&&lowered?4:8)*dt);
+  }
   step(dt: number, controls: Controls, sim: CharacterPoseState&Partial<Pick<Simulation,'previewPlayerSprint'|'playerBodyMovementModifier'>>): Controls {
     if(this.nextWalkRate!==1||this.walkRate!==1){
       this.walkRate=this.nextWalkRate;
@@ -939,11 +947,7 @@ export class NativeCharacter {
     }
     const originalControls=controls;
     controls={...controls,sprintInput:controls.sprintInput??controls.sprint};
-    // BlendAnimation(aim, 8) on AIM, blend delta -8 on release, -4 when a weapon without bMoveAim lowers on the move.
-    const lowered=this.action==='gunMove'&&this.gunAimLowered;
-    this.ikClockMs+=dt*1000;this.ikFrameMs+=dt*1000;this.stepHeading=sim.player.heading;
-    this.stepAimLook(dt*1000);
-    this.aimBlend=this.weaponPose&&!lowered?Math.min(1,this.aimBlend+8*dt):Math.max(0,this.aimBlend-(this.weaponPose&&lowered?4:8)*dt);
+    this.stepWeaponAim(dt,sim.player.heading);
     if(sim.player.health<=0&&this.secondaryRequest)this.clearSecondary();
     this.stepReaction(dt);
     this.landingFootContacts = undefined;

@@ -944,7 +944,7 @@ async function boot() {
   /** CPed::m_pAttachedTo for the player (ATTACH_CHAR_TO_CAR): the vehicle, the offset in its axes (native), the side
    * he faces (m_fTurretAngleA: 0 ahead, 1 left, 2 behind, 3 right), the turn allowed either side of it (radians), and
    * the weapon and ammo he had before (m_nSavedWeapon, m_nTurretAmmo). */
-  let playerAttached:{car?:unknown;object?:number;matrix?:ReturnType<typeof attachedPedMatrix>;gun:boolean;offset:{x:number;y:number;z:number};side:number;limit:number;verticalLimit?:number;savedWeapon?:number;savedAmmo?:number;chosenWeapon?:number}|undefined;
+  let playerAttached:{car?:unknown;object?:number;matrix?:ReturnType<typeof attachedPedMatrix>;gun:boolean;shoulderAim?:boolean;offset:{x:number;y:number;z:number};side:number;limit:number;verticalLimit?:number;savedWeapon?:number;savedAmmo?:number;chosenWeapon?:number}|undefined;
   /** SET_HEADING_FOR_ATTACHED_PLAYER's two globals (iOS 0x10079d20c and 0x10079d210): the first-person weapon camera's
    * horizontal angle to swing to, held here as the heading it gives the player (Beta + π/2, which render.yaw is), and
    * the turn a frame, both radians. The turn is spent once the camera is there. */
@@ -9025,8 +9025,9 @@ async function boot() {
         if(wasRiding!==riding){wasRiding=riding;sim.player.moveBlend=0;if(riding||!sim.exitCarriesSpeed){sim.player.speed=0;sim.player.jumpMomentum={x:0,z:0};sim.player.verticalSpeed=0;}sim.exitCarriesSpeed=false;if(!riding)sim.checkInAirAfterRide();sim.fall={minVz:0,falling:false};render.nativeCharacter?.resetLocomotion();if(riding&&!playerAttached&&sim.player.health>0)playerTasks.beginRide(render.nativeCharacter);}
         if(riding){
           const view=render.nativeCharacter,animation=playerTasks.animation;
-          // A mount skips the on-foot animation step. Its gunshot reactions
-          // still need to finish before CJ can aim and fire again.
+          // A mount skips locomotion, but shoulder-fired weapons still need the arm blend
+          // to raise the muzzle. Gunshot reactions also need to finish before CJ can fire.
+          if(playerAttached?.shoulderAim)view?.stepWeaponAim(step,sim.player.heading,true);
           if(view&&(playerAttached||animation!==undefined&&view.reactionName===animation))view.stepReaction(step);
           sim.stepRiding(step,BMX_MODELS.has(fleet?.occupiedBike?.modelId??-1),releaseRideForRecovery);
           if(fleet?.occupiedTrain)fleet.syncTrainDriver();
@@ -15049,7 +15050,7 @@ async function boot() {
                   if(worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||fleet?.occupiedPlane||playerPassenger)return false;
                   const saved=attachSavedWeapon(playerAttached);const model=mission?.runtime.game.objects.at(object).model;
                   const gun=weapon!==0&&model!==338&&String(model).toUpperCase()!=='POOLCUE';
-                  playerAttached={object,gun,offset:{...offset},side:attachmentSide(side),limit,savedWeapon:saved.weapon,savedAmmo:saved.ammo};
+                  playerAttached={object,gun,shoulderAim:weapon!==0&&!gun,offset:{...offset},side:attachmentSide(side),limit,savedWeapon:saved.weapon,savedAmmo:saved.ammo};
                   return beginPlayerAttachment(weapon);
                  },
                  detachPlayerFromVehicle:()=>{detachPlayer();},
