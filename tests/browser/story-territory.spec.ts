@@ -93,7 +93,7 @@ for(const [id,name,objective] of [
    h.sweet=m.peds.healthOf(sweetId);
    const p=w.pedPosition(1),people=g.pedestrians().people;
    const distance=(a:any)=>Math.hypot(a.x-p.x,a.z+p.y);
-   const foes=people.filter((q:any)=>q.health>0&&!q.follow&&(q.attackWave||(!step&&q.gang===0&&distance(q.actor.player.position)<56)));
+   const foes=people.filter((q:any)=>q.health>0&&!q.follow&&(q.attackWave||(q.gang===0&&(!step||id===107&&(q.turfFoe||q.warFoe||q.retaliate>0))&&distance(q.actor.player.position)<56)));
    foes.sort((a:any,b:any)=>distance(a.actor.player.position)-distance(b.actor.player.position));
    // Sweet follows close to CJ. Wait for a clear shot or take a different target.
    const sweet=w.pedPosition(sweetId);
@@ -102,12 +102,13 @@ for(const [id,name,objective] of [
     const t=((sweet.x-p.x)*dx+(sweet.y-p.y)*dy)/(dx*dx+dy*dy);
     return t<=0||t>=1||Math.hypot(p.x+t*dx-sweet.x,p.y+t*dy-sweet.y)>.8;
    });
-   const target=clear.find((q:any)=>{
+   const visible=clear.find((q:any)=>{
     const to=q.view?.bonePosition(3);
     if(!to)return false;
     const hit=g.rayBetween({x:p.x,y:p.z+.3,z:-p.y},to);
     return !hit||hit.at>hit.of-1;
-   })??clear[0];
+   });
+   const target=visible??clear[0];
    if(foes.length!==h.remaining){h.remaining=foes.length;h.lastChange=now;}
    if(!target&&!step&&now-Math.max(h.since,h.first,h.second)>6500){
     // Search another street inside the same zone when the nearby patrol has dispersed.
@@ -126,11 +127,18 @@ for(const [id,name,objective] of [
    }else if(!target&&foes.length&&now-h.since>2000){move(p.x+4,p.y+1,p.z-1);h.since=now;}
    // Change the firing angle if the same opponent remains behind scenery.
    if(target&&h.aim!==target.id){h.aim=target.id;h.since=now;}
-   if(target&&(now-h.since>1500||now-h.lastChange>3500)){
+   // In Idlewood two consecutive fights share Sweet's health. Reposition
+   // promptly if a wall blocks the shot, and cover him from local gang members too.
+   const blocked=id===107&&!visible;
+   if(target&&(now-h.since>(id===107?(blocked?310:700):1500)||now-h.lastChange>(id===107?1500:3500))){
     const a=target.actor.player.position;
     if(step){
      const [dx,dy]=[[-6,-2],[2,-6],[6,2],[-2,6]][h.turn++%4];
-     move(a.x+dx,-a.z+dy,a.y);
+     const x=a.x+dx,y=-a.z+dy;
+     if(id===107){
+      const floor=g.groundAt(x,-y,a.y+2);
+      if(floor!=null&&Math.abs(floor-a.y)<.8)move(x,y,floor+.015);
+     }else move(x,y,a.y);
     }
     else if(id===107&&h.second){
      const x=Math.max(1815,Math.min(2122,a.x-6)),y=Math.max(-1599,Math.min(-1453,-a.z-2));
@@ -144,7 +152,7 @@ for(const [id,name,objective] of [
     const a=target.actor.player.position,b=target.view?.bonePosition(3),x=b?.x??a.x,y=b?.y??a.y+1.35,z=b?.z??a.z;
     const angle=Math.atan2(p.x-x,-z-p.y);
     w.setCharHeading(1,angle*180/Math.PI);g.render().yaw=angle;
-    if(g.fireAt(x,y,z))h.shots++;
+    if((!blocked||now-h.since<220)&&g.fireAt(x,y,z))h.shots++;
     if(target.attackWave&&step&&step%2===0){
      const wave=war.zoneToFightOver.infoLabel+'-'+step/2;
      if(!h.waves.includes(wave)){h.waves.push(wave);pic=wave;}
