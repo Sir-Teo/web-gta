@@ -1,4 +1,6 @@
 import {readFileSync} from 'node:fs';
+import {WeaponInventory} from '../src/weapons/Inventory';
+import {readWeaponData} from '../src/weapons/weaponData';
 import {expect,test,vi} from 'vitest';
 import {decodeScmInstruction,decodeScmInstructions,readScmHeader} from '../src/assets/scm';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
@@ -629,6 +631,32 @@ test.each([false,true])('HOODS5 starts Sweet’s counter and schedules its first
  expect([health(),deadline(),rolls.length]).toEqual([initial,first,2]);
  run(3513,first+1);
  expect([health(),deadline(),rolls.length]).toEqual([initial-3,first+2501,0]);
+});
+
+test.each([[25,28],[26,29],[27,32],[0,0]])('SHRANGE restores shotgun %i and SMG %i without range ammo',(shotgun,smg)=>{
+ const inventory=new WeaponInventory();
+ inventory.installNative(readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8')));
+ for(const [weapon,ammo] of [[24,19],[shotgun,31],[smg,57],[31,89]])if(weapon)inventory.give(weapon,ammo);
+ const slot=(index:number)=>{
+  const type=inventory.inSlot(index)??0,a=inventory.ammo.get(type)!;
+  return {type,ammo:a.clip+a.reserve,model:inventory.info(type)?.models[0]??-1};
+ };
+ const slots=()=>[2,3,4,5].map(slot);
+ const before=slots();
+ const {t,run}=fixture(113,{
+  pedWeaponInSlot:(_,index)=>slot(index),hasModelLoaded:()=>true,
+  givePedWeapon:(_,type,ammo)=>{inventory.give(type,ammo);},
+  removeWeaponFromPed:(_,type)=>{inventory.clearWeapon(type);},
+ });
+ // Snapshot all four slots, issue each loaner, then execute the weapon cleanup.
+ for(const at of [1913,1929,1945,1961,2498,4706,4773,4840])run(at);
+ expect(slots().map(s=>s.type)).toEqual([22,25,28,30]);
+ // Include an empty loaner after detachment as well as residual range ammo.
+ if(shotgun===25)for(const weapon of [22,25,28,30])inventory.setTotalAmmo(weapon,0);
+ t.scriptSpace.set([1,0,4,0],t.base+10751);
+ t.ip=t.base+10479;t.run(0,60);
+ expect(t.ip).toBe(t.base+10755);
+ expect(slots()).toEqual(before);
 });
 
 test.each([false,true])('555 We Tip starts the clock at boarding or on return and preserves it through repairs (touch %s)',touch=>{

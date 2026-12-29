@@ -926,6 +926,10 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('SET_CHAR_HEALTH',[7096],1,500);
    literal('SET_CHAR_HEALTH',[12713],1,50);break;
   case 113: // SHRANGE
+   // +10569 and +10637 clear each loaner before restoring its slot.
+   // Reversing these deletes CJ’s own shotgun or carries over range ammo.
+   literal('REMOVE_WEAPON_FROM_CHAR',[10547],1,25);
+   literal('REMOVE_WEAPON_FROM_CHAR',[10615],1,28);
    literal('SET_CHAR_ACCURACY',[3278],1,85);
    literal('SET_CHAR_ACCURACY',[5170,5193],1,75);
    literal('SET_CHAR_ACCURACY',[11596,12641],1,80);break;
