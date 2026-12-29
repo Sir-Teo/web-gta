@@ -1,3 +1,4 @@
+import {captureSideJobCheckpoint,readSideJobCheckpoint,restoreSideJobCheckpoint,type SideJobCheckpoint} from './sideJobCheckpoint';
 import {captureGymCheckpoint,readGymCheckpoint,restoreGymCheckpoint,type GymCheckpoint} from './gymCheckpoint';
 import {readSavedCalendar,type SavedCalendar} from '../engine/ScmClock';
 import {STAT_DAYS_PASSED_IN_GAME,STAT_NUMBER_OF_HOSPITAL_VISITS,STAT_TIMES_BUSTED} from './nativeGameLogic';
@@ -185,6 +186,7 @@ export class Progression {
  private highestVigilanteLevel=0;
  private rewards?:MissionRewards;
  private gym?:GymCheckpoint;
+ private sideJobs?:SideJobCheckpoint;
  private scriptBinding?:{game:ScmRuntime['game'];globals:DataView};
  private readonly vehicleStats:Record<number,number>={};
  private photographsTaken?:number;
@@ -287,6 +289,7 @@ export class Progression {
    if(Number.isInteger(data.maxArmour)&&finite(data.maxArmour,255))this.maxArmour=data.maxArmour;
    this.rewards=readMissionRewards(data.rewards);
    this.gym=readGymCheckpoint(data.gym);
+   this.sideJobs=readSideJobCheckpoint(data.sideJobs,this.rewards);
    this.paramedicCompleted=data.paramedicCompleted===true;
    if(int32(data.livesSaved)&&data.livesSaved>=0)this.livesSaved=data.livesSaved;
    if(int32(data.highestParamedicLevel)&&data.highestParamedicLevel>=0&&data.highestParamedicLevel<=12)this.highestParamedicLevel=data.highestParamedicLevel;
@@ -381,6 +384,7 @@ export class Progression {
   const globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
   this.scriptBinding={game,globals};
   if(this.gym)restoreGymCheckpoint(globals,this.gym);
+  if(this.sideJobs)restoreSideJobCheckpoint(globals,game.stats,this.sideJobs);
   if(this.rewards){
    const {doesNotGetTired,fireProof,fastReload,taxiBoost,pimp}=this.rewards;
    Object.assign(game.playerInfo,{doesNotGetTired,fireProof,fastReload});
@@ -583,6 +587,7 @@ export class Progression {
     drivingSkill:this.drivingSkill,cyclingSkill:this.cyclingSkill,bikeSkill:this.bikeSkill,cityUnlocked:this.cityUnlocked,trainingStats:this.savedTrainingStats(),
     rewards:script?missionRewards(script.game):this.rewards,
     gym:script?captureGymCheckpoint(script.globals):this.gym,
+    sideJobs:script?captureSideJobCheckpoint(script.globals,script.game.stats):this.sideJobs,
     maxArmour:script?.game.playerInfo.maxArmour??this.maxArmour,
     paramedicCompleted:(script?[1,2].includes(script.globals.getInt32(PARAMEDIC_COMPLETED,true)):this.paramedicCompleted)||undefined,
     livesSaved:(script?.game.stats.get(STAT_LIVES_SAVED_ON_AMBULANCE_MISSION)??this.livesSaved)||undefined,
