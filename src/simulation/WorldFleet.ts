@@ -1655,6 +1655,7 @@ export class WorldFleet {
  /** Standalone scenes without a camera use unscaled generator ranges. */
  generationMultiplier():number{return 1;}
  cameraFrontZ?:()=>number;
+ vehicleOnScreen?:(vehicle:WorldCar|WorldPlane|WorldBike|WorldBoat)=>boolean;
  /** TheCamera.IsSphereVisible for a boat generator's origin (browser coordinates), for the 240-unit visible range. */
  sphereVisible?:(x:number,y:number,z:number)=>boolean;
  occlusion?:Pick<NativeOcclusion,'positionOccluded'>;
@@ -1684,9 +1685,18 @@ export class WorldFleet {
     if(car.occupied){this.deferGenerator(id,GENERATOR_TAKEN_WAIT_MS);this.randomModels.delete(id);}
     continue;
    }
-   if(!(car instanceof WorldCar))continue;
+   if(car.missionCar||car===this.remoteVehicle||'playersVehicle' in car&&car.playersVehicle)continue;
+   if(car instanceof WorldPlane&&(car.entryBusy||car.ambientFlight||car.policeHeli))continue;
+   if((car instanceof WorldBike||car instanceof WorldCar)&&this.keepConvoyVehicle?.(car))continue;
+   // DoInternalProcessing (0x6c3500–35dc) gives boats and the water-based
+   // aircraft 255 units of extended removal range. Other parked vehicles
+   // retain the normal 170-unit threshold.
+   const extended=car instanceof WorldBoat||car.modelId===417||car.modelId===447||car.modelId===460?255:0;
    const at=car.car.body.translation();
-   if(beyondVehicleRange(at.x-focus.x,at.z-focus.z,0,frontZ,generation)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
+   if(!beyondVehicleRange(at.x-focus.x,at.z-focus.z,extended,frontZ,generation))continue;
+   if(this.isVehicleOfInterest(car)||this.insideHideOutGarage?.(at)||!this.canChangePopulation(at,6)||this.vehicleOnScreen?.(car))continue;
+   if(car instanceof WorldBoat&&car.playerAboardOrTouching())continue;
+   this.removeVehicle(car);
   }
   for(const car of this.cars)if(car.occupied&&!car.missionCar&&!car.trafficOrigin&&!this.generated.has(car))this.driven.set(car,now);
   for(const [car,last] of this.driven){
@@ -1706,9 +1716,13 @@ export class WorldFleet {
   }
   // A script's vehicles stay, however far off, until the script deletes them or lets them go (INTRO1 parks a homie's
   // BMX out of the way and uses it again; it used to be culled from under the script).
-  for(const plane of [...this.planes])if(!plane.occupied&&!plane.ambientFlight&&!plane.policeHeli&&!plane.missionCar&&distanceToFocus(plane)>350)this.removePlane(plane);
-  for(const boat of this.boats)if(!boat.occupied&&!boat.missionCar&&distanceToFocus(boat)>350){boat.dispose();this.boats.delete(boat);this.generated.delete(boat);}
-  for(const bike of this.bikes)if(!bike.occupied&&!bike.missionCar&&distanceToFocus(bike)>350&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);this.generated.delete(bike);}
+  // Parked vehicles already used the camera range and visibility checks
+  // above. Keep the old cleanup for unrelated abandoned vehicles only.
+  const abandoned=(v:WorldPlane|WorldBoat|WorldBike)=>!v.missionCar&&!v.occupied&&!this.generated.has(v)&&
+   v!==this.remoteVehicle&&(!('playersVehicle' in v)||!v.playersVehicle)&&distanceToFocus(v)>350&&!this.vehiclesOfInterest?.has(v);
+  for(const plane of [...this.planes])if(!plane.ambientFlight&&!plane.policeHeli&&!plane.entryBusy&&abandoned(plane))this.removePlane(plane);
+  for(const boat of this.boats)if(abandoned(boat)){boat.dispose();this.boats.delete(boat);}
+  for(const bike of this.bikes)if(abandoned(bike)&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);}
   if(!skipGenerators)this.processGenerators(now);
  }
  private processGenerators(now:number){

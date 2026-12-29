@@ -11822,6 +11822,7 @@ async function boot() {
             fleet.waterLevel=(x,y,z,touching,normal)=>render.lighting.water.levels?.level(x,y,z,touching,normal);fleet.outside=()=>render.lighting.area===0;fleet.occlusion=occlusion;fleet.sphereVisible=(x,y,z)=>new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(render.camera.projectionMatrix,render.camera.matrixWorldInverse)).containsPoint(new Vector3(x,y,z));fleet.setGenerators(worldGenerators);if(worldZones)fleet.setZones(worldZones);fleet.onImpound=car=>impoundCar?.(car);
             fleet.generationMultiplier=()=>cameraGenerationMultiplier(render.drawFov);
             fleet.cameraFrontZ=()=>render.camera.getWorldDirection(scratchCameraFront).y;
+            fleet.vehicleOnScreen=vehicleOnScreen;
             fleet.trainPassengerHost=trainPassengers;
             fleet.createTrainDriver=createTrainDriver;
             fleet.trainClips=carEntry.clips;
