@@ -7300,7 +7300,8 @@ export class ScmMission {
   const streetHeight=player.z+(mapOffset?.z??0);
   const hud=(i:number)=>{const [r,g,b]=HUD_COLOURS[i];return `rgb(${r},${g},${b})`;};
   for(const trace of this.runtime.game.radar.traces){
-   if(trace.type===BLIP_NONE||!(trace.display&BLIP_DISPLAY_BLIPONLY))continue;
+   // CRadar::DrawBlips (Android 0x5190d4) skips retired traces before resolving their entity.
+   if(!trace.tracking||trace.type===BLIP_NONE||!(trace.display&BLIP_DISPLAY_BLIPONLY))continue;
    if(trace.type===BLIP_CONTACT_POINT&&onMission)continue;
    let at=this.blipPosition(trace);if(!at)continue;
    const entity=trace.type===BLIP_CAR||trace.type===BLIP_CHAR||trace.type===BLIP_OBJECT||trace.type===BLIP_SPOTLIGHT;

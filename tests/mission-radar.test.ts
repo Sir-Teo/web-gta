@@ -113,3 +113,21 @@ test('streaming vehicles keep their blips until their handles actually fail',asy
  m.step(66,33);
  expect(radar.index(blip)).toBe(-1);
 });
+
+test('the map skips an untracked blip when a patient reuses the original pedestrian handle',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const p={x:20,y:10,z:5};
+ const world:Partial<ScmMissionWorld>={playerPed:()=>radarPlayer(p),scriptPedAlive:()=>true,scriptPedPosition:()=>p};
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},world as ScmMissionWorld);
+ const radar=m.runtime.game.radar,h=m.peds.adopt({},4,7,p,0,100);
+ // A regular save clears tracking while retaining the old entity and display type.
+ const reserve=radar.setCoordBlip(BLIP_COORD,p,BLIP_DISPLAY_BOTH);
+ const retired=radar.setEntityBlip(BLIP_CHAR,h,BLIP_DISPLAY_BOTH);
+ radar.traces[radar.index(retired)].tracking=false;
+ radar.clearBlip(reserve);
+ const patient=radar.setEntityBlip(BLIP_CHAR,h,BLIP_DISPLAY_BOTH);
+ radar.setFriendly(patient,true);
+ expect(m.radarBlips().map(b=>b.friendly)).toEqual([true]);
+ radar.clearBlip(patient);
+ expect(m.radarBlips({x:0,y:0,z:0})).toEqual([]);
+});
