@@ -9853,7 +9853,9 @@ async function boot() {
      const choosingCourse=shown&&controlNaming()==='touch'&&inSchoolMenu&&schoolPicker(game.introText)==='direction';
      const tattooLayout=shown&&game.introRectangles.spriteBindings[0]?.dictionary==='ld_tatt'&&controlNaming()==='touch'
       ?portLayoutFile(innerWidth,innerHeight,isTabletScreen()):undefined;
-     scriptText.draw(shown?{tattooLayout,lines:game.introText.lines,count:game.introText.count,rectangles:game.introRectangles.rectangles,rectangleCount:game.introRectangles.count,sprites:game.introRectangles.spriteBindings}:undefined,
+     const raceLayout=shown&&game.introText.count&&controlNaming()==='touch'&&mission?.runtime.hasNamedThread('CPRACE')
+      ?portLayoutFile(innerWidth,innerHeight,isTabletScreen()):undefined;
+     scriptText.draw(shown?{tattooLayout,raceLayout,lines:game.introText.lines,count:game.introText.count,rectangles:game.introRectangles.rectangles,rectangleCount:game.introRectangles.count,sprites:game.introRectangles.spriteBindings}:undefined,
       (key,first,second)=>{
        // The PC screen still draws Exit in the direction prompt, but does not poll Back.
        if(choosingCourse&&(key==='DES5_FO'||key==='DES5_FL'))return '';

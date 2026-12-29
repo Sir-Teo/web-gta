@@ -43,4 +43,16 @@ test('touch tournament picker',async({page},info)=>{
  });
  expect(health).toBe(2200);
  expect(await selection()).toBe(1);
+ // The desktop CPRACE panel sits behind the pedals. Widget 177 belongs
+ // above the road only while playing by touch.
+ const panel=()=>page.evaluate(()=>{
+  const c=document.querySelector<HTMLCanvasElement>('canvas.script-text.after-fade')!,ctx=c.getContext('2d')!;
+  const ink=(x:number,y:number)=>!c.hidden&&ctx.getImageData(x*c.width/640,y*c.height/448,1,1).data[3]>0;
+  return {touch:ink(320,36),desktop:ink(582,356)};
+ });
+ await expect.poll(panel).toEqual({touch:true,desktop:false});
+ await page.keyboard.press('KeyW');
+ await expect.poll(panel).toEqual({touch:false,desktop:true});
+ await page.touchscreen.tap(170,90);
+ await expect.poll(panel).toEqual({touch:true,desktop:false});
 });
