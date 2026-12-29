@@ -92,6 +92,25 @@ export function restoreLegacyParkedRewards(pool:ScmCarGenerators,globals:DataVie
  if(globals.byteLength>=11492&&[1,2].includes(read(1964))){
   for(let at=11460;at<=11488;at+=4)enable(at,532); // TRUTH1
  }
+ // DESERT5 +25887–25979 also awards a second Hunter at Easter Bay.
+ if(globals.byteLength>=7848){
+  if(read(7836)===1)enable(7824,476);
+  if(read(7840)===1)enable(7828,513);
+  if(read(7844)===1){
+   enable(7832,425);
+   if(globals.byteLength>=20860)enable(20856,425);
+  }
+ }
+ // CPRACE +50486, +50569. INITIAL marks these owned before the races.
+ if(globals.byteLength>=11156){
+  if(read(9300)===1){enable(11144,556);enable(11148,494);}
+  if(read(9304)===1)enable(11152,424);
+ }
+ if(globals.byteLength>=20756&&read(7764)===1)enable(20752,504); // BLOOD +13153
+ if(globals.byteLength>=21104&&read(360)===1)enable(21100,573); // KICKSTA +5240
+ if(globals.byteLength>=11044&&read(5972)===1){ // QUARRY +27516
+  enable(11036,406);enable(11040,486);
+ }
  // DSKOOL +24852, +25100, +25348 leaves its three owned flags clear.
  if(globals.byteLength>=29680){
   if(read(29668)===1)enable(20712,506);

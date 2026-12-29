@@ -621,3 +621,29 @@ test('legacy school recovery ignores unearned tiers, pending awards, stale handl
  const modern=schoolCampaign();restoreCampaign(modern.r,captureCampaign(r,200,true)!,500);
  expect(modern.rewards()).toEqual(r.game.carGenerators.generators.map(v=>[v.modelId,v.generateCount!==0,v.playerHasAlreadyOwnedCar]));
 });
+
+test('pre-table slots keep awarded planes, stadium prizes and quarry equipment without extra ownership',()=>{
+ function setupRewards(){
+  const campaign=schoolCampaign(),{run}=campaign;
+  run(0,7007,6);run(1,18916,1);run(1,19420,1); // Verdant Meadows and the airport Hunter
+  run(0,21072,9);run(1,17791,2);run(1,21902,2); // Stadiums
+  run(0,22900,4); // Quarry
+  return campaign;
+ }
+ const {r,run,rewards}=setupRewards();
+ const restored=()=>{
+  const next=setupRewards(),save=captureCampaign(r,100,true)!;
+  restoreCampaign(next.r,{...save,parked:undefined},500);
+  return next.rewards().filter(([,on])=>on);
+ };
+ run(83,25887,2);run(35,50486,3); // DESERT5 bronze and 8-Track
+ expect(restored()).toEqual([[476,true,false],[556,true,true],[494,true,true]]);
+ run(83,25926,2);run(83,25965,3); // DESERT5 silver and gold
+ run(35,50569,2); // Dirt Track
+ run(128,13153,1);run(128,13191,1); // BLOOD
+ run(129,5240,1);run(129,7534,1); // KICKSTA
+ run(118,27298,1);run(118,27530,2); // QUARRY
+ const earned=rewards().filter(([,on])=>on);
+ expect(earned).toHaveLength(11);
+ expect(restored()).toEqual(earned);
+});
