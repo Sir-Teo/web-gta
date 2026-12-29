@@ -41,13 +41,14 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
 }
 
 test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop (touch %s)',touch=>{
- for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[84,1],[85,22],[86,4],[95,19],[104,7],[107,6]]){
+ for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
   const {start,end}=header.missions[id];
   const sites=decodeScmInstructions(file,start,end).filter(i=>i.opcode===0xe1&&i.parameters[1].value===16)
    .map(i=>i.offset-start).filter(at=>{
     if(id===61)return at!==8834; // Both paths jump to the same instruction.
     if(id===84)return at===3381; // Later polls are driving controls.
     if(id===86)return ![3539,3681,3758,3835].includes(at); // Cross release loops.
+    if(id===101)return at<26068||at>26796; // Android keeps Cross for these four checks.
     return true;
    });
   expect(sites).toHaveLength(count);
@@ -61,12 +62,40 @@ test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop
    pad.cross=0;pressed=true;run(at);
    expect(t.condition).toBe(touch);
   }
+  if(id===101)for(const at of [26068,26299,26406,26796]){
+   pad.cross=0;pressed=true;run(at);
+   expect(t.offersSceneSkip).toBe(false);
+   expect(t.condition).toBe(false);
+   pad.cross=255;pressed=false;run(at);
+   expect(t.condition).toBe(true);
+  }
   if(id===61){run(8834);expect(t.offersSceneSkip).toBe(false);}
   if(id===84){
    // Cross still accelerates the Feltzer during the scare objective.
    run(7037);expect(t.offersSceneSkip).toBe(false);expect(t.condition).toBe(false);
    pad.cross=255;run(7037);expect(t.condition).toBe(true);
   }
+ }
+});
+
+test.each([false,true])('HEIST1 lets CJ retry the clerk after the mobile delay or desktop shoulder press (touch %s)',touch=>{
+ const {t,runtime,run}=fixture(96,{},touch);
+ const local=(n:number)=>t.locals.getInt32(n*4,true);
+ const write=(n:number,value:number)=>t.locals.setInt32(n*4,value,true);
+ // The transition to stage 23 resets the mobile timer once, outside the polling loop.
+ write(32,5300);
+ run(9318);
+ expect(local(177)).toBe(23);
+ expect(local(32)).toBe(touch?0:5300);
+ runtime.scriptSpace.set([1,0,4,0],t.base+9450);
+ for(const [timer,shoulder,ready] of [[1800,255,1],[1801,0,1],[1801,255,0]]){
+  write(177,23);write(183,ready);write(32,timer);
+  runtime.game.pads.pads[0].leftShoulder1=shoulder;
+  t.ip=t.base+9401;
+  expect(t.run(0)).toBe('waiting');
+  const retry=ready&&(touch?timer>1800:shoulder>0);
+  expect(local(177)).toBe(retry?10:23);
+  expect(local(183)).toBe(retry?0:ready);
  }
 });
 
