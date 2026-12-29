@@ -60,13 +60,19 @@ test('only a friendly entity receives the companion radar treatment',()=>{
  expect(m.radarBlips().map(b=>b.friendly)).toEqual([false,false]);
 });
 
+function radarPlayer(position:{x:number;y:number;z:number}):ReturnType<ScmMissionWorld['playerPed']>{
+ return {position,health:100,dead:false,vehicle:undefined,stopped:true,areaCode:0,
+  weapons:{carried:[],active:{type:0,melee:true}},shooting:false,onScreen:true,sittingInCar:false};
+}
+
 test('only losing an entity frees all of its radar slots',()=>{
  const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
  const p={x:20,y:10,z:5},actor={alive:true},car={alive:true};
- const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
-  playerPed:()=>({position:p}),scriptVehiclePosition:()=>p,scriptVehicleHeading:()=>0,
+ const world:Partial<ScmMissionWorld>={
+  playerPed:()=>radarPlayer(p),scriptVehiclePosition:()=>p,scriptVehicleHeading:()=>0,
   scriptPedAlive:()=>actor.alive,scriptVehicleAlive:()=>car.alive,releaseScriptPed:()=>{},
- } as ScmMissionWorld);
+ };
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},world as ScmMissionWorld);
  const r=m.runtime.game,radar=r.radar,object=r.objects.create(1337,p,{external:false,missionCleanup:false});
  const pedestrian=m.peds.adopt(actor,4,7,p,0,0),vehicle=m.vehicles.handleFor(car,400);
  expect(pedestrian).toBe(vehicle); // Independent pools can reuse a number.
@@ -96,7 +102,7 @@ test('streaming vehicles keep their blips until their handles actually fail',asy
  const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
  const position={x:4,y:0,z:9};
  const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
-  playerPed:()=>({position}),
+  playerPed:()=>radarPlayer(position),
  } as ScmMissionWorld);
  Object.assign(m,{started:true});
  const vehicle=m.vehicles.create(420,position,0,async()=>undefined);
