@@ -10,7 +10,7 @@ vi.mock('../src/assets/worldPedestrians',()=>({openWorldPedestrians:async()=>({d
 function walker(z:number,heading=0){
  return {
   actor:{player:{position:{x:0,y:0,z},heading,grounded:true}},pedType:'CIVMALE',
-  health:58,down:0,retaliate:0,stagger:0,flee:0,scratch:0,seed:0,
+  collider:{isEnabled:()=>true},health:58,down:0,retaliate:0,stagger:0,flee:0,scratch:0,seed:0,
   target:{position:[0,0,0],width:0},standardScanAt:0,view:{hasReaction:()=>true},
  };
 }
@@ -24,7 +24,7 @@ for(const phase of ['approach','pullout'] as const){
   const crowd=new WorldPedestrians(sim,new Scene(),'',()=>undefined);
   const entry={vehicle:{},remaining:5};
   const driver=Object.assign(walker(0),{
-   id:1,alpha:255,impulse:{x:0,z:0},body:{translation:()=>({x:0,y:.9,z:0})},onFire:0,
+   id:1,alpha:255,impulse:{x:0,z:0},body:{isEnabled:()=>true,translation:()=>({x:0,y:.9,z:0})},onFire:0,
    attractScan:0,allNodesBlocked:phase==='pullout',view:{setHeadLook:vi.fn(),hasReaction:()=>true,
     playReaction:vi.fn(),reactionDuration:()=>1},
    stealBack:{phase:'go',entry},escapeBoarding:phase==='pullout'?{phase,entry}:undefined,
@@ -50,7 +50,7 @@ test('a blocked wander node cannot replace a live porch seat loop with XPRESSscr
  const playReaction=vi.fn();
  const sitter=Object.assign(walker(0),{
   id:1,alpha:255,onFire:0,gait:0,walkSpeed:1,impulse:{x:0,z:0},allNodesBlocked:true,
-  stuck:{x:0,z:0,seconds:2},body:{translation:()=>({x:0,y:.9,z:0}),setNextKinematicTranslation:vi.fn()},
+  stuck:{x:0,z:0,seconds:2},body:{isEnabled:()=>true,translation:()=>({x:0,y:.9,z:0}),setNextKinematicTranslation:vi.fn()},
   controller:{computeColliderMovement:vi.fn(),computedMovement:()=>({x:0,y:0,z:0}),computedGrounded:()=>true,numComputedCollisions:()=>0},
   view:{setHeadLook:vi.fn(),hasReaction:()=>true,playReaction,reactionDuration:()=>1,
    meleeForwardStep:vi.fn(),step:vi.fn(),footstep:vi.fn()},
