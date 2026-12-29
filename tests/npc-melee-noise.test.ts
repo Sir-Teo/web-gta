@@ -215,6 +215,19 @@ test.each(['hit','gone','new occupant','other bike','missing pose','wall','close
  expect(sim.damageEvents).toHaveLength(0);
 });
 
+test('a mounted touch lock suppresses a gun-butt swing at an unrelated walker',()=>{
+ const {attacker,foe,crowd,view}=fixture();
+ const feet=attacker.actor.player.position;
+ Object.assign(view,{headPosition:()=>({x:3,y:3.5,z:-4.2})});
+ crowd.playerPedScanner={entities:[foe]};
+ expect(crowd.canPistolWhip(feet,0)).toBe(true);
+ expect(crowd.canPistolWhip(feet,0,foe.collider.handle)).toBe(true);
+ // Objects pass through the scanner, registered rider locks do not.
+ expect(crowd.canPistolWhip(feet,0,77)).toBe(true);
+ expect(crowd.canPistolWhip(feet,0,-1)).toBe(false);
+ expect(crowd.canPistolWhip(feet,0,-27)).toBe(false);
+});
+
 test('a crouched pistol whip checks move 1 against CJ’s guard on contact',()=>{
  const {attacker,crowd,events}=fixture();
  const block=vi.fn(()=>true);

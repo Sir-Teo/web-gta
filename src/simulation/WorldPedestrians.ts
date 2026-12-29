@@ -3132,6 +3132,10 @@ export class WorldPedestrians {
    const head=ped.view.headPosition();
    return !!head&&head.y>rootHeight&&head.y<rootHeight+1.5;
   };
+  // RequirePistolWhip (0x616f84–9c) checks only a locked CPed. A
+  // negative rider handle has no walking collider, unlike an object lock
+  // which can still use the ordinary proximity scan.
+  if(locked!==undefined&&locked<0)return false;
   const target=locked===undefined?undefined:this.people.find(p=>p.collider.handle===locked);
   return target?valid(target):this.playerPedScanner.entities.some(valid);
  }
