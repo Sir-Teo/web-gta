@@ -9839,7 +9839,7 @@ async function boot() {
        if(!game.help.statId){
         const [key,number]=(blackjackResult?'BJ_H4':help).split('#');
         // CWidgetHelpText::AddMessageToQueue gives Android's 0A6D help nine seconds.
-        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='HM9_24'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1'||key==='BS_C_1'||key==='BS_D_1')?9000:5000;
+        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='HM9_24'||key==='BOAT_A5'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1'||key==='BS_C_1'||key==='BS_D_1')?9000:5000;
         hud.help(key?()=>{
          if(controlNaming()==='touch'&&game.miniGameInProgress){
           const table=touchCasinoActions(game.miniGameOwner as ScmThread|undefined);

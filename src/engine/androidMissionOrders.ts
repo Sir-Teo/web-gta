@@ -665,6 +665,10 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    });
    break;
   case 119: // BOAT +2954, +4537, +7353, +11715, +13698
+   // +3091 gives reverse help as soon as the first clock starts.
+   // Do not bring the hint back 4.5 seconds later after a tap.
+   before(2964,'SET_LVAR_INT','PRINT_HELP',{type:9,value:'BOAT_A5'});
+   rules.set(3210,(_,i)=>{if(i.name==='PRINT_HELP')i.opcode=0;});
    // Keep both pedal checks. Android also starts timing a moving boat.
    for(const at of [2868,4388,7166,11501,13464])rules.set(at,(t,i)=>{
     if(i.name!=='GOTO_IF_FALSE')return;

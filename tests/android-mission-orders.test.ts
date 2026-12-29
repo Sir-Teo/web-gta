@@ -1291,6 +1291,17 @@ test.each([false,true])('ZERO2 skips the desktop-only rudder message on touch (%
  expect(runtime.game.help.message).toBe(touch?'':'ZER2_2');
 });
 
+test.each([false,true])('Boat School introduces reverse at launch only on touch (%s)',touch=>{
+ const {run,runtime,t}=fixture(119,{},touch);
+ t.locals.setInt32(32*4,100,true);
+ run(2964);
+ expect(t.locals.getInt32(32*4,true)).toBe(0);
+ expect(runtime.game.help.message).toBe(touch?'BOAT_A5':'');
+ runtime.game.help.set(undefined,true,false,false,runtime.game.messages);
+ run(3210);
+ expect(runtime.game.help.message).toBe(touch?'':'BOAT_A5');
+});
+
 test.each([[2852,2971],[4372,4456],[7150,7250],[11485,11656],[13448,13555]])(
  'Boat School +%i starts on either pedal and adds motion above one on touch',(at,wait)=>{
   for(const touch of [false,true]){
