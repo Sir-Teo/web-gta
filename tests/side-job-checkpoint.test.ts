@@ -472,3 +472,40 @@ test('BAR sees the most recent dance score after a compact save without replayin
   expect(tier(c)).toEqual([7500,3,0]);
  }finally{f.sim.dispose();}
 });
+
+test('an early manual save keeps gambling skill and totals for the first dealer on a later casino visit',async()=>{
+ const f=fixture();
+ try{
+  const stream=await streams(),code=await stream('blackj');
+  const run=(v:ReturnType<typeof f.load>,offset:number,count:number)=>{
+   const t=new ScmThread(code,offset,0,undefined,{game:v.r.game,startScript(){}},v.r.scriptSpace);
+   expect(()=>t.run(0,count)).toThrow(/watchdog/);
+   return t;
+  };
+  const limits=(v:ReturnType<typeof f.load>)=>{
+   const t=run(v,444,7); // GET_FLOAT_STAT 81, then the first dealer checks for skill below one.
+   expect(()=>t.run(0,t.ip===511?5:2)).toThrow(/watchdog/);
+   return [t.locals.getInt32(29*4,true),t.locals.getInt32(30*4,true)];
+  };
+  const a=f.load();
+  for(const [at,value] of [[260,3],[1792,2],[1808,3]])a.globals.setInt32(at,value,true);
+  a.stats.set(147,6);a.stats.set(0,6);a.stats.set(224,17);
+  expect(limits(a)).toEqual([100,1]);
+  for(let i=0;i<13;i++){
+   a.globals.setInt32(36768,i<12?100:50,true);
+   run(a,9329,4);
+  }
+  a.globals.setInt32(36796,200,true);a.globals.setInt32(36792,100,true);
+  run(a,16980,3);
+  const skill=a.stats.get(81);
+  expect(skill).toBeCloseTo(1.25);expect(limits(a)).toEqual([1000,10]);
+  const intro=captureIntroCheckpoint(a.r,true)!;
+  expect(a.p.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}})).toBe(true);
+  const b=f.load();restoreIntroCheckpoint(b.r,b.p.savedLocation!.intro!,500);
+  expect(limits(b)).toEqual([1000,10]);
+  expect([b.stats.get(35),b.stats.get(37),b.stats.get(81)]).toEqual([1250,100,skill]);
+  b.stats.set(81,0);
+  const c=f.load();restoreCampaign(c.r,JSON.parse(JSON.stringify(captureCampaign(b.r,600,true))),1100);
+  expect(limits(c)).toEqual([100,1]);
+ }finally{f.sim.dispose();}
+});
