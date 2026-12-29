@@ -49,5 +49,19 @@ test('BCOUR delivers the three first-round BMX packages with the two throw butto
  }
  await expect.poll(state).toMatchObject({stage:20});
  await expect(left).toBeHidden();await expect(right).toBeHidden();
+ // On the return trip the clock shares a row with the wanted stars.
+ await page.evaluate(()=>(window as any).__game.setWantedLevel(2));
+ await expect(page.locator('.wanted-status')).toBeVisible();
+ await expect(page.locator('.mission-timers')).toBeVisible();
+ for(const [width,height] of [[844,390],[667,375],[568,320],[390,844],[320,568]]){
+  await page.setViewportSize({width,height});
+  if(width===390)await page.getByRole('button',{name:'Play anyway',exact:true}).tap({timeout:6000});
+  await expect(page.locator('.touch-controls')).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>{
+   const rect=(sel:string)=>document.querySelector(sel)!.getBoundingClientRect();
+   const t=rect('.mission-timers'),stars=rect('.wanted-stars');
+   return t.left>=0&&t.width>0&&t.right+4<=stars.left&&stars.width>0&&stars.right<=innerWidth;
+  })).toBe(true);
+ }
  expect(await page.evaluate(()=>(window as any).__game.state().subsystemFaults)).toEqual([]);
 });

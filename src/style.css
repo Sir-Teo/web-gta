@@ -518,10 +518,14 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 .touch .breath-bar i{background:rgb(137,162,192)}
 /* Edge to edge on a notched phone (viewport-fit=cover): the HUD's text and the menus keep out of the safe-area insets. */
 .touch .status{right:max(4.6%,calc(env(safe-area-inset-right) + 10px));top:max(4.3%,calc(env(safe-area-inset-top) + 6px))}
-.touch .wanted-status,.touch .weapon-readout{right:calc(28px + env(safe-area-inset-right))}
-.touch .wanted-status{top:calc(var(--status-bottom,175px) + 6px)}
+.touch .weapon-readout{right:calc(28px + env(safe-area-inset-right))}
+.touch .wanted-status{--stars-right:calc(28px + env(safe-area-inset-right));right:var(--stars-right);top:calc(var(--status-bottom,175px) + 6px)}
 /* In a vehicle the port's horn stands at the right edge under the status: the stars end left of it. */
-.touch .game-ui.in-vehicle .wanted-status{right:calc(env(safe-area-inset-right,0px) + 54 / 640 * var(--touch-safe-w))}
+.touch .game-ui.in-vehicle .wanted-status{--stars-right:calc(env(safe-area-inset-right,0px) + 54 / 640 * var(--touch-safe-w))}
+/* Mission timers share this row. Fit six stars between the timer's 12px
+   gutter and the horn, including the spacing after each glyph. */
+.touch .mission-timers:not([hidden]) ~ .wanted-status .wanted-stars{
+ font-size:clamp(14px,calc((var(--touch-cluster) - var(--stars-right)) / 6.6),25px);letter-spacing:.06em}
 /* The trip skip's icon is a button over the touch layer. */
 /* Flying, the instruments' one line hangs under the clock, money and bars, centred in the room between the pause and
  * camera buttons and the cluster. */
