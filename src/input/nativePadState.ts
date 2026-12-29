@@ -165,6 +165,7 @@ export function updateScriptPad(
  if(input.scriptDown('MenuDown'))pad.dpadDown=255;
  if(input.scriptDown('MenuLeft'))pad.dpadLeft=255;
  if(input.scriptDown('MenuRight'))pad.dpadRight=255;
+ if(pads.exportConfirmation&&input.scriptDown('ConfirmExport'))pad.cross=255;
  if(input.scriptDown('MenuSelect')||input.scriptDown('CasinoSelect'))pad.cross=255;
  // TRAINS accepts Cross or Android widget 42. Never inject the driver's accelerator key.
  if(controls==='driving'&&input.scriptDown('TrainNextStation'))pad.cross=255;

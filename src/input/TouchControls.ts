@@ -108,25 +108,25 @@ export function portLayoutFile(width:number,height:number,tablet:boolean):PortLa
 /** A tablet by the browser's measure of the screen: its short side 600 CSS pixels or more, Android's own line for one
  * (smallest width 600dp). Every iPad is wider than that and every phone narrower. */
 export const isTabletScreen=(screen:{width:number;height:number}|undefined=globalThis.screen)=>!!screen&&Math.min(screen.width,screen.height)>=600;
-type PortWidget='VEHICLE_SHOOT_LEFT'|'VEHICLE_SHOOT_RIGHT'|'TARGETING_AND_ATTACK'|'VC_SHOOT'|'ENTER_CAR'|'BUTTON_SPRINT_AND_SWIM'|'SKIP_CUTSCENE'|'ACCELERATE'|'BRAKE'|'HANDBRAKE_AND_AIR_SHOOT'|'CAR_SHOOT'|'HORN'|'HYDRAULICS'|'VEHICLE_STEER_LEFT'|'VEHICLE_STEER_RIGHT'|'PED_MOVE'|'POSITIVE'|'NEGATIVE'|'STORE_ACCEPT'|'STORE_CANCEL'|'RHYTHM_UP'|'RHYTHM_DOWN'|'RHYTHM_LEFT'|'RHYTHM_RIGHT';
+type PortWidget='VEHICLE_SHOOT_LEFT'|'VEHICLE_SHOOT_RIGHT'|'TARGETING_AND_ATTACK'|'VC_SHOOT'|'ENTER_CAR'|'BUTTON_SPRINT_AND_SWIM'|'MISSION_START'|'SKIP_CUTSCENE'|'ACCELERATE'|'BRAKE'|'HANDBRAKE_AND_AIR_SHOOT'|'CAR_SHOOT'|'HORN'|'HYDRAULICS'|'VEHICLE_STEER_LEFT'|'VEHICLE_STEER_RIGHT'|'PED_MOVE'|'POSITIVE'|'NEGATIVE'|'STORE_ACCEPT'|'STORE_CANCEL'|'RHYTHM_UP'|'RHYTHM_DOWN'|'RHYTHM_LEFT'|'RHYTHM_RIGHT';
 /** The widgets the touch buttons stand at, from each file: a widget's centre on the port's 640×448 screen, which the
  * touch layer lays over the safe area, and its size (PED_MOVE, where a thumb takes the stick, is a region: its right
  * edge and its top). */
 const PORT_WIDGETS:Readonly<Record<PortLayoutFile,Readonly<Record<PortWidget,PortPlace>>>>={
- TouchDefaultPhoneWidescreen:{VEHICLE_SHOOT_LEFT:[42,310,'medium'],VEHICLE_SHOOT_RIGHT:[97,310,'medium'],TARGETING_AND_ATTACK:[607,310,'medium'],VC_SHOOT:[553,310,'medium'],ENTER_CAR:[607,246,'medium'],BUTTON_SPRINT_AND_SWIM:[603,381,'large'],SKIP_CUTSCENE:[611,34,'medium'],
+ TouchDefaultPhoneWidescreen:{MISSION_START:[31,170,'medium'],VEHICLE_SHOOT_LEFT:[42,310,'medium'],VEHICLE_SHOOT_RIGHT:[97,310,'medium'],TARGETING_AND_ATTACK:[607,310,'medium'],VC_SHOOT:[553,310,'medium'],ENTER_CAR:[607,246,'medium'],BUTTON_SPRINT_AND_SWIM:[603,381,'large'],SKIP_CUTSCENE:[611,34,'medium'],
   ACCELERATE:[602,380,'large'],BRAKE:[541,381,'large'],HANDBRAKE_AND_AIR_SHOOT:[607,310,'medium'],CAR_SHOOT:[554,310,'medium'],HORN:[614,191,'small'],HYDRAULICS:[554,245,'medium'],
   VEHICLE_STEER_LEFT:[36,380,'large'],VEHICLE_STEER_RIGHT:[99,381,'large'],PED_MOVE:[240,248,'medium'],POSITIVE:[390,424,'small'],NEGATIVE:[240,424,'small'],STORE_ACCEPT:[535,405,'large'],STORE_CANCEL:[600,405,'large'],
   RHYTHM_UP:[560,345,'medium'],RHYTHM_DOWN:[560,409,'medium'],RHYTHM_LEFT:[512,377,'medium'],RHYTHM_RIGHT:[607,377,'medium']},
- TouchDefaultPhone3x2:{VEHICLE_SHOOT_LEFT:[41,315,'large'],VEHICLE_SHOOT_RIGHT:[106,315,'large'],TARGETING_AND_ATTACK:[599,315,'large'],VC_SHOOT:[538,315,'large'],ENTER_CAR:[600,251,'large'],BUTTON_SPRINT_AND_SWIM:[598,383,'larger'],SKIP_CUTSCENE:[612,30,'medium'],
+ TouchDefaultPhone3x2:{MISSION_START:[32,181,'medium'],VEHICLE_SHOOT_LEFT:[41,315,'large'],VEHICLE_SHOOT_RIGHT:[106,315,'large'],TARGETING_AND_ATTACK:[599,315,'large'],VC_SHOOT:[538,315,'large'],ENTER_CAR:[600,251,'large'],BUTTON_SPRINT_AND_SWIM:[598,383,'larger'],SKIP_CUTSCENE:[612,30,'medium'],
   ACCELERATE:[598,383,'larger'],BRAKE:[529,383,'larger'],HANDBRAKE_AND_AIR_SHOOT:[601,315,'large'],CAR_SHOOT:[538,315,'large'],HORN:[606,139,'medium'],HYDRAULICS:[538,249,'large'],
   VEHICLE_STEER_LEFT:[41,383,'larger'],VEHICLE_STEER_RIGHT:[111,383,'larger'],PED_MOVE:[240,248,'medium'],POSITIVE:[390,424,'small'],NEGATIVE:[240,424,'small'],STORE_ACCEPT:[530,415,'large'],STORE_CANCEL:[600,415,'large'],
   RHYTHM_UP:[560,345,'medium'],RHYTHM_DOWN:[560,409,'medium'],RHYTHM_LEFT:[512,377,'medium'],RHYTHM_RIGHT:[607,377,'medium']},
- TouchDefaultTabletWidescreen:{VEHICLE_SHOOT_LEFT:[42,310,'medium'],VEHICLE_SHOOT_RIGHT:[97,310,'medium'],TARGETING_AND_ATTACK:[606,310,'medium'],VC_SHOOT:[554,310,'medium'],ENTER_CAR:[606,245,'medium'],BUTTON_SPRINT_AND_SWIM:[601,380,'large'],SKIP_CUTSCENE:[611,34,'medium'],
+ TouchDefaultTabletWidescreen:{MISSION_START:[33,170,'medium'],VEHICLE_SHOOT_LEFT:[42,310,'medium'],VEHICLE_SHOOT_RIGHT:[97,310,'medium'],TARGETING_AND_ATTACK:[606,310,'medium'],VC_SHOOT:[554,310,'medium'],ENTER_CAR:[606,245,'medium'],BUTTON_SPRINT_AND_SWIM:[601,380,'large'],SKIP_CUTSCENE:[611,34,'medium'],
   ACCELERATE:[601,380,'large'],BRAKE:[541,380,'large'],HANDBRAKE_AND_AIR_SHOOT:[606,310,'medium'],CAR_SHOOT:[554,310,'medium'],HORN:[613,185,'small'],HYDRAULICS:[554,245,'medium'],
   VEHICLE_STEER_LEFT:[38,380,'large'],VEHICLE_STEER_RIGHT:[99,380,'large'],PED_MOVE:[180,268,'medium'],POSITIVE:[390,424,'small'],NEGATIVE:[240,424,'small'],STORE_ACCEPT:[565,415,'small'],STORE_CANCEL:[605,415,'small'],
   RHYTHM_UP:[560,345,'medium'],RHYTHM_DOWN:[560,409,'medium'],RHYTHM_LEFT:[512,377,'medium'],RHYTHM_RIGHT:[607,377,'medium']},
  // An iPad's 4:3 has its rows lower and the attack inside the aim.
- TouchDefaultTablet4x3:{VEHICLE_SHOOT_LEFT:[42,335,'medium'],VEHICLE_SHOOT_RIGHT:[97,335,'medium'],TARGETING_AND_ATTACK:[552,335,'medium'],VC_SHOOT:[605,335,'medium'],ENTER_CAR:[605,284,'medium'],BUTTON_SPRINT_AND_SWIM:[601,389,'large'],SKIP_CUTSCENE:[611,27,'medium'],
+ TouchDefaultTablet4x3:{MISSION_START:[32,170,'medium'],VEHICLE_SHOOT_LEFT:[42,335,'medium'],VEHICLE_SHOOT_RIGHT:[97,335,'medium'],TARGETING_AND_ATTACK:[552,335,'medium'],VC_SHOOT:[605,335,'medium'],ENTER_CAR:[605,284,'medium'],BUTTON_SPRINT_AND_SWIM:[601,389,'large'],SKIP_CUTSCENE:[611,27,'medium'],
   ACCELERATE:[601,389,'large'],BRAKE:[539,389,'large'],HANDBRAKE_AND_AIR_SHOOT:[605,335,'medium'],CAR_SHOOT:[552,335,'medium'],HORN:[612,240,'small'],HYDRAULICS:[552,284,'medium'],
   VEHICLE_STEER_LEFT:[38,389,'large'],VEHICLE_STEER_RIGHT:[100,389,'large'],PED_MOVE:[210,268,'medium'],POSITIVE:[458,71,'small'],NEGATIVE:[412,71,'small'],STORE_ACCEPT:[547,415,'medium'],STORE_CANCEL:[600,415,'medium'],
   RHYTHM_UP:[560,350,'medium'],RHYTHM_DOWN:[560,404,'medium'],RHYTHM_LEFT:[512,377,'medium'],RHYTHM_RIGHT:[607,377,'medium']}};
@@ -141,7 +141,7 @@ const PORT_WIDGETS:Readonly<Record<PortLayoutFile,Readonly<Record<PortWidget,Por
 function portLayout(file:PortLayoutFile):Readonly<Record<LayoutGroup,Readonly<Record<string,PortPlace>>>>{
  const w=PORT_WIDGETS[file],[outer]=w.ENTER_CAR,[second,upper,size]=w.HYDRAULICS,lower=w.CAR_SHOOT[1],inner=2*second-outer;
  return {
-  foot:{fire:w.TARGETING_AND_ATTACK,aim:w.VC_SHOOT,enter:w.ENTER_CAR,sprint:w.BUTTON_SPRINT_AND_SWIM,jump:w.HYDRAULICS,crouch:[inner,upper,size],skip:w.SKIP_CUTSCENE},
+  foot:{fire:w.TARGETING_AND_ATTACK,aim:w.VC_SHOOT,enter:w.ENTER_CAR,sprint:w.BUTTON_SPRINT_AND_SWIM,jump:w.HYDRAULICS,crouch:[inner,upper,size],skip:w.SKIP_CUTSCENE,'export-confirm':w.MISSION_START},
   vehicle:{gas:w.ACCELERATE,reverse:w.BRAKE,jump:w.HANDBRAKE_AND_AIR_SHOOT,fire:w.CAR_SHOOT,enter:w.ENTER_CAR,sprint:w.HORN,radio:w.HYDRAULICS,crouch:[inner,upper,size],
    nitro:[inner,lower,size],'steer-left':w.VEHICLE_STEER_LEFT,'steer-right':w.VEHICLE_STEER_RIGHT,'look-left':w.VEHICLE_SHOOT_LEFT,'look-right':w.VEHICLE_SHOOT_RIGHT,'reply-yes':w.POSITIVE,'reply-no':w.NEGATIVE,'store-accept':w.STORE_ACCEPT,'store-cancel':w.STORE_CANCEL,
    'rhythm-up':w.RHYTHM_UP,'rhythm-down':w.RHYTHM_DOWN,'rhythm-left':w.RHYTHM_LEFT,'rhythm-right':w.RHYTHM_RIGHT},
@@ -151,7 +151,7 @@ export const PORT_LAYOUTS=Object.fromEntries((Object.keys(PORT_WIDGETS) as PortL
 export function fittedPad(file:PortLayoutFile,group:LayoutGroup|'store',width:number,height:number,scale:number){
  // Shop actions replace the driving pad. They must fit as a separate row.
  const slots=Object.entries(PORT_LAYOUTS[file][group==='store'?'vehicle':group])
-  .filter(([name])=>group==='store'?name.startsWith('store-'):!/^(reply-|store-|rhythm-|skip$)/.test(name))
+  .filter(([name])=>group==='store'?name.startsWith('store-'):!/^(reply-|store-|rhythm-|skip$|export-confirm$)/.test(name))
   .map(([name,[x,y,size]])=>({name,x,y,radius:PORT_SIZE[size]}));
  return fitTouchRows(slots,width,height,scale);
 }
@@ -236,6 +236,7 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Nitrous',code:'ControlLeft',className:'nitro',modes:['vehicle'],contextual:true,icon:'bolt',art:'hud_nitro'},
  // A cutscene, or a scripted scene in the widescreen bars: the cluster gives way to Skip (CCutsceneMgr's skip is Space or
  // Return just pressed), offered while the scene can be skipped.
+ {label:'Confirm export',code:'ConfirmExport',className:'export-confirm',modes:['cutscene'],contextual:true,onRelease:true,art:'mission_start'},
  {label:'Skip',code:'SceneSkip',className:'skip',modes:['cutscene'],contextual:true},
  // The port's default steering: left and right arrows under the left thumb (A and D), in place of the stick.
  {label:'Steer left',code:'KeyA',className:'steer-left',modes:['vehicle'],icon:'left',art:'hud_left',steering:'arrows',driver:true,slide:true},

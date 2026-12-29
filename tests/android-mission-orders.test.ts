@@ -1616,3 +1616,43 @@ test.each([false,true])('ZERO4 separates Magnet from Cancel and retires its desk
  run(23634);expect(t.condition).toBe(touch);
  run(10869);expect(runtime.game.help.message).toBe(touch?'':'Z4_H22');
 });
+
+test.each(['touch','restore','desktop','modified'])('Easter Basin export confirmation, %s MAIN',mode=>{
+ const enableCraneControls=vi.fn(),fade=vi.fn();
+ const {runtime}=ScmRuntime.load(file,{enableCraneControls,fade});
+ runtime.touchControls=mode!=='desktop';
+ const bytes=runtime.scriptSpace;
+ if(mode==='modified')bytes[135357]^=1;
+ const t=mode==='restore'?runtime.replaceMainThreads([{id:95,ip:120935}])[0]:runtime.start(120447).thread;
+ const {pads}=runtime.game,android=mode==='touch'||mode==='restore';
+ // Pause after the real stage-2 checks and after DO_FADE. No need to
+ // construct a complete vehicle delivery or touch the reward code here.
+ bytes.set([1,0,4,0],124093);bytes.set([1,0,4,0],124118);
+ const stage=()=>t.locals.getInt32(16*4,true);
+ const poll=(ms:number,cross:boolean)=>{
+  pads.pads[0].cross=cross?255:0;
+  t.locals.setInt32(32*4,ms,true);
+  t.ip=123983;t.run(ms);
+  return stage();
+ };
+ t.locals.setInt32(16*4,1,true);
+ t.ip=123945;t.run(0);
+ expect(stage()).toBe(2);
+ if(!android){
+  expect(enableCraneControls).not.toHaveBeenCalled();
+  expect(pads.exportConfirmation).toBe(false);
+  expect(poll(20,true)).toBe(3);
+  t.locals.setInt32(16*4,2,true);expect(poll(5001,false)).toBe(3);
+  return;
+ }
+ expect(enableCraneControls).toHaveBeenCalledWith(false,false,false);
+ expect(pads.exportConfirmation).toBe(true);
+ expect(poll(5000,true)).toBe(2);
+ expect(poll(5200,false)).toBe(2);
+ expect(poll(6700,true)).toBe(3);
+ // Stage 3 restores all three crane inputs before fading out.
+ t.ip=124111;t.run(6700);
+ expect(enableCraneControls.mock.calls).toEqual([[false,false,false],[true,true,true]]);
+ expect(pads.exportConfirmation).toBe(false);
+ expect(fade).toHaveBeenCalledWith(500,0,6700);
+});

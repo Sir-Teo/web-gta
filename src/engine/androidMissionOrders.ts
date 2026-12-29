@@ -257,6 +257,20 @@ function schoolVelocityChanged(t:ScmThread,i:ScmInstruction,handle:number,first:
 function offerCancel(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='cancel';}
 /** Touch-only changes to threads in MAIN. The entry can also be a saved instruction pointer. */
 export function androidMainOrders(space:Uint8Array,entry:number):MissionOrderRules|undefined{
+ // IMPEXPM, Android MAIN +136081…+136263. The crane is idle during
+ // delivery. The camera waits for both five seconds and widget 69's
+ // release, then restores the crane before the fade.
+ if(entry>=120447&&entry<135358&&fingerprint(space.subarray(120447,135358))===2171407566){
+  return new Map<number,Adjustment>([
+   [123945,(t,i)=>world(t,i,'enableCraneControls')(false,false,false)],
+   [124001,(_,i)=>{i.parameters[0].value=1;}],
+   [124013,t=>{if(t.host?.game)t.host.game.pads.exportConfirmation=true;}],
+   [124111,(t,i)=>{
+    world(t,i,'enableCraneControls')(true,true,true);
+    if(t.host?.game)t.host.game.pads.exportConfirmation=false;
+   }],
+  ]);
+ }
  // Android MOB_SF +195864 offers call 32 after passing Driving School.
  // Keep the existing school and one-shot checks, skipping only the
  // desktop prerequisite to have bought Verdant Meadows.

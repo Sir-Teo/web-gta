@@ -371,7 +371,7 @@ export class ScmRuntime {
    if(this.game.failCurrentMission)this.game.failCurrentMission--;
    this.game.introRectangles.beginFrame(this.game.introText.useTextCommands);
    this.game.introText.beginFrame();
-   this.game.pads.sideMission=undefined;this.game.pads.loadLoot=false;this.game.pads.craneEntry=false;this.game.pads.stinger=false;
+   this.game.pads.sideMission=undefined;this.game.pads.loadLoot=false;this.game.pads.craneEntry=false;this.game.pads.stinger=false;this.game.pads.exportConfirmation=false;
    // The audio engine's service of the last frame: a sample asked for is in, a playing one may have run out. A
    // line played last frame is first sized from the subtitle that frame left up.
    const world=this.world;

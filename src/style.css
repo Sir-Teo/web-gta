@@ -428,6 +428,8 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
  --anchor-y:calc(var(--y,0) / 448 * var(--touch-safe-h) - var(--d) / 2);
  left:calc(env(safe-area-inset-left,0px) + var(--pad-x,var(--anchor-x)));
  top:calc(env(safe-area-inset-top,0px) + var(--pad-y,var(--anchor-y)))}
+/* Widget 69 shares the left edge with Pause. Keep both hit targets clear. */
+.touch-buttons .export-confirm{top:max(calc(env(safe-area-inset-top,0px) + var(--anchor-y)),calc(var(--touch-radar-top) + var(--touch-radar) + 60px))}
 .touch-buttons :is(.reply-yes,.reply-no){--cx:calc(var(--x,0) / 640 * var(--touch-safe-w))}
 .touch-button{pointer-events:auto;touch-action:none;width:var(--touch-b);height:var(--touch-b);border-radius:50%;border:2px solid #ffffff6e;background:#00000052;color:#fffffff0;font:600 clamp(10px,3vmin,12px)/1 system-ui,sans-serif;text-shadow:0 1px 2px #000;padding:0;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
 .touch-button>svg{width:56%;height:56%;fill:currentColor;filter:drop-shadow(0 1px 1px #000a)}

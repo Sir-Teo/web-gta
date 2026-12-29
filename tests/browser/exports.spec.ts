@@ -1,10 +1,10 @@
 import {test,expect} from '@playwright/test';
 import {play,saveAtDisc} from './angelPine';
-import {startExports} from './easterBasin';
+import {startExports,confirmExport} from './easterBasin';
 test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
 
 test('Easter Basin export lists pay for deliveries and unlock imports',async({page},info)=>{
- test.setTimeout(400000);
+ test.setTimeout(720000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await startExports(page);
  const read=()=>page.evaluate(()=>{
@@ -35,18 +35,9 @@ test('Easter Basin export lists pay for deliveries and unlock imports',async({pa
    return w.getCarModelValue(model);
   },model);
   expect(value).toBe(prices[index]*1000);
-  let skippedScene=false;
   const reward=value*(model===405 ? 0.75 : 1)+(n%10===0?[50000,100000,200000][n/10-1]:0);
-  await expect.poll(async()=>{
-   const s=await read();
-
-   if(s.state===2&&!skippedScene){
-    skippedScene=true;
-    if([402,468,534,521,587].includes(model))await page.screenshot({path:info.outputPath(model+'.png')});
-    await page.keyboard.press('ShiftLeft',{delay:125});
-   }
-   return s.money>money||s.failed.length>0||s.faults.length>0;
-  },{timeout:16500,intervals:[180]}).toBe(true);
+  await confirmExport(page,info,model);
+  await expect.poll(read,{timeout:20000}).toMatchObject({money:money+reward});
   money+=reward;
   inventory.push(model);
   if(n%5===0)inventory.push(specials[n/5-1]);

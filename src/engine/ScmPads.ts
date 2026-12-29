@@ -29,6 +29,8 @@ export class ScmPads {
  loadLoot=false;
  /** Puncture Wounds polls the drop-strip widget while the car is ready. */
  stinger=false;
+ /** Widget 69 confirms an export at the container ship. */
+ exportConfirmation=false;
  /** Android widget 167 is touched even when the thumb is inside the stick dead zone. */
  moveTouched=false;
  readonly pads:ScmPadState[]=[emptyPadState(),emptyPadState()];

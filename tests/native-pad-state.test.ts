@@ -135,3 +135,12 @@ test('the Stinger release presses Circle only for a driving pad polling the widg
   expect(pads.pads[0]).toMatchObject({leftShoulder1:0,circle:mode==='driving'&&offered?255:0});
  }
 });
+
+test('confirming an export sends one script Cross only at the unloading camera',()=>{
+ const pads=new ScmPads();
+ for(const mode of ['driving','thirdPerson'] as const)for(const offered of [true,false]){
+  pads.exportConfirmation=offered;
+  updateScriptPad(pads,{scriptDown:code=>code==='ConfirmExport',scriptMouseMovement:{x:0,y:0},tilt:undefined,stick:undefined,bicycleLean:0},mode,false,false,false);
+  expect(pads.pads[0]).toMatchObject({triangle:0,cross:offered?255:0});
+ }
+});

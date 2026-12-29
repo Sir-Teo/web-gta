@@ -1,8 +1,8 @@
 import {expect,test} from '@playwright/test';
-import {startExports} from './easterBasin';
+import {startExports,confirmExport} from './easterBasin';
 
 test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
-test('the ship waits until a mission passenger leaves before accepting an unattended export',async({page})=>{
+test('the ship waits until a mission passenger leaves before accepting an unattended export',async({page},info)=>{
  test.setTimeout(90000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await startExports(page);
@@ -37,6 +37,7 @@ test('the ship waits until a mission passenger leaves before accepting an unatte
    w.getRandomCarOfTypeInAngledAreaNoSave(-1581,49,-1574,49,7,402)];
  },car.passenger);
  expect(released).toEqual([car.id,car.id,car.id]);
+ await confirmExport(page,info,402);
  await expect.poll(read,{timeout:16000}).toMatchObject({count:1,money:36000,control:true,passenger:true,exists:false,failed:[],skips:[],faults:[]});
  expect(errors).toEqual([]);
 });
