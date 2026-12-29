@@ -118,6 +118,38 @@ test.each([false,true])('Intensive Care keeps the desktop hospital skip out of t
  expect(t.offersSceneSkip).toBe(false);
 });
 
+test.each([false,true])('FINALEC offers Skip from the first credits camera on touch and the later camera on desktop (touch %s)',touch=>{
+ let pressed=false;
+ const {t,runtime}=fixture(112,{fade(){},isFading:()=>true,isCutsceneSkipButtonBeingPressed:()=>pressed},touch);
+ t.ip=t.base+41695;
+ expect(t.run(100)).toBe('waiting');
+ expect(t.ip-t.base).toBe(41797);
+ expect(runtime.game.credits.going).toBe(true);
+ expect(runtime.offersSceneSkip).toBe(touch);
+ if(!touch){
+  t.ip=t.base+52433;
+  expect(t.run(200)).toBe('waiting');
+  expect(t.ip-t.base).toBe(52531);
+ }
+ expect(t.sceneSkipIp).toBe(-56740);
+ // Let SKIP_CUTSCENE_END and STOP_CREDITS run through the fade wait.
+ pressed=true;
+ expect(t.run(300)).toBe('waiting');
+ expect(t.ip-t.base).toBe(56789);
+ expect(runtime.game.credits.going).toBe(false);
+ expect(runtime.offersSceneSkip).toBe(false);
+});
+
+test.each([false,true])('FINALEC re-enables the Johnson house before returning from the mobile pass routine (touch %s)',touch=>{
+ const switchEntryExit=vi.fn();
+ const {t}=fixture(112,{switchEntryExit},touch);
+ t.restoreMainStack([t.base+41793]); // Return to an existing WAIT.
+ t.ip=t.base+57523;
+ expect(t.run(0,2)).toBe('waiting');
+ expect(t.ip-t.base).toBe(41797);
+ expect(switchEntryExit.mock.calls).toEqual(touch?[['CARLS',true]]:[]);
+});
+
 test('mobile widget, shop and log operands end at the next opcode in streamed scripts',()=>{
  const mobile=androidCommands({}),integer=[4,1];
  const bytes=new Uint8Array([
