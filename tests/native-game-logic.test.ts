@@ -1,3 +1,7 @@
+import {readFileSync} from 'node:fs';
+import {ScmRuntime} from '../src/engine/ScmRuntime';
+import {ScmThread,type ScmWorldCommands} from '../src/engine/ScmThread';
+import {captureCampaign,restoreCampaign} from '../src/simulation/campaignCheckpoint';
 import {expect,test} from 'vitest';
 import {GAMELOGIC_STATE_BUSTED,GAMELOGIC_STATE_PLAYING,GAMELOGIC_STATE_WASTED,isForbiddenTerritory,NativeGameLogic,passTime,shouldCheckForbiddenTerritory,type GameLogicWorld} from '../src/simulation/nativeGameLogic';
 import {LEVEL_COUNTRYSIDE,NativeRestart} from '../src/simulation/nativeRestart';
@@ -172,4 +176,58 @@ test('an arrest already in progress keeps one penalty and one restart if death f
  expect(f.named('wasted')).toEqual([]);
  expect(f.named('punish')).toEqual([['punish',100]]);
  expect(f.named('resurrect')).toEqual([['resurrect',[40,50,60],180]]);
+});
+
+function partnerCampaign(){
+ const f=fixture(),world={
+  switchArrestPenalties:(apply:boolean)=>{f.logic.penaltyForArrestApplies=apply;},
+  switchDeathPenalties:(apply:boolean)=>{f.logic.penaltyForDeathApplies=apply;},
+ } as ScmWorldCommands;
+ const {runtime:r,header}=ScmRuntime.load(new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm')),world);
+ r.game.zones.load(['TEST']);r.start(header.entry).thread.name='MAIN';
+ const restart=r.game.restart;
+ restart.load({police:f.logic.restart.police,hospitals:f.logic.restart.hospitals});
+ f.logic.restart=restart;
+ const run=(offset:number)=>{
+  const thread=new ScmThread(r.scriptSpace,header.entry+offset,0,undefined,{game:r.game,world,startScript(){}});
+  expect(()=>thread.run(0,3)).toThrow(/watchdog/);
+ };
+ return {...f,r,restart,run};
+}
+
+for(const arrest of [false,true])test('saving keeps '+(arrest?'Barbara’s arrest':'Katie’s hospital')+' protection and nearby restart',()=>{
+ const source=partnerCampaign();
+ source.run(arrest?88700:88823); // MAIN sets the extra point, penalty and award bit.
+ const {position,heading,radius}=arrest?source.restart.extraPolice:source.restart.extraHospital;
+ expect(radius).toBe(1500);
+ const f=partnerCampaign();
+ restoreCampaign(f.r,JSON.parse(JSON.stringify(captureCampaign(source.r,100,true))),1000);
+ expect(f.logic.penaltyForArrestApplies).toBe(!arrest);
+ expect(f.logic.penaltyForDeathApplies).toBe(arrest);
+ expect((arrest?f.restart.extraHospital:f.restart.extraPolice).radius).toBe(0);
+ f.state.arrested=arrest;f.state.dead=!arrest;f.state.wanted=4;
+ f.world.playerPosition=()=>[position[0]+1499,position[1],position[2]];
+ f.step(0,0);f.step(4000,2000);f.state.fading=false;f.step(5000,4900);
+ expect(f.named('punish')).toEqual([]);
+ expect(f.named('resurrect')).toEqual([['resurrect',position,heading]]);
+});
+
+test('a campaign after both breakups removes the prior exemptions and alternate restart locations',()=>{
+ const f=partnerCampaign(),source=partnerCampaign();
+ for(const slot of [f,source]){slot.run(88700);slot.run(88823);}
+ source.run(89343);source.run(89388);
+ restoreCampaign(f.r,captureCampaign(source.r,100,true)!,1000);
+ expect([f.logic.penaltyForDeathApplies,f.logic.penaltyForArrestApplies]).toEqual([true,true]);
+ expect([f.restart.extraHospital.radius,f.restart.extraPolice.radius]).toEqual([0,0]);
+});
+
+test('both rewards survive together while distant restarts still use the regular tables',()=>{
+ const source=partnerCampaign();source.run(88700);source.run(88823);
+ const f=partnerCampaign();
+ restoreCampaign(f.r,captureCampaign(source.r,100,true)!,1000);
+ expect([f.logic.penaltyForDeathApplies,f.logic.penaltyForArrestApplies]).toEqual([false,false]);
+ expect([f.restart.extraHospital,f.restart.extraPolice]).toEqual([source.restart.extraHospital,source.restart.extraPolice]);
+ const fallback={position:[0,0,0] as [number,number,number],heading:0};
+ expect(f.restart.findClosestHospitalRestartPoint([0,0,0],0,countryside,fallback).position).toEqual([10,20,30]);
+ expect(f.restart.findClosestPoliceRestartPoint([0,0,0],0,countryside,fallback).position).toEqual([40,50,60]);
 });

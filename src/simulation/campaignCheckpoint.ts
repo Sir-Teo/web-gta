@@ -190,6 +190,23 @@ export function captureCampaign(runtime:ScmRuntime,now:number,scripted:boolean,g
  prepareCampaignRadar(data);
  return data;
 }
+// Android CGameLogic::Save (0x56c1f8) and CRestart::Save (0x56c984) keep
+// both penalties and extra locations. MAIN controls each pair with one
+// award bit. Restoring that bit alone prevents the script granting it again.
+function restorePartnerRewards(runtime:ScmRuntime,g:DataView){
+ const flags=g.getUint32(1624,true),barbara=!!(flags&(1<<23)),katie=!!(flags&(1<<24));
+ const {restart}=runtime.game;
+ if(barbara||restart.extraPolice.radius){
+  // MAIN +88700 / Android +95035
+  restart.setExtraPoliceStationRestartPoint([-1379.8427734375,2635.739501953125,54.43149948120117],barbara?1500:0,170.61940002441406);
+  runtime.world?.switchArrestPenalties?.(!barbara);
+ }
+ if(katie||restart.extraHospital.radius){
+  // MAIN +88823 / Android +95158
+  restart.setExtraHospitalRestartPoint([-2570.5107421875,1139.58154296875,54.854698181152344],katie?1500:0,160);
+  runtime.world?.switchDeathPenalties?.(!katie);
+ }
+}
 export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:number,entryExits?:EntryExitManager,vehicles?:ScmVehiclePool<unknown>){
  const data=structuredClone(saved),{globals,locals,restoreEntrances,restoreObjects,restoreVehicles,restoreParked}=validate(runtime,data,true,entryExits,vehicles),game=runtime.game;
  const threads=runtime.replaceMainThreads(data.threads);
@@ -276,6 +293,7 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
   if(g.getInt32(1519*4,true)===1)setGangWeapons(1,24,29,4);
   else if(g.getInt32(453*4,true)===3)setGangWeapons(1,22,32,0);
  }
+ restorePartnerRewards(runtime,g);
  restoreEntrances?.();
  runtime.world?.setGangWarsActive?.(data.gangWars);
 }
