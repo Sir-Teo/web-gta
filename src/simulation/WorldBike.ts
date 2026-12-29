@@ -409,13 +409,16 @@ export class WorldBike extends DrivableVehicle {
   * the rider leans. */
  riderLean=0;
  private riderForward=0;
- private setRiderForward(value:number){
+ private riderMassZ:number;
+ private setRiderForward(value:number,height=this.riderMassZ){
   const lean=Math.abs(value)<.0001?0:Math.fround(value);
-  if(lean===this.riderForward)return;
+  if(lean===this.riderForward&&height===this.riderMassZ)return;
+  const wake=lean!==this.riderForward;
+  this.riderMassZ=height;
   this.riderForward=lean;
   const h=this.assets.handling.values;
   const offset=bicycleMassShift(this.assets.bike,lean);
-  this.body.setAdditionalMassProperties(...vehicleMassProperties(h,offset),true);
+  this.body.setAdditionalMassProperties(...vehicleMassProperties({...h,centerOfMassZ:height},offset),wake);
   this.body.recomputeMassPropertiesFromColliders();
  }
  /** The quad's CAutomobile::m_fRawSteerAngle (right positive) and m_GasPedal, kept between frames for the smoothing
@@ -531,6 +534,10 @@ export class WorldBike extends DrivableVehicle {
    // contact friction is only drag. The BMX support spheres are fixed to the body and slide, and against the
    // ground's own friction they cost a hundred-kilo BMX about as much as its full pedalling.
    {friction:0,restitution:.05,frictionCombineRule:RAPIER.CoefficientCombineRule.Min});this.body=this.physical.body;this.car={body:this.body,root:this.root,setColors:colors=>this.paint?.setColors(colors)};
+  // CBike starts at +0.1 (Android 0x6b520c). A player seated before
+  // the first physics step keeps this height, including in Bike School.
+  this.riderMassZ=assets.handling.values.centerOfMassZ;
+  if(this.motorbike&&!this.quad)this.setRiderForward(0,.1);
   this.wheelSupports=bikeWheelSupports(assets.model,assets.wheelFrames,assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
   const {suspensionUpperLimit,suspensionLowerLimit}=assets.handling.values;
   this.suspensionTravel=Math.fround(Math.fround(suspensionUpperLimit)-Math.fround(suspensionLowerLimit));
@@ -827,6 +834,9 @@ export class WorldBike extends DrivableVehicle {
   // ProcessDelayedExplosion, which CBike::ProcessControl runs too, whether or not the body is in the world: a blast's
   // victim carried out of range still goes up on time.
   if(stepBombTimer(this,dt*50))this.blowUp(this.bombDetonatedByPlayer);
+  // A scripted CREATE_CAR can warp the rider in before the first WAIT.
+  // Its asynchronous road placement is not a parked physics frame.
+  const placing=this.missionCar&&!!this.settleSpawnGround;
   const awaitingGround=this.settleSpawnGround?.()===false;
   let at=this.body.translation();
   const focus=this.sim.worldFocus??this.sim.player.position;
@@ -851,6 +861,12 @@ export class WorldBike extends DrivableVehicle {
   // forward lean with the same time step and gain as horizontal steering.
   if(!this.quad&&active&&!frozen&&!recorded&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
    this.setRiderForward(rawSteerTowards(this.riderForward,input.leanForward??0,dt));
+  }else if(this.motorbike&&!this.quad&&active&&!frozen&&!recorded&&!placing&&(!this.occupied||this.scriptDriven)){
+   // CBike::ProcessControl (0x6b6aa8, 0x6b6d54). An unattended
+   // motorcycle off its stand uses the bike row. AI riders and the
+   // stand use the vehicle row. Player lean only moves the COM fore/aft.
+   const vehicleHeight=hasDriver||this.autopilot||this.scriptDriven||this.onSideStand;
+   this.setRiderForward(0,vehicleHeight?this.assets.handling.values.centerOfMassZ:this.assets.bike.noPlayerCOMz);
   }else if(this.riderForward)this.setRiderForward(0);
   if(!active||frozen||!this.occupied||input.disabled)this.hopFront=this.hopRear=0;
   if(!active||frozen)this.quadDrive=undefined;

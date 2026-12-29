@@ -1,0 +1,76 @@
+import {readFileSync} from 'node:fs';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {Scene} from 'three';
+import {beforeAll,expect,onTestFinished,test} from 'vitest';
+import {readBikeHandling} from '../src/assets/bikeHandling';
+import {resolveBikeWheelFrames} from '../src/assets/bikeWheelFrames';
+import {FIXED_BIKE_HANDLING_IDS} from '../src/assets/fixedWorldBike';
+import {readHandling} from '../src/assets/handling';
+import {prepareHandling} from '../src/simulation/nativeHandling';
+import {Simulation} from '../src/simulation/Simulation';
+import {WorldBike} from '../src/simulation/WorldBike';
+import {aircraftAssets} from './impactAircraft';
+
+beforeAll(async()=>{await RAPIER.init();});
+const bikes=readBikeHandling(readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8')).supplements);
+
+async function parked(id=461){
+ const assets=await aircraftAssets(id),row=assets.handling,sim=new Simulation();
+ sim.placePlayerFeet(5,0,0);
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,1,10).setTranslation(0,-1,0));
+ const bike=new WorldBike(sim,new Scene(),{...assets,handling:prepareHandling(row,FIXED_BIKE_HANDLING_IDS[row.name]),
+  wheelFrames:resolveBikeWheelFrames(assets.model),bike:bikes.get(row.name)!},{x:0,y:.5,z:0});
+ onTestFinished(()=>{bike.dispose();sim.dispose();});
+ sim.world.step();
+ bike.body.sleep();
+ return {bike,sim};
+}
+
+test.each([448,461,462,463,468,521,522,523,581,586])('motorcycle %i retains its initial height when the player is seated immediately',async id=>{
+ const {bike}=await parked(id);
+ const h=bike.assets.handling.values;
+ expect(bike.body.localCom().y).toBeCloseTo(.1);
+ bike.finishEnter();
+ bike.beforeStep(1/60,{throttle:0,steer:0,brake:false,leanForward:1});
+ expect(bike.body.localCom().y).toBeCloseTo(.1);
+ expect(bike.body.localCom().z).toBeLessThan(-h.centerOfMassY);
+ bike.beforeStep(1/60,{throttle:0,steer:0,brake:false,disabled:true});
+ expect(bike.body.localCom().y).toBeCloseTo(.1);
+ expect(bike.body.localCom().z).toBeCloseTo(-h.centerOfMassY);
+ bike.scriptDriven=true;
+ bike.beforeStep(1/60);
+ expect(bike.body.localCom().y).toBeCloseTo(h.centerOfMassZ);
+});
+
+test.each([true,false])('a parked FCR-900 retains its previous height on entry (stand %s)',async stand=>{
+ const {bike}=await parked(521);
+ bike.onSideStand=stand;
+ bike.beforeStep(1/60);
+ expect(bike.body.isSleeping()).toBe(true);
+ const height=stand?-.09:.1;
+ expect(bike.body.localCom().y).toBeCloseTo(height);
+ bike.finishEnter();
+ bike.beforeStep(1/60,{throttle:0,steer:0,brake:false,leanForward:-1});
+ expect(bike.body.localCom().y).toBeCloseTo(height);
+ expect(bike.body.localCom().z).toBeGreaterThan(-bike.assets.handling.values.centerOfMassY);
+});
+
+test.each([471,481])('quad and pedal bike %i retain their own mass properties',async id=>{
+ const {bike}=await parked(id);
+ const height=bike.assets.handling.values.centerOfMassZ;
+ expect(bike.body.localCom().y).toBeCloseTo(height);
+ bike.finishEnter();
+ bike.beforeStep(1/60,{throttle:0,steer:0,brake:false,leanForward:1});
+ expect(bike.body.localCom().y).toBeCloseTo(height);
+});
+
+test.each([true,false])('script placement preserves the launch height until control starts (immediate warp %s)',async warp=>{
+ const {bike}=await parked(521);
+ bike.missionCar=true;
+ bike.settleSpawnGround=()=>{bike.settleSpawnGround=undefined;return true;};
+ bike.beforeStep(1/60);
+ expect(bike.body.localCom().y).toBeCloseTo(.1);
+ if(warp)bike.finishEnter();
+ bike.beforeStep(1/60);
+ expect(bike.body.localCom().y).toBeCloseTo(warp?.1:-.09);
+});
