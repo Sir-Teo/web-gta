@@ -1,5 +1,5 @@
 import {describe,expect,test} from 'vitest';
-import {WALK_ROUND_PAD,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,type CarFootprint} from '../src/ped/nativeWalkRoundCar';
+import {WALK_ROUND_PAD,crossesObject,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,type CarFootprint} from '../src/ped/nativeWalkRoundCar';
 
 /** A car at the origin facing +x: 2.5 half length, 1 half width. */
 const car:CarFootprint={center:{x:0,z:0},forward:{x:1,z:0},halfLength:2.5,halfWidth:1};
@@ -104,4 +104,12 @@ test('the door route takes the first test that leaves a way round, and goes roun
  expect(left.every(p=>p.x<0)).toBe(true);
  expect(stepCarDoorRoute(from,door,car,undefined,[all,noRight])!.points).toEqual(left);
  expect(stepCarDoorRoute(from,door,car,undefined,[all,all])!.points).toEqual(right);
+});
+
+test('object anticipation clips the intended leg against the rotated, padded box',()=>{
+ const box={center:{x:0,z:0},forward:{x:0,z:1},halfLength:2,halfWidth:.65};
+ const from={x:-4,z:2.3};
+ expect(crossesObject(from,{x:-.5,z:2.3},box)).toBe(false);
+ expect(crossesObject(from,{x:-.49,z:2.3},box)).toBe(true);
+ expect(crossesObject({x:-4,z:2.36},{x:4,z:2.36},box)).toBe(false);
 });

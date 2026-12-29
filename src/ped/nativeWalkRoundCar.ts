@@ -18,7 +18,7 @@ const local=(box:BoxFootprint,p:V2)=>{
 const world=(box:BoxFootprint,u:number,v:number):V2=>({x:box.center.x+box.forward.x*u-box.forward.z*v,z:box.center.z+box.forward.z*u+box.forward.x*v});
 
 /** Whether the segment a-b passes through the box's inside (half extents L and W, in the box's own axes). */
-function segmentCrosses(a:{u:number;v:number},b:{u:number;v:number},L:number,W:number){
+function segmentCrosses(a:{u:number;v:number},b:{u:number;v:number},L:number,W:number,minDistance=0,dy=0){
  let t0=0,t1=1;
  const du=b.u-a.u,dv=b.v-a.v;
  for(const [p,d,h] of [[a.u,du,L],[a.v,dv,W]] as const){
@@ -26,7 +26,12 @@ function segmentCrosses(a:{u:number;v:number},b:{u:number;v:number},L:number,W:n
   let ta=(-h-p)/d,tb=(h-p)/d;if(ta>tb)[ta,tb]=[tb,ta];
   t0=Math.max(t0,ta);t1=Math.min(t1,tb);if(t0>=t1)return false;
  }
- return true;
+ return !minDistance||Math.fround((t1-t0)*Math.hypot(du,dv,dy))>minDistance;
+}
+
+/** CObjectPotentialCollisionScanner discards glancing paths crossing at most half a unit of the padded box. */
+export function crossesObject(from:V2,to:V2,box:BoxFootprint,dy=0){
+ return segmentCrosses(local(box,from),local(box,to),box.halfLength+.35,box.halfWidth+.35,.5,dy);
 }
 
 /** How far inside the padded box still counts as on its edge, so a ped that has just reached a corner, or stands on a

@@ -11350,7 +11350,7 @@ async function boot() {
            const kind=scriptGroundSurfaceKind(collider);
            return kind==='building'||kind==='object'||(kind===undefined||kind==='unknown')&&(collider.parent()?.isFixed()??true);
           };
-          pedestrians.scriptObjectWalkRoundFootprint=(handle,originY)=>scriptObjectViews?.walkRoundFootprint(handle,originY);
+          pedestrians.scriptObjectWalkRoundFootprint=(handle,originY,potential)=>scriptObjectViews?.walkRoundFootprint(handle,originY,potential);
           pedestrians.playerArrestVehicle=()=>{
            const ride=playerRide();
            return isScriptCar(ride)&&ride.playersVehicle?ride:undefined;

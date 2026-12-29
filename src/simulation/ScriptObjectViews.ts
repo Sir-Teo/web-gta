@@ -407,11 +407,15 @@ export class ScriptObjectViews{
    }};
  }
  /** The current collision footprint of a solid script object met by a pedestrian. */
- walkRoundFootprint(collider:number,originY:number){
+ walkRoundFootprint(collider:number,originY:number,potential=false){
   const owner=this.objectForCollider(collider);
   if(owner===undefined)return undefined;
   const view=this.views.get(owner),body=view?.physical?.body;
   if(view?.collision!=='solid'||!view.col||!body?.isEnabled())return undefined;
+  if(potential){
+   const {min,max}=view.col.bounds;
+   if(min.some((v,i)=>max[i]-v<.01))return undefined;
+  }
   const box=objectWalkRoundFootprint(view.col,body.translation(),body.rotation(),originY);
   return box?{box,body:body.handle}:undefined;
  }

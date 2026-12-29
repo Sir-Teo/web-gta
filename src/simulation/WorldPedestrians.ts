@@ -71,7 +71,7 @@ import {GUN_FLASH_START,gunFlashAlpha,stepGunFlash} from '../weapons/nativeGunFl
 import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd,shotgunPelletCount,shotgunPelletFrame,shotgunPelletOffset,SHOTGUN_TYPES} from './npcGun';
 import type {DamageKind,ShotCreator} from '../weapons/WeaponSystem';
 import type {PedShotPose} from '../weapons/nativeGunshell';
-import {WALK_ROUND_PAD,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
+import {WALK_ROUND_PAD,crossesObject,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
 import {walkRoundObjectPoseChanged} from '../ped/nativeWalkRoundObject';
 import {WalkRoundBuildingRoute,buildingCollisionFacing,type V3 as NativeV3} from '../ped/nativeWalkRoundBuilding';
 import {followersToRemove} from '../ped/nativePedGroup';
@@ -620,6 +620,7 @@ export interface Pedestrian {
  walkRound?:WalkRound;
  /** Temporary CTaskComplexWalkRoundObject, while the original go-to order is suspended. */
  walkRoundObject?:WalkRoundObject;
+ nextObjectScan?:number;
  /** Something held up the last walked step: the next one records what it touches. */
  impeded?:boolean;
  /** CTaskComplexSmartFleeEntity from the player (or `from`, another ped): the safe distance and the seconds to the next
@@ -1098,7 +1099,7 @@ export class WorldPedestrians {
   /** Script objects can have kinematic bodies and still obstruct a walk through an interior. */
   isScriptObjectCollider?:(handle:number)=>boolean;
   wanderSightObstacle?:(collider:RAPIER.Collider)=>boolean;
-  scriptObjectWalkRoundFootprint?:(handle:number,originY:number)=>{box:BoxFootprint;body:number}|undefined;
+  scriptObjectWalkRoundFootprint?:(handle:number,originY:number,potential:boolean)=>{box:BoxFootprint;body:number}|undefined;
   resolveScriptArrestRider?:(handle:number)=>ScriptArrestRider|undefined;
   /** CJ's reciprocal PartnerChat task, if he is currently chatting with this ped. */
   playerChat?:(ped:Pedestrian)=>PartnerChatState|undefined;
@@ -7142,18 +7143,43 @@ export class WorldPedestrians {
   if(o?.kind==='enterCar'&&o.approach)return {...o.approach,kill:false};
   return undefined;
  }
+ /** CObjectPotentialCollisionScanner (Android 0x5abd04) tests the path from just above the feet
+  * to the go-to target against the actual collision geometry as well as the projected box. */
+ private scanWalkRoundObject(p:Pedestrian,order:PointOrder,speed:number){
+  if(p.air||this.clock<(p.nextObjectScan??0))return;
+  p.nextObjectScan=this.clock+.5;
+  const feet=p.actor.player.position,target=order.kind==='goToPoint'?order:order.points[order.at];
+  if(!target)return;
+  const origin=feet.y+PED_ORIGIN_HEIGHT,y=origin-.75;
+  const dx=target.x-feet.x,dz=target.z-feet.z,dy=(target.y!==undefined&&target.y>MAP_Z_LOW_LIMIT?target.y:origin)-y;
+  const distance=Math.hypot(dx,dy,dz);
+  if(distance<.5)return;
+  const ray=new RAPIER.Ray({x:feet.x,y,z:feet.z},{x:dx/distance,y:dy/distance,z:dz/distance});
+  const hit=this.sim.world.castRay(ray,Math.min(distance,7.5),true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+   undefined,this.sim.playerCollider,p.body,c=>!p.ignoredColliders?.has(c.handle)&&!!this.isScriptObjectCollider?.(c.handle));
+  if(hit)this.startWalkRoundObject(p,order,hit.collider.handle,speed,true);
+ }
  /** CEventObjectCollision on a live ped's go-to task. The iOS task (0x1003efc0c) plots a point route around
   * the obstructing entity, then resumes the original go-to. Check the same legs with the browser capsule. */
- private startWalkRoundObject(p:Pedestrian,order:PointOrder,collider:number,speed:number){
+ private startWalkRoundObject(p:Pedestrian,order:PointOrder,collider:number,speed:number,potential=false){
   const feet=p.actor.player.position,target=order.kind==='goToPoint'?order:order.points[order.at];
   if(!target)return false;
-  const obstacle=this.scriptObjectWalkRoundFootprint?.(collider,feet.y+PED_ORIGIN_HEIGHT);
+  const obstacle=this.scriptObjectWalkRoundFootprint?.(collider,feet.y+PED_ORIGIN_HEIGHT,potential);
   if(!obstacle)return false;
   const body=this.sim.world.getRigidBody(obstacle.body);
   if(!body)return false;
-  // CEventObjectCollision (Android 0x4eec84) reports the solid contact
-  // even if the escort cannot find a clear route around the object.
-  this.noteEvent(p,EVENT.objectCollision);
+  if(potential){
+   const pos=body.translation(),origin=feet.y+PED_ORIGIN_HEIGHT;
+   const rise=target.y!==undefined&&target.y>MAP_Z_LOW_LIMIT?target.y-origin:0;
+   if((pos.x-feet.x)**2+(pos.y-origin)**2+(pos.z-feet.z)**2>=7.5**2||
+      !crossesObject(feet,target,obstacle.box,rise))return false;
+   this.noteEvent(p,EVENT.potentialWalkIntoObject);
+   if(this.decide(p,EVENT.potentialWalkIntoObject,RELATIONSHIP.neutral)!==TASK.walkRoundObject)return false;
+  }else{
+   // CEventObjectCollision (Android 0x4eec84) reports solid contact
+   // even if the escort cannot find a clear route around the object.
+   this.noteEvent(p,EVENT.objectCollision);
+  }
   const clearOfObstacle=(candidate:RAPIER.Collider)=>candidate.parent()?.handle!==obstacle.body&&candidate.solverGroups()!==PED_SOLVER_GROUPS;
   const blocked=(from:V2,to:V2)=>!!this.sim.world.castShape({x:from.x,y:feet.y+.96,z:from.z},INTERIOR_ROUTE_ROTATION,
    {x:to.x-from.x,y:0,z:to.z-from.z},INTERIOR_ROUTE_PROBE,0,1,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
@@ -11837,6 +11863,7 @@ export class WorldPedestrians {
      if(this.startWalkRoundObject(p,pointOrder,collider,requestedPace))break;
     }
    }
+   if(canWalkRoundObject&&!p.walkRoundObject)this.scanWalkRoundObject(p,pointOrder,requestedPace);
    let pushedPed=false;
    // GoToCarDoorAndStandStill sets bPushOtherPeds on the direct approach. Physical weights the walker four to one.
    // The kinematic bodies receive that share of the speed lost at an actual pedestrian contact.
