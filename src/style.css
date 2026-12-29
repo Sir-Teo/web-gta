@@ -488,6 +488,17 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 .touch-steering-choice{position:absolute;left:var(--touch-radar-left);top:calc(var(--touch-radar-top) + var(--touch-radar) + 60px);padding:10px;border-radius:12px;background:#0b110ce6;border:1px solid #ffffff40;text-align:center;pointer-events:auto;width:max-content;max-width:calc(var(--touch-safe-w) - 24px)}
 .touch-steering-choice[hidden]{display:none}.touch-steering-choice p{margin:0 0 8px;font:600 15px/1.3 system-ui,sans-serif;color:#ede8d3}
 .touch-steering-choice div{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}.touch-steering-choice .touch-button.small{height:42px;border-radius:21px;padding:0 12px;font-size:14px}
+/* On a short phone keep the first steering choice between Pause and
+   the drive-by or package throw controls, including their touch area. */
+@media (orientation:landscape) and (max-height:460px){
+ .touch-steering-choice:not([hidden]){display:flex;align-items:center;gap:8px;padding:2px 6px;top:calc(var(--touch-radar-top) + var(--touch-radar) + 56px)}
+ .touch-steering-choice p{width:86px;margin:0;font-size:13px;line-height:1.1;text-wrap:balance}
+}
+@media (orientation:landscape) and ((max-height:319px) or (max-width:475px)){
+ .touch-steering-choice:not([hidden]){flex-direction:column;gap:1px;left:calc(var(--touch-radar-left) + 102px);top:calc(var(--touch-radar-top) + var(--touch-radar) + 2px)}
+ .touch-steering-choice p{width:auto}
+ .touch-steering-choice .touch-button.small{padding-inline:9px}
+}
 @media (orientation:portrait){
  .touch-steering-choice{left:calc(env(safe-area-inset-left,0px) + var(--touch-safe-w) / 2);top:43%;transform:translate(-50%,-50%)}
 }

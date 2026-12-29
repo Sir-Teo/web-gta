@@ -576,3 +576,29 @@ test('only successive taps on the same Sprint or Swim button jump', async ({ pag
   expect(result).toEqual({pair:null,running:['press','held','pull',false],released:['held',null],
     transition:null,stroke:'press',hidden:null,pad:null});
 });
+
+test('the first steering choice leaves the drive-by buttons clear on small phones', async ({ page }) => {
+  for (const [width, height, buttonScale] of [[844,390,1], [568,320,1], [480,270,1.3], [375,320,1.3], [390,844,1]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(buttonScale => {
+      const { controls } = (window as any).touchOwnership;
+      controls.apply({ ...controls.settings, steeringChosen: false, buttonScale });
+      controls.setMode('vehicle');
+      controls.setPrompts(['VEHICLE_LOOKLEFT', 'VEHICLE_LOOKRIGHT']);
+      controls.setOffered(['enter', 'radio', 'nitro']);
+      controls.setVisible(true);
+    }, buttonScale);
+    const popup = page.getByRole('dialog', { name: 'Choose steering' });
+    await expect(popup).toBeVisible();
+    const blocked = await popup.evaluate(choice => {
+      const p = choice.getBoundingClientRect();
+      return [...document.querySelectorAll<HTMLElement>('.touch-controls .touch-button:not([hidden])')]
+        .filter(button => !choice.contains(button) && button.offsetWidth)
+        .filter(button => {
+          const b = button.getBoundingClientRect();
+          return b.left < p.right && b.right > p.left && b.top < p.bottom && b.bottom > p.top;
+        }).map(button => button.getAttribute('aria-label'));
+    });
+    expect(blocked, width + '×' + height).toEqual([]);
+  }
+});
