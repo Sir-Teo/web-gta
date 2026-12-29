@@ -7151,6 +7151,9 @@ export class WorldPedestrians {
   if(!obstacle)return false;
   const body=this.sim.world.getRigidBody(obstacle.body);
   if(!body)return false;
+  // CEventObjectCollision (Android 0x4eec84) reports the solid contact
+  // even if the escort cannot find a clear route around the object.
+  this.noteEvent(p,EVENT.objectCollision);
   const clearOfObstacle=(candidate:RAPIER.Collider)=>candidate.parent()?.handle!==obstacle.body&&candidate.solverGroups()!==PED_SOLVER_GROUPS;
   const blocked=(from:V2,to:V2)=>!!this.sim.world.castShape({x:from.x,y:feet.y+.96,z:from.z},INTERIOR_ROUTE_ROTATION,
    {x:to.x-from.x,y:0,z:to.z-from.z},INTERIOR_ROUTE_PROBE,0,1,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,

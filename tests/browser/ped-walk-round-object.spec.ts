@@ -37,6 +37,16 @@ for(const moving of [false,true])test(moving?'a scripted escort resumes its orig
   const world=(window as any).__game.missionForProfiling().runtime.world;
   world.setPedAreaVisible(ped,1);world.setCharHeading(ped,270);
   const order=moving?{kind:'goStraightToCoord',...goal,z:-100,speed:4,time:-1}:{kind:'goToCoordAnyMeans',...goal,speed:6,vehicle:-1};
+  if(moving){
+   // Sample 080E on script frames. The highest event clears after each
+   // frame, before a browser poll can reliably see the collision.
+   const program:number[]=[];
+   for(let i=1;i<=110;i++)program.push(1,0,4,0,0x0e,8,3,0,0,3,i,0);
+   const m=(window as any).__game.missionForProfiling();
+   const reader=m.runtime.start(0,[],{space:new Uint8Array([...program,0x4e,0]),mission:true}).thread;
+   reader.usesMissionCleanup=false;reader.locals.setInt32(0,ped,true);
+   (window as any).collisionReader=reader;
+  }
   world.givePedScriptedTask(ped,order,opcode);
  },{ped:handles.ped,goal,opcode,moving});
  if(moving){
@@ -54,6 +64,11 @@ for(const moving of [false,true])test(moving?'a scripted escort resumes its orig
    const mission=(window as any).__game.missionForProfiling(),entity=mission.peds.entity(ped);
    return entity?.walkRoundObject?.pauseUntil!==undefined&&entity.order===entity.walkRoundObject.order;
   },handles.ped,{timeout:3000});
+  const events=await page.evaluate(()=>{
+   const {locals}=(window as any).collisionReader;
+   return Array.from({length:110},(_,i)=>locals.getInt32((i+1)*4,true));
+  });
+  expect(events).toContain(5);
  }
  await expect.poll(()=>page.evaluate(({ped,opcode})=>{
   const mission=(window as any).__game.missionForProfiling(),entity=mission.peds.entity(ped);
