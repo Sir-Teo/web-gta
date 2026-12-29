@@ -1,7 +1,7 @@
 /** Android CWidgetPlayerInfo and CHud::DrawRadar hide for the first 151 ms
  * of each 350 ms period (0x350be4, 0x350c50, 0x350de4, 0x350fa4, 0x51166c).
  * Use the paused game clock, including for the low-health warning. */
-function flashHidden(gameTimeMs:number){return gameTimeMs%350<151;}
+export function flashHidden(gameTimeMs:number){return gameTimeMs%350<151;}
 export function healthBarHidden(health:number,gameTimeMs:number){return Math.trunc(health)<10&&flashHidden(gameTimeMs);}
 // RenderArmorBar's scripted flash bypasses the normal >1 check (0x350df8–e30).
 export function armourBarHidden(armour:number,flashing=false){return !flashing&&armour<=1;}

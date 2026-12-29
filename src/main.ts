@@ -9571,7 +9571,7 @@ async function boot() {
     render.lighting.water.textureTimeMs=gameTimeMs;
     render.update(dt, alpha, input, elapsed, paused||streamingPaused()||!!navigation?.open||arsenal.open, aimCameraPrepared);
     frameProfile.render+=performance.now()-tRender;frameProfile.frames++;}
-    wantedHud.update(law,gameTimeMs,gameFrameCounter);
+    wantedHud.update(law,gameTimeMs,gameFrameCounter,touchScreen);
     arsenal.update(weaponView.error,weaponView.crosshair,render.passengerAim);
     arsenal.updateFlightTarget(render.camera);
     hud.weapon(weapons.inventory.weapon.name,weaponView.icon,weapons.inventory.selected===0);

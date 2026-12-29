@@ -329,6 +329,11 @@
 
 
 .wanted-status{position:absolute;right:28px;top:175px;text-align:right;color:#f4da78;text-shadow:1px 2px 2px #000;pointer-events:none}.wanted-stars{display:block;letter-spacing:3px;font-size:25px}.wanted-stars b{font-weight:inherit;color:#f4da78}.wanted-stars i{font-style:normal;color:#1b1b1b;-webkit-text-stroke:1px #6d6d6d}.wanted-status small{display:block;color:#eee8d3;font:11px/1.6 sans-serif}.wanted-status.searching .wanted-stars{color:#b4c8df}.wanted-status[hidden]{display:none}
+/* Android CWidgetPlayerInfo draws from right to left. Parole uses 80% of HUD gold. */
+.wanted-status.mobile .wanted-stars{display:flex;flex-direction:row-reverse}
+.wanted-status.mobile .wanted-stars b{color:rgb(144,98,16)}
+.wanted-status.mobile .wanted-stars em,.wanted-status.mobile .wanted-stars i{font-style:normal;color:rgba(0,0,0,.7);-webkit-text-stroke:0}
+.wanted-status.mobile .wanted-stars em.lit{color:rgb(115,78,12)}
 
 .paused .wanted-status{visibility:hidden}
 /* The pause menu covers the HUD: the radar goes too (the map cannot open while paused), or on a phone, where it stands
