@@ -9704,7 +9704,9 @@ async function boot() {
     {const m=mission?.runtime.game.garageMessage.current(gameTimeMs);hud.garageMessage(m&&garageMessageText(m.id,m.number,m.number2));}
     // CHud::DrawVehicleName: TheText.Get of the model's game name (vehicles.ide's GXT key); the model name until the
     // text has loaded.
-    const vehicleName=drivenVehicle&&(theText?theText.get(drivenVehicle instanceof WorldTrain?drivenVehicle.asset.vehicle.gameName:drivenVehicle.assets.vehicle.gameName):drivenVehicle.name);
+    // CCurrentVehicle::Process (0x4c520c) includes passengers. Radio
+    // ownership and its station banner remain driver-only.
+    const vehicleName=ride&&(theText?theText.get(ride instanceof WorldTrain?ride.asset.vehicle.gameName:ride.assets.vehicle.gameName):ride.name);
     // CAEVehicleAudioEntity::TurnOnRadioForVehicle and StartRadio as the player takes a vehicle, StopRadio as he
     // leaves; the station's name shows (m_bDisplayStationName) unless it is the emergency channel.
     // A driver who dies or is arrested at the wheel turns it off at once (Service's PlayerAboutToExitVehicleAsDriver).
@@ -9721,7 +9723,7 @@ async function boot() {
       // left. Clear it on foot and on vehicles without a station (e.g. BMX).
       hud.radioName(radioModel!==undefined?engine.radioLabel:undefined);
      }}
-    const radioVehicle=!!vehicleName;
+    const radioVehicle=!!drivenVehicle&&!!vehicleName;
     hud.names.setVehicleName(vehicleName);
     const checkpointPending=loadingCheckpoint();
     const openingPending=openingHoldAt!==undefined;
