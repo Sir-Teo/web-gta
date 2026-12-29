@@ -549,8 +549,12 @@ export class Hud {
     if (el.dataset.key === key) return;
     el.dataset.key = key; el.replaceChildren();
     const px = (x: number) => x / 640 * width, py = (y: number) => y / 448 * height, rgb = (c: readonly number[]) => `rgb(${c[0]},${c[1]},${c[2]})`;
-    const stretch = 2 * .52 * (width / 640) / (height / 448);
     for (const draw of draws) {
+      // The mobile results widget uses regular text. Scaling its width and
+      // height independently makes the amounts almost unreadable in portrait.
+      const stretch = draw.payout ? 1 : 2 * .52 * (width / 640) / (height / 448);
+      const size = draw.payout ? Math.min(16, px(27), py(16)) : py(16);
+      const inset = (py(16) - size) / 2;
       if (draw.box) {
         const box = document.createElement('div'); box.className = 'script-menu-box';
         Object.assign(box.style, { left: `${px(draw.box.x)}px`, top: `${py(draw.box.y)}px`, width: `${px(draw.box.width)}px`, height: `${py(draw.box.height)}px` });
@@ -570,7 +574,7 @@ export class Hud {
       for (const t of draw.texts) {
         const span = document.createElement('div'); span.className = 'script-menu-text'; span.textContent = t.text;
         const origin = t.align === 0 ? '50%' : t.align === 2 ? '100%' : '0';
-        Object.assign(span.style, { left: `${px(t.x)}px`, top: `${py(t.y)}px`, fontSize: `${16 * height / 448}px`, color: rgb(t.colour), transformOrigin: `${origin} 0` });
+        Object.assign(span.style, { left: `${px(t.x)}px`, top: `${py(t.y) + inset}px`, fontSize: `${size}px`, color: rgb(t.colour), transformOrigin: `${origin} 0` });
         el.append(span);
         const natural = span.offsetWidth * stretch, fit = t.fit === undefined ? Infinity : px(t.fit);
         // CFont's x scale steps down by 0.05 until the row fits its column.

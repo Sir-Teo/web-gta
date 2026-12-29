@@ -109,3 +109,38 @@ test('MISSION FAILED! at the top of a short phone stands under the money and hea
  expect(await page.evaluate(()=>{const m=document.querySelector('.light-blue-top')!.getBoundingClientRect();
   return [...document.querySelectorAll('.status > *')].map(e=>e.getBoundingClientRect()).filter(r=>r.width).every(r=>r.right<=m.left||r.left>=m.right||r.bottom<=m.top||r.top>=m.bottom);})).toBe(true);
 });
+
+test('mobile payout amounts stay legible in portrait and landscape',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+ await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
+ await endStoryMission(page);
+ await page.evaluate(()=>{
+  const runtime=(window as any).__game.missionForProfiling().runtime;
+  runtime.world.loadMissionText('PIMP');
+  const menus=runtime.game.menus;
+  const id=menus.create(0,'PIMP_70',31,80,89,2,false,true,1);
+  menus.insertMenu(id,0,'PIMP_71',['PIMP_72','PIMP_73','PIMP_74']);
+  menus.setColumnOrientation(id,1,2);
+  for(const [row,n] of [300,9,2700].entries())menus.insertOneMenuItemWithNumber(id,1,row,row===1?'PIMP_75':'DOLLAR',n,-1);
+ });
+ const rows=page.locator('.script-menu-text');
+ await expect(rows).toHaveText(['Trick Cut','$300','Multiplier','9','Total Cash','$2700']);
+ for(const [width,height,units] of [[568,320,198],[320,568,218],[390,844,320],[844,390,198]]){
+  await page.setViewportSize({width,height});
+  if(width===320)await expect(page.getByRole('button',{name:'Play anyway',exact:true})).toBeVisible();
+  for(const name of ['Play anyway','Resume game']){
+   const button=page.getByRole('button',{name,exact:true});
+   if(await button.isVisible())await button.tap();
+  }
+  await expect.poll(()=>rows.evaluateAll((nodes,expectedWidth)=>{
+   const box=document.querySelector('.script-menu-box')!.getBoundingClientRect();
+   return Math.abs(box.width-expectedWidth)<1&&nodes.every((node,i)=>{
+    const r=node.getBoundingClientRect(),scale=r.width/(node as HTMLElement).offsetWidth;
+    return r.height>=11&&r.height<=16.1&&r.left>=box.left-1&&r.right<=box.right+1&&
+     r.top>=box.top&&r.bottom<=box.bottom&&(!(i%2)||scale>=.84&&scale<=1.05);
+   });
+  },width*units/640),{message:'Payment panel at '+width+'×'+height}).toBe(true);
+ }
+});

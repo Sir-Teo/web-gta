@@ -5,6 +5,7 @@ import {HUD_COLOURS,HUD_COLOUR_DARK_GRAY,HUD_COLOUR_GREEN,HUD_COLOUR_LIGHT_BLUE,
 type Rgb=readonly [number,number,number];
 export interface MenuDrawText {x:number;y:number;text:string;align:number;colour:Rgb;/** The column's width, which CFont shrinks the row's text to fit. */fit?:number;header?:boolean}
 export interface MenuDraw {
+ payout?:true;
  /** FrontEndMenuManager.DrawWindow: the box (black at 190), and its title in gothic, light grey less the window's dimming. */
  box?:{x:number;y:number;width:number;height:number;title?:string;titleColour:Rgb};
  texts:MenuDrawText[];
@@ -35,7 +36,9 @@ export function layoutMenu(menu:ScmMenu,bright:boolean,text:(key:string,first:nu
  if(payout){
   const portrait=touchView.height>touchView.width;
   const y=portrait?(touchView.height<780?332:96):6;
-  menu={...menu,title:'',headers:[],x:portrait?211:158,y};
+  draw.payout=true;
+  const column=touchView.height<780?99:150;
+  menu={...menu,title:'',headers:[],x:portrait?310-column:158,y,widths:portrait?[column,column]:menu.widths};
  }
  const dim=bright?0:120;let baseY=payout?10:20;
  if(menu.background){
