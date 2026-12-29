@@ -11228,6 +11228,22 @@ async function boot() {
           pedestrians.playerOnGoTo=()=>playerTasks.onGoTo;
           pedestrians.pedSlotOf=pedSlotOf;
           pedestrians.onPedAdded=ped=>pedSectors.add(driveScanRef(ped));
+          pedestrians.scannedRider=(observer,index)=>{
+           const ref=driveScanRefs.get(observer)?.walk?.references[index];
+           if(!ref||ref==='player'||!('rider' in ref.body)||!isMissionRider(ref.body))return;
+           // Follow this sector reference through the streamed dismount. Never
+           // substitute the next actor to occupy the scanner slot or car seat.
+           return ()=>{
+            if(!pedSectors.has(ref))return;
+            const ped=ref.body;
+            if(driveScanRefs.get(ped)!==ref)return {kind:'pending'};
+            if(!('rider' in ped))return {kind:'walk',ped};
+            if(ped.gone||ped.health<=0||ped.offset)return;
+            if(ped.streetExit)return {kind:'pending'};
+            const origin=liveDriveOrigin(ref),pedType=nativePedType(pedTypeName(ped));
+            if(origin&&pedType!==undefined)return {kind:'seat',ped,pedType,origin,body:ped.car.car.body};
+           };
+          };
           pedestrians.playerSeatOrigin=playerSeatOrigin;
           pedestrians.playerVisibleInLight=(observer,target)=>playerVisibleInLight(playerLighting(),observer,target);
           pedestrians.onPedTeleport=ped=>pedSectors.teleport(driveScanRef(ped));

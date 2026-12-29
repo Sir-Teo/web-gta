@@ -362,8 +362,10 @@ function endScriptDuck(p:Pedestrian){
  if(!p.armedDuck&&p.duckTimer===undefined)p.actor.player.crouched=false;
  if(p.view.reactionName==='duck_cower')p.view.clearReaction();
 }
-function clearHassle(p:Pedestrian){
- if(p.event?.hassle){p.event=undefined;p.seekRoute=undefined;}
+function clearTargetResponse(p:Pedestrian){
+ if(p.event?.rider){p.event=undefined;endKillAttack(p);}
+ else if(p.event?.stored?.rider)p.event.stored=undefined;
+ else if(p.event?.hassle){p.event=undefined;p.seekRoute=undefined;}
  else if(p.event?.stored?.hassle){p.event.stored=undefined;p.seekRoute=undefined;}
 }
 function clearScriptArrest(p:Pedestrian){
@@ -381,7 +383,9 @@ interface PedJumpLaunch {
 }
 type ExtinguishTask={fire:NativeFire;stand?:number;command?:{shotsLeft:number}};
 type HassleTask={target:Pedestrian;until:number;radius:number;point:NativeV3;refresh:number;seconds:number;finish?:'face'|'tired'};
-type PedResponse={type:number;extinguish?:ExtinguishTask;hassle?:HassleTask;source?:Pedestrian;enemies?:Pedestrian['party'];vehicleSource?:FleeSourcePosition;playerSource?:boolean;weapon?:number};
+type SeatedEnemy={kind:'seat';ped:object;pedType:number;origin:Vec3;body:RAPIER.RigidBody};
+type RiderReference=()=>SeatedEnemy|{kind:'walk';ped:Pedestrian}|{kind:'pending'}|undefined;
+type PedResponse={type:number;rider?:{resolve:RiderReference;until:number};extinguish?:ExtinguishTask;hassle?:HassleTask;source?:Pedestrian;enemies?:Pedestrian['party'];vehicleSource?:FleeSourcePosition;playerSource?:boolean;weapon?:number};
 export interface Pedestrian {
  /** Decoded brightness from the most recent ground contact. */
  contactBrightness?:number;
@@ -1342,6 +1346,7 @@ export class WorldPedestrians {
   * scanner already returns nearby actors in distance order. Leave explicit
   * orders alone, including the sequences that position the two sides. */
  private scanMissionEnemies(p:Pedestrian,dt:number){
+  if(p.event?.rider)return;
   const busy=this.hasScriptTask(p),fighting=p.retaliate>0;
   if(p.follow||p.flee>0||p.onFire>0||!allowsScriptThreatScan(p.threatScanner,false,busy))return;
   // A guard on a scripted route can alert nearby friends without abandoning that route.
@@ -1354,8 +1359,16 @@ export class WorldPedestrians {
   const hate=table.get(ACQUAINTANCE_HATE),dislike=table.get(ACQUAINTANCE_DISLIKE);
   if(!hate&&!dislike)return;
   const state=p.actor.player;
-  for(const candidate of p.pedScanner?.entities??[]){
-   if(!candidate||candidate===p)continue;
+  const slots=p.pedScanner?.entities;
+  if(!slots)return;
+  for(let index=0;index<slots.length;index++){
+   const candidate=slots[index];
+   if(!candidate){
+    // A seated CPed occupies a real scanner slot but has no walking body.
+    if(!busy&&!fighting&&hate&&this.acquireRiderThreat(p,index,hate))return;
+    continue;
+   }
+   if(candidate===p)continue;
    const foe=candidate==='player'?undefined:candidate;
    const type=foe?nativePedType(pedTypeName(foe)):PED_TYPE_PLAYER1;
    if(type===undefined||!((hate|dislike)&(1<<type))||(foe?foe.health:this.sim.player.health)<=0)continue;
@@ -1380,6 +1393,33 @@ export class WorldPedestrians {
    p.acquaintanceScan=ACQUAINTANCE_RAISED_SCAN_SECONDS;
    return;
   }
+ }
+ scannedRider?:(observer:Pedestrian,index:number)=>RiderReference|undefined;
+ private acquireRiderThreat(p:Pedestrian,index:number,hate:number){
+  if(p.weapon?.info.fire!=='instant'||!p.gunState||p.event)return false;
+  const resolve=this.scannedRider?.(p,index),target=resolve?.();
+  if(!resolve||target?.kind!=='seat'||!(hate&(1<<target.pedType))||this.sameScriptGroup?.(p,target.ped))return false;
+  if(!this.clearAcquaintanceRay(p,target.origin,false,false))return false;
+  const type=EVENT.acquaintancePedHate;
+  const task=makeDecision(this.threatDecisionMaker(p),type,RELATIONSHIP.threat,false,()=>this.damageRandom.next()/32768);
+  if(task!==TASK.killPedOnFoot&&task!==TASK.killPedIfAppropriate&&task!==TASK.killPedOnFootStealth)return false;
+  // Keep this separate from retaliation with no walking foe, which targets CJ.
+  this.noteEvent(p,type);
+  this.replaceResponse(p,{type,rider:{resolve,until:this.clock+KILL_PED_ON_FOOT_SECONDS}});
+  p.acquaintanceScan=ACQUAINTANCE_RAISED_SCAN_SECONDS;
+  return true;
+ }
+ private resolveRiderThreat(p:Pedestrian){
+  const response=p.event?.rider;if(!response)return;
+  const target=response.resolve();
+  if(this.clock>=response.until||p.health<=0||p.down>0||p.flee>0||p.retaliate>0||p.follow||this.hasScriptTask(p)||
+     p.weapon?.info.fire!=='instant'||!p.gunState||!target||target.kind!=='pending'&&this.sameScriptGroup?.(p,target.ped)){
+   p.event=undefined;return;
+  }
+  if(target.kind==='pending')return;
+  if(target.kind==='seat')return target;
+  p.event=undefined;
+  if(target.ped.health>0&&this.people.includes(target.ped))this.killPedOnFoot(p,target.ped,EVENT.acquaintancePedHate);
  }
  // CPedGroups::AreInSameGroup (Android 0x5a697c) reads membership slots.
  // SET_GROUP_MEMBER takes effect before the follow task starts.
@@ -1516,10 +1556,13 @@ export class WorldPedestrians {
   if(targetOnFoot&&(t.x-q.x)*Math.sin(heading)+(t.z-q.z)*Math.cos(heading)<=0)return false;
   // CanPedTargetPed (Android 0x59d084–13c) measures from the observer's origin to
   // the target's eye, including elevation and ducking. Only the sight ray starts higher.
-  const origin=this.nativeOrigin(p),crouched=target?target.actor.player.crouched:this.sim.player.crouched;
-  const at=seat??this.nativeOrigin(target??'player'),eye=pedSightPoint(at,crouched);
+  const crouched=target?target.actor.player.crouched:this.sim.player.crouched;
+  return this.clearAcquaintanceRay(p,seat??this.nativeOrigin(target??'player'),crouched,!target);
+ }
+ private clearAcquaintanceRay(p:Pedestrian,at:Vec3,crouched:boolean,player:boolean){
+  const q=p.actor.player.position,origin=this.nativeOrigin(p),eye=pedSightPoint(at,crouched);
   if(scannerDistanceSquared(origin,eye)>GANG_SEEING_RANGE**2)return false;
-  if(!target&&this.playerVisibleInLight&&!this.playerVisibleInLight(origin,at))return false;
+  if(player&&this.playerVisibleInLight&&!this.playerVisibleInLight(origin,at))return false;
   const from={x:q.x,y:origin.z+ACQUAINTANCE_EYE_HEIGHT,z:q.z},to={x:eye.x,y:eye.z,z:-eye.y};
   const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz);
   if(length<1e-3)return true;
@@ -1587,7 +1630,7 @@ export class WorldPedestrians {
  }
  private answering(p:Pedestrian){return !!p.evade||!!p.carReact||this.persistentResponse(p);}
  private persistentResponse(p:Pedestrian){
-  if(p.event?.extinguish||p.event?.hassle||p.event?.stored?.hassle)return p.health>0;
+  if(p.event?.rider||p.event?.stored?.rider||p.event?.extinguish||p.event?.hassle||p.event?.stored?.hassle)return p.health>0;
   if(p.event?.type===EVENT.onFire)return p.health>0&&p.onFire>0;
   return !!p.partyCover||p.retaliate>0||p.flee>0||!!p.gunReact||!!p.duckTimer||!!p.gunAimPose||!!p.turnToFace||!!p.investigate||!!p.disturbance;
  }
@@ -5597,7 +5640,7 @@ export class WorldPedestrians {
  giveSequence(ped:Pedestrian,orders:readonly ScriptedPedOrder[],repeat:boolean,sequence=true,start=0){
   if(ped.health<=0)return;
   if(ped.trainBoarding)this.cancelTrainBoarding(ped.trainBoarding.train,ped);
-  clearHassle(ped);ped.killResponse=undefined;
+  clearTargetResponse(ped);ped.killResponse=undefined;
   // CPedIntelligence::SetTaskDuringLife replaces the primary task, so whatever the ped was busy with stops:
   // an attractor it had queued for, and a road crossing it had begun.
   if(ped.attract)this.leaveAttractor(ped);
@@ -6417,7 +6460,7 @@ export class WorldPedestrians {
  /** Internal resets and FlushImmediately discard the primary task synchronously. */
  clearTasks(ped:Pedestrian,mode:'ordinary'|'immediate'='immediate'){
   if(ped.trainBoarding)this.cancelTrainBoarding(ped.trainBoarding.train,ped);
-  clearHassle(ped);ped.killResponse=undefined;
+  clearTargetResponse(ped);ped.killResponse=undefined;
   // Priority 2 stops the strike's own footwork immediately (0x614a88,
   // 0x610a34). A hit reaction from another actor is independent.
   if(mode==='immediate'){
@@ -7494,7 +7537,7 @@ export class WorldPedestrians {
   ped.decisionMaker=this.pedModelStats(ped.modelRef)?.decisionMaker??(ped.officer?1:2);
   // bKeepTasksAfterCleanUp: the ped carries on with what it was doing.
   if(keepTask)return;
-  clearHassle(ped);
+  clearTargetResponse(ped);
   // A released driver must not reserve or pull open the door after cleanup.
   if(ped.stealBack?.reclaim){
    endArrestDoor(ped.stealBack.reclaim.doors);
@@ -11411,6 +11454,7 @@ export class WorldPedestrians {
    });
    // CTaskComplexKillPedOnFoot aims at its threat (TaskAllocatorKillThreatsBasic hands a group member the leader's
    // attacker): a retaliating ped's live foe, otherwise the player. A follower never turns its gun on him.
+   const riderEnemy=p.event?.rider?this.resolveRiderThreat(p):undefined;
    const gunFoe=p.retaliate>0&&p.foe&&p.foe.health>0?p.foe:undefined;
    // CTaskComplexSeekEntityAiming aims (ControlGun AIM) standing, or seeking within its aim radius; out of it, its gun
    // is put away (END_LEISURE).
@@ -11499,6 +11543,16 @@ export class WorldPedestrians {
     }
    }else if(carAttack){
     p.view.setWeaponAim();p.view.setWeaponPose();
+   }else if(riderEnemy&&!killTaskPaused){
+    const q=riderEnemy.origin,position={x:q.x,y:q.z-PED_ORIGIN_HEIGHT,z:-q.y};
+    spot=this.spotTarget(p,position,cars,undefined,riderEnemy.body);
+    shotTarget='ped';
+    const fight=p.gunFight??={shooting:false,lastAttack:-Infinity};
+    fight.shooting=spot.visible&&armedAttack(fight.shooting,this.clock-fight.lastAttack,p.weapon!.info.targetRange,
+     !!p.flags?.stayInSamePlace,state.position,state.heading,{position,previous:position});
+    gunHold=0;gunHeading=spot.offset;
+    gunEngaged=fight.shooting&&spot.distance<p.weapon!.info.weaponRange;
+    if(gunEngaged){poseForGun(p,p.weapon!);this.aimGun(p,spot.offset,spot.aim);}
    }else if(!killTaskPaused&&!p.officer&&this.holdsGun(p)&&p.health>0&&p.down===0&&(p.retaliate>0||p.turfFoe||p.pistolWhip)&&(gunFoe||!p.follow&&this.sim.player.health>0)){
     shotTarget=gunFoe?'ped':'player';
     const attack:GuardAttack|undefined=p.order?.kind==='killPed'?
