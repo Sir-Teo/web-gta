@@ -1187,3 +1187,53 @@ test('an older balance loads immediately and a halfway display survives a new ma
   expect(sim.displayMoney).toBe(-5);
  }finally{sim.dispose();}
 });
+
+test('Firefighter keeps records through background saves without awarding fireproof progress twice',()=>{
+ const sim=new Simulation();
+ try{
+  let raw:string|null=null;
+  const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+  const fresh=()=>new Progression(new WeaponInventory(),sim,storage);
+  const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+  const load=()=>{
+   const progress=fresh(),{runtime}=ScmRuntime.load(file,{forceBigMessageAndCounter(){},fade(){}});
+   const {game,scriptSpace}=runtime,globals=new DataView(scriptSpace.buffer,scriptSpace.byteOffset,scriptSpace.byteLength),stats=game.stats;
+   progress.bindScriptProgress(runtime);
+   runtime.loadAndLaunchMission(123);
+   const t=runtime.active[0].thread;
+   const run=(at:number,end:number)=>{
+    scriptSpace.set([1,0,4,0],t.base+end);
+    t.ip=t.base+at;t.run(0,60);
+    expect(t.ip).toBe(t.base+end+4);
+   };
+   // FIRETRU records the level, awards fireproof once, then starts BACKON during cleanup.
+   const finish=()=>{
+    globals.setInt32(32852,12,true);stats.increment(153,78);
+    run(10158,10374);
+    expect(game.money).toBe(13450);
+   };
+   const record=()=>[globals.getInt32(5956,true),stats.get(153),stats.get(159),game.playerInfo.fireProof];
+   const credit=()=>[stats.get(STAT_PROGRESS_MADE),stats.get(STAT_MISSIONS_PASSED)];
+   return {progress,record,credit,finish,cleanup:()=>run(11342,11392),stats,globals};
+  };
+  const partial=load();
+  partial.stats.set(153,6);partial.stats.set(159,3);
+  expect(partial.progress.save()).toBe(true);
+  expect(load().record()).toEqual([0,6,3,false]);
+  raw=null;
+  const a=load();a.finish();
+  expect(a.record()).toEqual([1,78,12,true]);expect(a.credit()).toEqual([1,1]);
+  expect(a.progress.save()).toBe(true);expect(load().record()).toEqual([2,78,12,true]);
+  a.cleanup();expect(a.record()).toEqual([2,78,12,true]);
+  expect(a.progress.save()).toBe(true);expect(fresh().save()).toBe(true);
+  const b=load();expect(b.record()).toEqual(a.record());
+  const before=b.credit();b.finish();b.cleanup();
+  expect(b.record()).toEqual([2,156,12,true]);expect(b.credit()).toEqual(before);
+  raw=JSON.stringify({version:1,rewards:{fireProof:true}});
+  const legacy=load();
+  expect(legacy.record()).toEqual([2,0,12,true]);
+  const earned=legacy.credit();legacy.finish();expect(legacy.credit()).toEqual(earned);
+  raw=JSON.stringify({version:1,firefighterCompleted:1,firesExtinguished:-1,highestFirefighterLevel:13});
+  expect(load().record()).toEqual([0,0,0,false]);
+ }finally{sim.dispose();}
+});

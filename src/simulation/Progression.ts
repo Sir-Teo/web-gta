@@ -7,7 +7,7 @@ import {WEAPONS} from '../weapons/catalog';
 import {skillStatWeapon,type WeaponInventory} from '../weapons/Inventory';
 import {weaponTraining} from '../weapons/weaponTraining';
 import type {Simulation} from './Simulation';
-import {STAT_CITY_UNLOCKED,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_PARAMEDIC_MISSION_LEVEL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_LIVES_SAVED_ON_AMBULANCE_MISSION,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_PHOTOGRAPHS_TAKEN,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
+import {STAT_CITY_UNLOCKED,STAT_FIRES_EXTINGUISHED,STAT_HIGHEST_FIREFIGHTER_MISSION_LEVEL,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_PARAMEDIC_MISSION_LEVEL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_LIVES_SAVED_ON_AMBULANCE_MISSION,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_PHOTOGRAPHS_TAKEN,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
 import {parseFlightSchoolProgress,readFlightSchoolProgress,writeFlightSchoolProgress,type FlightSchoolProgress} from '../assets/flightSchoolProgress';
 import type {FlightSchoolLayout} from '../assets/scmFlightSchool';
 import {CHEAT_ALL_TAXIS_NITRO,CHEAT_PROSTITUTES_PAY_YOU} from '../engine/ScmCheats';
@@ -36,6 +36,7 @@ export function readCheckpointSlot(value:string|null){
 }
 const checkpointKey=(slot:number)=>slot===1?KEY:`${KEY}.slot${slot}`;
 // AMBULAN and COPCAR read these globals before awarding the one-time level 12 upgrades.
+const FIREFIGHTER_COMPLETED=1489*4;
 const PARAMEDIC_COMPLETED=1487*4;
 const VIGILANTE_COMPLETED=1488*4;
 const validMoney=(n:number)=>Number.isInteger(n)&&n>=-9999999&&n<=999999999;
@@ -176,6 +177,9 @@ export class Progression {
  private paramedicCompleted=false;
  private livesSaved?:number;
  private highestParamedicLevel?:number;
+ private firefighterCompleted=false;
+ private firesExtinguished?:number;
+ private highestFirefighterLevel?:number;
  private vigilanteCompleted=false;
  private vigilanteKills=0;
  private highestVigilanteLevel=0;
@@ -286,6 +290,11 @@ export class Progression {
    this.paramedicCompleted=data.paramedicCompleted===true;
    if(int32(data.livesSaved)&&data.livesSaved>=0)this.livesSaved=data.livesSaved;
    if(int32(data.highestParamedicLevel)&&data.highestParamedicLevel>=0&&data.highestParamedicLevel<=12)this.highestParamedicLevel=data.highestParamedicLevel;
+   // In older compact slots only FIRETRU could grant fireproofing.
+   this.firefighterCompleted=data.firefighterCompleted===true||(data.firefighterCompleted===undefined&&this.rewards?.fireProof===true);
+   if(int32(data.firesExtinguished)&&data.firesExtinguished>=0)this.firesExtinguished=data.firesExtinguished;
+   if(int32(data.highestFirefighterLevel)&&data.highestFirefighterLevel>=0&&data.highestFirefighterLevel<=12)this.highestFirefighterLevel=data.highestFirefighterLevel;
+   else if(this.firefighterCompleted&&data.highestFirefighterLevel===undefined)this.highestFirefighterLevel=12;
    this.vigilanteCompleted=data.vigilanteCompleted===true;
    if(Number.isInteger(data.vigilanteKills)&&finite(data.vigilanteKills,0x7fffffff))this.vigilanteKills=data.vigilanteKills;
    if(Number.isInteger(data.highestVigilanteLevel)&&finite(data.highestVigilanteLevel,0x7fffffff))this.highestVigilanteLevel=data.highestVigilanteLevel;
@@ -385,6 +394,10 @@ export class Progression {
   if(this.paramedicCompleted)globals.setInt32(PARAMEDIC_COMPLETED,2,true);
   if(this.livesSaved!==undefined)game.stats.set(STAT_LIVES_SAVED_ON_AMBULANCE_MISSION,this.livesSaved);
   if(this.highestParamedicLevel!==undefined)game.stats.set(STAT_HIGHEST_PARAMEDIC_MISSION_LEVEL,this.highestParamedicLevel);
+  // FIRETRU also uses 1 for its one-time award, then 2 after BACKON is started.
+  if(this.firefighterCompleted)globals.setInt32(FIREFIGHTER_COMPLETED,2,true);
+  if(this.firesExtinguished!==undefined)game.stats.set(STAT_FIRES_EXTINGUISHED,this.firesExtinguished);
+  if(this.highestFirefighterLevel!==undefined)game.stats.set(STAT_HIGHEST_FIREFIGHTER_MISSION_LEVEL,this.highestFirefighterLevel);
   if(this.vigilanteCompleted)globals.setInt32(VIGILANTE_COMPLETED,1,true);
   game.stats.bind(STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,{get:()=>this.vigilanteKills,set:value=>{this.vigilanteKills=value;}});
   game.stats.bind(STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,{get:()=>this.highestVigilanteLevel,set:value=>{this.highestVigilanteLevel=value;}});
@@ -574,6 +587,9 @@ export class Progression {
     paramedicCompleted:(script?[1,2].includes(script.globals.getInt32(PARAMEDIC_COMPLETED,true)):this.paramedicCompleted)||undefined,
     livesSaved:(script?.game.stats.get(STAT_LIVES_SAVED_ON_AMBULANCE_MISSION)??this.livesSaved)||undefined,
     highestParamedicLevel:(script?.game.stats.get(STAT_HIGHEST_PARAMEDIC_MISSION_LEVEL)??this.highestParamedicLevel)||undefined,
+    firefighterCompleted:(script?[1,2].includes(script.globals.getInt32(FIREFIGHTER_COMPLETED,true)):this.firefighterCompleted)||undefined,
+    firesExtinguished:(script?.game.stats.get(STAT_FIRES_EXTINGUISHED)??this.firesExtinguished)||undefined,
+    highestFirefighterLevel:(script?.game.stats.get(STAT_HIGHEST_FIREFIGHTER_MISSION_LEVEL)??this.highestFirefighterLevel)||undefined,
     vigilanteCompleted:(script?script.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
     vigilanteKills:this.vigilanteKills||undefined,highestVigilanteLevel:this.highestVigilanteLevel||undefined,
     photographsTaken:this.photographsTaken||undefined,
