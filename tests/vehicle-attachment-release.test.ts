@@ -114,12 +114,13 @@ test('QUARRY 4 drops scripted cargo when the bed starts moving, preserving colli
 test('scripted loads on forks release only on reaching zero, respecting a collision-force lock',()=>{
  const objects=new ScmObjects(),fork=car(530),child=objects.create('crate',linear,{external:false,missionCleanup:true});
  objects.attach(child.handle,'vehicle',88,linear,spin);
- child.collisionForceDisabled=true;
+ child.collisionForceDisabled=true;child.usesCollision=false;
  child.velocity=linear;child.turnSpeed=spin;
  fork.movingComponent.angle=1;
  expect(releaseScriptVehicleLoad(fork,child)).toBe(false);
  fork.movingComponent.previous=1;
  fork.movingComponent.angle=0;
  expect(releaseScriptVehicleLoad(fork,child)).toBe(true);
+ expect(child.usesCollision).toBe(false);
  for(const v of [child.velocity,child.turnSpeed])expect(Math.hypot(v.x,v.y,v.z)).toBe(0);
 });

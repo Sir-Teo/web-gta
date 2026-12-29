@@ -45,10 +45,10 @@ export function releaseScriptVehicleLoad(parent:WorldCar,child:ScmObject):boolea
  if(!result)return false;
  const native=(v:Vec3)=>({x:v.x/50,y:-v.z/50,z:v.y/50});
  child.velocity=native(result.velocity);child.turnSpeed=native(result.turn);
- // An automatic release keeps contact with the moving surface. Unlike
+ // Preserve usesCollision, e.g. the invisible markers in QUARRY 5. Unlike
  // DETACH_OBJECT there is no ignored collision pair.
  child.attachedTo=child.ignoredAttachment=undefined;
- child.attachedToEntity=false;child.usesCollision=true;
+ child.attachedToEntity=false;
  return true;
 }
 
