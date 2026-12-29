@@ -218,3 +218,42 @@ test('a cleared warning lets a walk into a stationary neutral ped generate a sep
  expect(walker.highestEvent.type).toBe(13);
  expect(route).toHaveBeenCalledOnce();
 });
+
+test('a wanderer whose decision was cached before contact still gets a collision on the arriving step',()=>{
+ const walker=ped(0,0),other=ped(0,2),target={x:0,z:8};
+ walker.wanderLeg={kind:'wander',moveState:4,target};
+ walker.pedScanner={entities:[other]};other.order={kind:'standStill'};
+ walker.controller=other.controller={offset:()=>.025};
+ walker.collider.contactCollider=()=>({normal1:{x:0,z:1}});
+ const route=vi.fn((..._args:unknown[])=>true),decide=vi.fn(()=>200);
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  routePastObstacle:route,relationshipTo:()=>3,decide,
+ });
+ const step=()=>crowd.avoidOtherPeds(walker,1/60,{x:0,z:1},target);
+ expect(step()).toBeUndefined();
+ expect(walker.highestEvent.type).toBe(13);
+ expect(route).not.toHaveBeenCalled();
+ walker.actor.player.position.z=1.33;
+ expect(step()).toEqual({x:0,z:0});
+ expect(walker.highestEvent).toEqual({type:2,priority:60});
+ expect(route.mock.calls[0]?.[1]).toBe(walker.wanderLeg);
+ expect(decide).toHaveBeenCalledOnce();
+});
+
+test('a wandering walker at contact turns before stepping and drops the detour on a new node',()=>{
+ const walker=ped(0,0),node={position:[0,-8,0]};
+ const position={x:0,y:0,z:1},rotation={x:0,y:0,z:0,w:1};
+ const body={translation:()=>position,rotation:()=>rotation};
+ const collider={isEnabled:()=>true,parent:()=>body};
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{clock:1,sim:{world:{getCollider:()=>collider}}});
+ Object.assign(walker,{target:node,down:0,flee:0,walkRoundObject:{
+  order:{kind:'wander',node},collider:1,points:[{x:.3,z:0}],at:0,speed:1.5,turnFirst:true,until:8,position,rotation,
+ }});
+ const step=()=>crowd.stepWalkRoundObject(walker,1/60);
+ expect(step()).toEqual({dx:0,dz:0,speed:0});
+ expect(walker.actor.player.heading).toBeGreaterThan(0);
+ for(let i=0;i<60;i++)step();
+ expect(step()).toEqual({dx:.3,dz:0,speed:1.5});
+ walker.target={position:[-8,0,0]};
+ expect(step()).toBeUndefined();expect(walker.walkRoundObject).toBeUndefined();
+});

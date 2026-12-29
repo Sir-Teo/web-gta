@@ -38,7 +38,7 @@ test((wander?'a wanderer':'a scripted walker')+' approaches a parked car with a 
   let nearest=Infinity,route;
   while(g.gameTimeMs()-at<14000){
    const q=w.pedPosition(h);
-   if((wander?actor.wanderCar:actor.order)?.carRoute&&!route)route=q;
+   if((wander?actor.wanderLeg:actor.order)?.carRoute&&!route)route=q;
    nearest=Math.min(nearest,Math.hypot(q.x-x,q.y-y));
    if(wander?q.x>x+3.2:w.scriptTaskStatus(h,0x05d3)===7)break;
    await new Promise(requestAnimationFrame);

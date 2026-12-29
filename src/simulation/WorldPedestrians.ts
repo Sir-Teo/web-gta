@@ -391,7 +391,7 @@ export interface Pedestrian {
  sexiness?:number;nextSexyPedScanMs?:number;
  vehicleScanner?:NativeEntityScanner<ScanVehicle>;
  nextVehicleScan?:number;walkCarContact?:number;
- wanderCar?:{kind:'wander';node:PathNode;target:V2;moveState:4;carRoute?:NodeCarRoute};
+ wanderLeg?:WanderLeg;
  standardScanAt?:number;
  admiredVehicle?:{vehicle:ScanVehicle;until:number;look?:LookAtTask};
  /** The death animation finished before the first corpse hit; independent of the removal timer a medic refreshes.
@@ -624,7 +624,7 @@ export interface Pedestrian {
  /** Temporary CTaskComplexWalkRoundObject, while the original go-to order is suspended. */
  walkRoundObject?:WalkRoundObject;
  nextObjectScan?:number;
- walkRoundFire?:{order:PointOrder;center:NativeV3;radius:number;target:NativeV3};
+ walkRoundFire?:{order:ObstacleOrder;center:NativeV3;radius:number;target:NativeV3};
  /** Something held up the last walked step: the next one records what it touches. */
  impeded?:boolean;
  /** CTaskComplexSmartFleeEntity from the player (or `from`, another ped): the safe distance and the seconds to the next
@@ -933,10 +933,15 @@ function showGuns(p:Pedestrian,visible:boolean){
 interface WalkRound {route:WalkRoundBuildingRoute;point:NativeV3;target?:Pedestrian|'player';moveState:number;
  phase:'first'|'look'|'follow'|'abort';clip?:string;time:number;at:number;still:{x:number;z:number;seconds:number}}
 interface WalkRoundObject {
- order:PointOrder;collider:number;points:V2[];at:number;speed:number;until:number;
- position:RAPIER.Vector3;rotation:RAPIER.Rotation;pauseUntil?:number;pedestrian?:boolean;
+ order:ObstacleOrder;collider:number;points:V2[];at:number;speed:number;until:number;
+ position:RAPIER.Vector3;rotation:RAPIER.Rotation;pauseUntil?:number;turnFirst:boolean;
 }
 export type NodeCarRoute={car:WorldCar;position:RAPIER.Vector3;rotation:RAPIER.Rotation;target:V2;points:V2[];at:number;until:number};
+type WanderLeg={kind:'wander';node:PathNode;target:V2&{y?:number};moveState:4;carRoute?:NodeCarRoute};
+type ObstacleOrder=PointOrder|WanderLeg;
+function obstacleTarget(order:ObstacleOrder){
+ return order.kind==='wander'?order.target:order.kind==='goToPoint'?order:order.points[order.at];
+}
 type PointOrder=Extract<NonNullable<Pedestrian['order']>,{kind:'goToPoint'|'followNodeRoute'|'followRoute'}>;
 /** CTaskComplexFollowPointRoute's 0.5 target radius, and m_AnotherStaticCounter's 30 frames (at 30 fps) without a
  * quarter unit of progress, after which the walk round gives up. */
@@ -6048,7 +6053,7 @@ export class WorldPedestrians {
   return this.decide(p,EVENT.potentialWalkIntoVehicle,RELATIONSHIP.neutral)===TASK.walkRoundCar;
  }
  roundCarsFrom(q:{x:number;y:number;z:number},target:{x:number;z:number},cars:Iterable<WorldCar>,ignored?:ScriptVehicleAttackTarget,
-  order?:PointOrder|Pedestrian['wanderCar'],blockedSeconds=0,ped?:Pedestrian){
+  order?:ObstacleOrder,blockedSeconds=0,ped?:Pedestrian){
   const route=order?.carRoute;
   // WalkRoundCar follows the chosen point route. Picking a corner every frame
   // can send a runner back around the same forklift as soon as he turns.
@@ -6584,10 +6589,12 @@ export class WorldPedestrians {
    }
    // CNearbyFireScanner (Android 0x5ad9bc) separately checks a much
    // shorter range before warning a walker about fire on his path.
-   const order=p.order;
+   // The fire scan precedes movement. A cached wander leg can be
+   // superseded by a new node, crossing, or other activity by now.
+   const order=p.order??(p.wanderLeg&&p.wanderLeg.node===p.target&&!p.admiredVehicle&&this.activeWanderer(p)?p.wanderLeg:undefined);
    if(p.walkRoundFire||p.walkRoundObject||p.air||p.frozen||p.down>0||distance2>=16||
-      !order||(order.kind!=='goToPoint'&&order.kind!=='followNodeRoute'&&order.kind!=='followRoute')||order.moveState===1)continue;
-   const point=order.kind==='goToPoint'?order:order.points[order.at];
+      !order||(order.kind!=='goToPoint'&&order.kind!=='followNodeRoute'&&order.kind!=='followRoute'&&order.kind!=='wander')||order.moveState===1)continue;
+   const point=obstacleTarget(order);
    if(!point)continue;
    const target={x:point.x,y:-point.z,z:point.y!==undefined&&point.y>MAP_Z_LOW_LIMIT?point.y:at.z};
    const radius=fireAvoidanceRadius(fire.strength);
@@ -7196,10 +7203,10 @@ export class WorldPedestrians {
  }
  /** CObjectPotentialCollisionScanner (Android 0x5abd04) tests the path from just above the feet
   * to the go-to target against the actual collision geometry as well as the projected box. */
- private scanWalkRoundObject(p:Pedestrian,order:PointOrder,speed:number){
+ private scanWalkRoundObject(p:Pedestrian,order:ObstacleOrder,speed:number){
   if(p.air||this.clock<(p.nextObjectScan??0))return;
   p.nextObjectScan=this.clock+.5;
-  const feet=p.actor.player.position,target=order.kind==='goToPoint'?order:order.points[order.at];
+  const feet=p.actor.player.position,target=obstacleTarget(order);
   if(!target)return;
   const origin=feet.y+PED_ORIGIN_HEIGHT,y=origin-.75;
   const dx=target.x-feet.x,dz=target.z-feet.z,dy=(target.y!==undefined&&target.y>MAP_Z_LOW_LIMIT?target.y:origin)-y;
@@ -7212,8 +7219,8 @@ export class WorldPedestrians {
  }
  /** CEventObjectCollision on a live ped's go-to task. The iOS task (0x1003efc0c) plots a point route around
   * the obstructing entity, then resumes the original go-to. Check the same legs with the browser capsule. */
- private startWalkRoundObject(p:Pedestrian,order:PointOrder,collider:number,speed:number,potential=false){
-  const feet=p.actor.player.position,target=order.kind==='goToPoint'?order:order.points[order.at];
+ private startWalkRoundObject(p:Pedestrian,order:ObstacleOrder,collider:number,speed:number,potential=false){
+  const feet=p.actor.player.position,target=obstacleTarget(order);
   if(!target)return false;
   const obstacle=this.scriptObjectWalkRoundFootprint?.(collider,feet.y+PED_ORIGIN_HEIGHT,potential);
   if(!obstacle)return false;
@@ -7231,13 +7238,13 @@ export class WorldPedestrians {
    // even if the escort cannot find a clear route around the object.
    this.noteEvent(p,EVENT.objectCollision);
   }
-  return this.routePastObstacle(p,order,target,speed,collider,body,obstacle.box);
+  return this.routePastObstacle(p,order,target,speed,collider,body,obstacle.box,!potential);
  }
  /** Android 0x4f3208 and 0x4f35c0. A walker who collides with a standing pedestrian
   * takes a short point route, independent of the anticipatory decision on event 13. */
  private walkPastStandingPed(p:Pedestrian,other:Pedestrian,target:V2,dt:number){
-  const order=p.order;
-  if(!order||(order.kind!=='goToPoint'&&order.kind!=='followRoute'&&order.kind!=='followNodeRoute')||
+  const order=p.order??p.wanderLeg;
+  if(!order||(order.kind!=='wander'&&order.kind!=='goToPoint'&&order.kind!=='followRoute'&&order.kind!=='followNodeRoute')||
      order.moveState!==4||other.order?.kind!=='standStill'||other.down>0||p.party||playerGroupMember(this,p))return;
   const {position:q,heading,speed}=p.actor.player,{position:center,heading:facing}=other.actor.player;
   if(speed<=0||(center.x-q.x)**2+(center.z-q.z)**2>1)return;
@@ -7250,7 +7257,7 @@ export class WorldPedestrians {
   return this.routePastObstacle(p,order,target,p.walkSpeed,other.collider.handle,other.body,
    {center,forward:{x:Math.sin(facing),z:Math.cos(facing)},halfWidth:.3,halfLength:.3},true);
  }
- private routePastObstacle(p:Pedestrian,order:PointOrder,target:V2,speed:number,collider:number,body:RAPIER.RigidBody,box:BoxFootprint,pedestrian=false){
+ private routePastObstacle(p:Pedestrian,order:ObstacleOrder,target:V2,speed:number,collider:number,body:RAPIER.RigidBody,box:BoxFootprint,turnFirst:boolean){
   const feet=p.actor.player.position;
   const clearOfObstacle=(candidate:RAPIER.Collider)=>candidate.parent()?.handle!==body.handle&&candidate.solverGroups()!==PED_SOLVER_GROUPS;
   const blocked=(from:V2,to:V2)=>!!this.sim.world.castShape({x:from.x,y:feet.y+.96,z:from.z},INTERIOR_ROUTE_ROTATION,
@@ -7261,7 +7268,7 @@ export class WorldPedestrians {
   const pad=Math.max(.175,INTERIOR_ROUTE_PROBE.radius+p.controller.offset()+.05);
   const points=routeRoundObject(feet,target,box,pad,blocked);
   if(!points)return false;
-  p.walkRoundObject={order,collider,points,at:0,speed,pedestrian,until:this.clock+(speed<=p.walkSpeed?8:4),
+  p.walkRoundObject={order,collider,points,at:0,speed,turnFirst,until:this.clock+(speed<=p.walkSpeed?8:4),
    position:body.translation(),rotation:body.rotation()};
   p.blocked=0;
   return true;
@@ -7270,7 +7277,10 @@ export class WorldPedestrians {
   const route=p.walkRoundObject!;
   const timer='remaining' in route.order?route.order:undefined;
   const expired=timer!==undefined&&timer.remaining<=dt;
-  if(p.order===route.order&&!expired&&p.health>0&&p.down===0&&!p.frozen&&!p.air){
+  // A wander task has no scripted order. Its current node owns the
+  // detour until a new task or a different node replaces it.
+  const current=route.order.kind==='wander'?!p.order&&route.order.node===p.target&&!p.loiter&&!p.crossing&&p.flee<=0:p.order===route.order;
+  if(current&&!expired&&p.health>0&&p.down===0&&!p.frozen&&!p.air){
    if(route.pauseUntil===undefined){
     const collider=this.sim.world.getCollider(route.collider),body=collider?.parent();
     // ControlSubTask (iOS 0x1003eff54) breaks for a 500 ms standstill before returning to the original go-to.
@@ -7285,8 +7295,8 @@ export class WorldPedestrians {
       if(timer)timer.remaining-=dt;
       const dx=point.x-feet.x,dz=point.z-feet.z;
       // At contact the blocker is already within one stride. Turning before
-      // the first leg keeps forward locomotion from shoving both bodies along.
-      if(route.pedestrian&&route.at===0){
+      // the first leg prevents orbiting the near corner or shoving a bystander.
+      if(route.turnFirst&&route.at===0){
        const heading=p.actor.player.heading,desired=Math.atan2(dx,dz);
        if(Math.cos(heading-desired)<.998){
         p.actor.player.heading=turnToward(heading,desired,dt,p.headingChange);
@@ -7925,20 +7935,23 @@ export class WorldPedestrians {
   if(!blocker){p.walkIntoDecision=undefined;return undefined;}
   // CEventPotentialWalkIntoPed goes to the decision maker (event 13): TASK_COMPLEX_AVOID_OTHER_PED_WHILE_WANDERING, or
   // no response (R_Tough's neutral column is half and half). The draw is made once for each ped met.
-  if(!retry&&scripted){
-   this.noteEvent(p,EVENT.potentialWalkIntoPed);
-   const relation=this.relationshipTo(p,blocker==='player'?undefined:blocker);
-   if(this.decide(p,EVENT.potentialWalkIntoPed,relation)!==TASK.avoidOtherPed){
-    if(blocker!=='player'&&relation!==RELATIONSHIP.threat&&this.walkPastStandingPed(p,blocker,target,dt))return {x:0,z:0};
+  if(!retry){
+   let avoid=!scripted&&p.walkIntoDecision?.ped===blocker?p.walkIntoDecision.avoid:undefined;
+   let relation:Relationship|undefined;
+   if(avoid===undefined){
+    this.noteEvent(p,EVENT.potentialWalkIntoPed);
+    relation=this.relationshipTo(p,blocker==='player'?undefined:blocker);
+    const task=this.decide(p,EVENT.potentialWalkIntoPed,relation);
+    avoid=task===TASK.avoidOtherPed||!scripted&&task===undefined;
+    if(!scripted)p.walkIntoDecision={ped:blocker,avoid};
+   }
+   // Cache only the advance warning. Contact still has to be tested on
+   // the arriving step, even when this wanderer saw the blocker earlier.
+   if(!avoid){
+    if(blocker!=='player'&&(relation??this.relationshipTo(p,blocker))!==RELATIONSHIP.threat&&
+       this.walkPastStandingPed(p,blocker,target,dt))return {x:0,z:0};
     return;
    }
-  }else if(!retry){
-   if(p.walkIntoDecision?.ped!==blocker){
-    this.noteEvent(p,EVENT.potentialWalkIntoPed);
-    const task=this.decide(p,EVENT.potentialWalkIntoPed,this.relationshipTo(p,blocker==='player'?undefined:blocker));
-    p.walkIntoDecision={ped:blocker,avoid:task===undefined||task===TASK.avoidOtherPed};
-   }
-   if(!p.walkIntoDecision.avoid)return undefined;
   }
   // ComputeAvoidSphere uses 3D overlaps, but ComputeSphere measures the cluster's new radius on the ground plane.
   const points=(p.pedScanner?.entities??[]).flatMap(o=>o==='player'
@@ -8331,7 +8344,7 @@ export class WorldPedestrians {
    const kind=trainKills||contact.powered||vehicleKillsPeds(speedSquared)?pedVehicleImpact(impact.pedIntensity*(trainKills?2:1),-normal.y):'push';
    // A walker can be pushed clear before the controller sweep records the car.
    // Use the actual closing contact and its facing threshold (Android 0x4e4bb0).
-   if((p.mission||p.wanderCar)&&kind==='push'&&!vehicleKillsPeds(speedSquared)&&
+   if((p.mission||p.wanderLeg)&&kind==='push'&&!vehicleKillsPeds(speedSquared)&&
       normal.x*Math.sin(heading)+normal.z*Math.cos(heading)>=.35)p.walkCarContact=body.handle;
    // KillPedWithCar 0x598a30–74. DestroyCarMelee protects the attacker
    // only against their own target below 7.5 m/s. The push still applies.
@@ -10858,7 +10871,7 @@ export class WorldPedestrians {
    if(p.crossing&&(pursuingVehicle||copAssigned||p.order))this.cancelCrossing(p);
    // A parked wander target resumes after UseAttractor. While the ped
    // is sitting even a blocked path node must not start ScratchHead.
-   const wandering=!p.attract&&!pursuingVehicle&&!p.partyCover&&!seekingClient&&!!p.target&&!p.order&&!p.loiter&&!fleeing&&!p.crossing&&!copAssigned&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.scratch<=0;
+   const wandering=!objectSteer&&!p.attract&&!pursuingVehicle&&!p.partyCover&&!seekingClient&&!!p.target&&!p.order&&!p.loiter&&!fleeing&&!p.crossing&&!copAssigned&&!p.investigate&&!p.disturbance&&!holdingEventPose&&p.scratch<=0;
    const canScanWander=wandering&&this.activeWanderer(p)&&!/^(COP|MEDIC|CRIMINAL)$/i.test(pedTypeName(p)??'');
    if(p.admiredVehicle&&(!canScanWander||this.elapsed>=p.admiredVehicle.until)){
     if(p.look&&p.look===p.admiredVehicle.look){p.look=undefined;p.view.setHeadLook(undefined,0);}
@@ -10889,13 +10902,14 @@ export class WorldPedestrians {
    // CTaskComplexWander's go-to also runs CVehiclePotentialCollisionScanner
    // (Android 0x5b082c). Keep the chosen corners only while following this node.
    if(wandering&&p.target&&!p.admiredVehicle&&this.activeWanderer(p)){
-    if(p.wanderCar?.node!==p.target)p.wanderCar={kind:'wander',node:p.target,target:to,moveState:4};
-    if(!p.avoid)({x:dx,z:dz}=this.roundCarsFrom(state.position,p.wanderCar.target,cars,undefined,p.wanderCar,p.blocked,p));
-   }else p.wanderCar=undefined;
+    if(p.wanderLeg?.node!==p.target)p.wanderLeg={kind:'wander',node:p.target,target:to,moveState:4};
+    if(!p.avoid&&!p.walkRoundFire)({x:dx,z:dz}=this.roundCarsFrom(state.position,p.wanderLeg.target,cars,undefined,p.wanderLeg,p.blocked,p));
+   }else p.wanderLeg=undefined;
    if(p.walkRoundFire){
     const {order,target,center,radius}=p.walkRoundFire,at=this.nativeOrigin(p);
-    const point=order.kind==='goToPoint'?order:order.points[order.at];
-    const detour=p.order===order&&point?.x===target.x&&point.z===-target.y&&orderSpeed&&
+    const point=obstacleTarget(order);
+    const walking=order.kind==='wander'?p.wanderLeg===order:p.order===order&&orderSpeed;
+    const detour=walking&&point?.x===target.x&&point.z===-target.y&&
      !p.walkRoundObject&&!p.air&&!p.frozen&&!p.down&&!extinguish&&!hassle&&fireDetour(at,target,center,radius);
     if(detour){dx=detour.x-at.x;dz=at.y-detour.y;}
     else p.walkRoundFire=undefined;
@@ -10908,8 +10922,8 @@ export class WorldPedestrians {
    const waypoint=goTo?.carRoute?.points[goTo.carRoute.at]??(goTo?.kind==='goToPoint'?goTo:goTo?.points[goTo.at]);
    if(p.mission&&waypoint&&!p.walkRoundFire&&goTo?.moveState!==1&&!p.frozen&&!p.air&&!p.walkRound&&!objectSteer&&!hassle&&!extinguish&&orderSpeed&&(dx||dz)){
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},waypoint,true);if(step){dx=step.x;dz=step.z;}
-   }else if(!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
-    const route=p.wanderCar?.carRoute;
+   }else if(!objectSteer&&!p.walkRoundFire&&!pursuingVehicle&&!p.order&&!p.loiter&&!fleeing&&!p.attract&&!p.crossing&&!p.admiredVehicle&&p.health>0&&p.down===0&&(p.avoid||dx||dz)){
+    const route=p.wanderLeg?.carRoute;
     const step=this.avoidOtherPeds(p,dt,{x:dx,z:dz},route?.points[route.at]??to);if(step){dx=step.x;dz=step.z;}
    }else p.avoid=undefined;
    if(p.trainBoarding&&!p.frozen){
@@ -11841,9 +11855,10 @@ export class WorldPedestrians {
    // her window, wandered off under her panic clips). It is not moved at all.
    const pushesDoorBlockers=walkingStraightToDoor&&walkRoundSpeed===undefined&&!held&&!p.frozen&&speed>0;
    const order=p.order;
-   const pointOrder=order?.kind==='goToPoint'||order?.kind==='followNodeRoute'||order?.kind==='followRoute'?order:undefined;
-   const requestedPace=orderSpeed??0;
-   const canWalkRoundObject=pointOrder&&!p.walkRoundObject&&!p.walkRound&&!held&&!p.frozen&&p.health>0&&p.down===0&&speed>.05&&
+   const pointOrder=order?.kind==='goToPoint'||order?.kind==='followNodeRoute'||order?.kind==='followRoute'?order:
+    p.wanderLeg&&!p.wanderLeg.carRoute&&!p.avoid?p.wanderLeg:undefined;
+   const requestedPace=pointOrder?.kind==='wander'?p.walkSpeed:orderSpeed??0;
+   const canWalkRoundObject=pointOrder&&!p.walkRoundObject&&!p.walkRoundFire&&!p.walkRound&&!held&&!p.frozen&&p.health>0&&p.down===0&&speed>.05&&
     requestedPace>0&&!!this.scriptObjectWalkRoundFootprint;
    // Ejected riders can share a landing spot. SET_CHAR_COLLISION also
    // disables contact with other characters while the sweep still finds ground.

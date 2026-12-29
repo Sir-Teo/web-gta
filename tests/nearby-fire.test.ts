@@ -77,3 +77,20 @@ test('potential fire uses the short range, strength and the finite go-to segment
  expect(fireDetour(at,to,{x:2,y:0,z:2},1)).toBeUndefined();
  expect(fireDetour(at,to,{x:2,y:.2,z:0},1)).toEqual({x:2,y:-.8});
 });
+
+test('a wanderer checks fire against the active node and ignores a parked or replaced leg',()=>{
+ const {crowd,ped,scan}=scene(fire(3));
+ crowd.decide.mockImplementation((_:unknown,event:number)=>event===46?TASK.walkRoundFire:TASK.none);
+ const node={position:[8,-1,0]};
+ Object.assign(ped,{target:node,down:0,flee:0,retaliate:0,stagger:0,scratch:0,
+  wanderLeg:{kind:'wander',node,target:{x:8,y:8,z:1},moveState:4}});
+ scan(0);expect(ped.highestEvent.type).toBe(59);
+ ped.wanderLeg.target.y=0;ped.crossing={phase:'stand'};
+ scan(.2);expect(ped.highestEvent.type).toBe(59);
+ ped.crossing=undefined;ped.target={};
+ scan(.4);expect(ped.highestEvent.type).toBe(59);
+ ped.target=node;
+ scan(.6);expect(ped.highestEvent).toEqual({type:46,priority:31});
+ expect(ped.walkRoundFire.order).toBe(ped.wanderLeg);
+ expect(ped.walkRoundFire.target).toEqual({x:8,y:-1,z:0});
+});
