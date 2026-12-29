@@ -1084,3 +1084,21 @@ test.each(['desktop','modified','ineligible'])('MOB_RAN leaves the %s branch int
  expect(globals.getInt32(5468,true)).toBe(0);
  expect(globals.getInt32(5648,true)).toBe(mode==='ineligible'?3:2);
 });
+
+test('HEIST9 keeps the roller door aligned with the forks after releasing Lift on touch',()=>{
+ for(const [touch,axis,offset,y,tracks] of [
+  [false,0,.8,1573,false],[false,128,.8,1573,true],[true,0,.8,1574,false],
+  [true,0,0,1573,true],[true,0,.8,1573,true],[true,0,1.5,1573,true],[true,128,.8,1573,true],
+ ] as const){
+  const {t,runtime}=fixture(101,{getCarMovingComponentOffset:()=>offset},touch);
+  const door=runtime.game.objects.create(1337,{x:2220,y:1572,z:1002},{external:false,missionCleanup:true});
+  t.writeInt({type:3,value:46},17);t.writeInt({type:3,value:49},door.handle);
+  t.writeFloat({type:3,value:287},180);t.writeFloat({type:2,value:296},y);
+  t.writeFloat({type:2,value:31752},1001.6+offset); // +12763…+12771
+  runtime.game.pads.pads[0].rightStickY=axis;
+  // Run the heading, bay position, stick and door commands up to the audio cues.
+  for(const at of [12941,12981,13014])runtime.scriptSpace.set([1,0,4,0],t.base+at);
+  t.ip=t.base+12789;t.run(0,24);
+  expect(door.position.z).toBeCloseTo(tracks?1001.5+offset:1002,3);
+ }
+});

@@ -530,6 +530,13 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     if(i.name!=='PRINT_NOW')return;
     i.name='PRINT_HELP';i.opcode=scmOpcode(i.name);i.parameters.length=1;
    });
+   // Android +12798…+12868 keeps tracking the forks after Lift is released.
+   // The OR at +12813 accepts every finite height, including both end stops.
+   rules.set(12861,(t,i)=>{
+    if(i.name!=='GOTO_IF_FALSE'||t.condition)return;
+    const offset=world(t,i,'getCarMovingComponentOffset')(t.readInt({type:3,value:46}));
+    t.condition=offset>0||offset<1.5;
+   });
    break;
   case 103: // MANSIO2 +9163 places the piloted Hydra three metres south on the carrier lift.
    literal('CREATE_CAR',[9130],2,Math.fround(515.36));break;
