@@ -1,3 +1,4 @@
+import {CHEATS} from '../src/simulation/nativeCheats';
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {readDff} from '../src/assets/dff';
@@ -23,8 +24,26 @@ test('body meshes switch independently of parent frames while wheels retain thei
   const lod=bindNativeCarLod(visual.root,model,wheels),meshes:any[]=[];visual.root.traverse(node=>{if(node.userData.nativeAtomic!==undefined)meshes[node.userData.nativeAtomic]=node;});
   expect(meshes.map(m=>m.visible)).toEqual([false,true,true]);expect(visual.root.getObjectByName('chassis_vlo')!.visible).toBe(true);
   lod.update(9800,1);expect(meshes.map(m=>m.visible)).toEqual([true,false,true]);
+  lod.update(9800,1,true);expect(meshes.map(m=>m.visible)).toEqual([false,false,true]);
+  lod.refresh();expect(meshes.map(m=>m.visible)).toEqual([false,false,true]);
   lod.update(45001,1);expect(meshes.map(m=>m.visible)).toEqual([false,false,false]);
   lod.update(0,1);expect(meshes.map(m=>m.visible)).toEqual([false,true,true]);
   expect(()=>lod.update(NaN,1)).toThrow();expect(meshes.map(m=>m.visible)).toEqual([false,true,true]);
  }finally{visual.dispose();}
+});
+
+test('invisible cars affect quads but leave ordinary motorcycle frames intact',async()=>{
+ const {WorldBike}=await import('../src/simulation/WorldBike');
+ const calls:boolean[]=[];
+ const bike=Object.assign(Object.create(WorldBike.prototype),{assets:{vehicle:{type:'bike'}},
+  lod:{update:(_d:number,_m:number,wheelsOnly=false)=>calls.push(wheelsOnly)}});
+ try{
+  CHEATS.enable('invisibleCar');
+  bike.setViewDistance(0,1);
+  bike.assets.vehicle.type='quad';
+  bike.setViewDistance(0,1);
+  CHEATS.disable('invisibleCar');
+  bike.setViewDistance(0,1);
+  expect(calls).toEqual([false,true,false]);
+ }finally{CHEATS.disable('invisibleCar');}
 });

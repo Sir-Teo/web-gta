@@ -1,3 +1,4 @@
+import {CHEATS} from './nativeCheats';
 import {matrixFromNative,vectorFromNative} from '../core/nativeArrays';
 import {assertNativeVehicleTerrainSupport} from './nativeVehicleTerrainSupport';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
@@ -162,7 +163,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
    const drawn:DrawnPart={paint:bindNativeCarPaint(part.materialBindings,assets.lightTexture),ok,dam,component,role,replaced,everyDetail};
    if(currentColors)drawn.paint.setColors(currentColors);
    part.setNight(currentNight);parts.set(part,drawn);applyPartDamage(drawn);if(currentAlpha<1)setAlpha(currentAlpha);
-   part.root.visible=everyDetail||!lod||lod.detail==='high';
+   part.root.visible=everyDetail||!lod||!CHEATS.isActive('invisibleCar')&&lod.detail==='high';
    return part;
   };
   let currentColors=assets.colors,currentNight=0,currentAlpha=1;
@@ -306,9 +307,11 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     /** Detached copy of a component's currently visible atomics in native frame space, for flying components. */
     cloneComponent(name:string){const frame=frames.named.get(name);if(!frame)return;frame.updateWorldMatrix(true,true);const copy=new Group();frame.traverse(o=>{if(o!==frame&&o instanceof Mesh&&o.visible&&(o.parent===frame||o.parent?.visible)){const mesh=o.clone(false);mesh.matrixAutoUpdate=false;mesh.matrix.copy(new Matrix4().copy(frame.matrixWorld).invert().multiply(o.matrixWorld));copy.add(mesh);}});return copy.children.length?{object:copy,matrixWorld:frame.matrixWorld.clone()}:undefined;},
     setViewDistance(distanceSquared:number,generationMultiplier:number){
-     requireAsset(!disposed,'Native car is disposed.');const result=lod!.update(distanceSquared,generationMultiplier);
+     requireAsset(!disposed,'Native car is disposed.');
+     // Android CAutomobile::Render (0x6afbe4) draws only the wheel atomics.
+     const wheelsOnly=CHEATS.isActive('invisibleCar'),result=lod!.update(distanceSquared,generationMultiplier,wheelsOnly);
      // The parts are high-detail atomics: the far _vlo model draws without them.
-     for(const [part,drawn] of parts)part.root.visible=drawn.everyDetail?result.detail!=='culled':result.detail==='high';
+     for(const [part,drawn] of parts)part.root.visible=drawn.everyDetail?result.detail!=='culled':!wheelsOnly&&result.detail==='high';
      return result;},
     setColors(colors:NativeCarColors){requireAsset(!disposed,'Native car is disposed.');paint!.setColors(colors);currentColors=colors;for(const part of parts.values())part.paint.setColors(colors);},
     /** Accepted pedal braking lights the rear lamps; night lights enable both front and rear slots. */

@@ -526,7 +526,7 @@ export class WorldBike extends DrivableVehicle {
  /** CVehicleModelInfo's detail switch: chassis_vlo stands in for the full model only past the LOD distance. */
  private lod?:ReturnType<typeof bindNativeCarLod>;
  /** The camera's squared distance this frame, which picks the bike's detail (as for cars). */
- setViewDistance(distanceSquared:number,generationMultiplier:number){return this.lod?.update(distanceSquared,generationMultiplier);}
+ setViewDistance(distanceSquared:number,generationMultiplier:number){return this.lod?.update(distanceSquared,generationMultiplier,this.quad&&CHEATS.isActive('invisibleCar'));}
  constructor(private sim:Simulation,scene:Scene,readonly assets:NativeBikeAssets,position:{x:number;y:number;z:number},heading=0,private readonly road?:RoadMaterials){
   super();
   requireAsset(PLAYABLE_BIKES[assets.vehicle.id]&&assets.collision,'Unresolved bike resources.');

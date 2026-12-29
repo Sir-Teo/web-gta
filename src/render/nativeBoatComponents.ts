@@ -35,7 +35,22 @@ export function bindNativeBoatComponents(root:Object3D,model:number){
  const point=new Vector3();
  let angle=0,scan=0;const radar=model===430||model===453||model===454;
  const flap=model===484&&nodes.flap?new NativeBoatFlap():undefined;
+ // CBoat::Render (Android 0x6c10ac) skips the clump, but PreRender
+ // still draws the moving radar's first atomic on 430, 453 and 454.
+ let hidden:Mesh[]|undefined;
  return {
+  setHullHidden(hide:boolean){
+   if(hide===!!hidden)return;
+   if(hidden){
+    for(const mesh of hidden)mesh.visible=true;
+    hidden=undefined;
+    return;
+   }
+   const radarMesh=radar?nodes.moving?.children.find(o=>o instanceof Mesh):undefined;
+   const visible:Mesh[]=[];
+   root.traverse(o=>{if(o instanceof Mesh&&o!==radarMesh&&o.visible){o.visible=false;visible.push(o);}});
+   hidden=visible;
+  },
   needsMotion:!!flap,
   opacity:(material:Material)=>opacity.get(material),
   propellerPositions:()=>{root.updateWorldMatrix(true,true,true);return [nodes.staticProp,nodes.staticProp2].map(node=>{if(!node)return undefined;point.setFromMatrixPosition(node.matrixWorld);return {x:point.x,y:point.y,z:point.z};});},

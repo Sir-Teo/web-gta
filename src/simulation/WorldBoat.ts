@@ -1,3 +1,4 @@
+import {CHEATS} from './nativeCheats';
 import type {Vec3} from '../core/math';
 import type {PedestrianHit} from './vehiclePedContact';
 import {vehicleSolverGroups} from './solverGroups';
@@ -604,6 +605,7 @@ export class WorldBoat extends DrivableVehicle {
  }
  contactBrightness(_night:number){return BOAT_CONTACT_BRIGHTNESS;}
  setLighting(rgb:readonly number[]|undefined,multiplier:number,night:number,lights?:NativePointLights,worldAmbient?:readonly number[]){
+  this.components?.setHullHidden(CHEATS.isActive('invisibleCar'));
   const contact=worldAmbient?nativeContactLightMultiplier(worldAmbient,BOAT_CONTACT_BRIGHTNESS):1;
   const darkening=this.wrecked?1:setNativePhysicalLighting(this.ambient,rgb,multiplier*contact,contact,this.root,lights);
   if(this.reflection){

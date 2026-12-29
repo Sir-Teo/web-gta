@@ -1,3 +1,4 @@
+import {CHEATS} from '../src/simulation/nativeCheats';
 import {readFileSync} from 'node:fs';
 import {afterEach,beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -179,4 +180,30 @@ test('a composed car skips clean scene visits and updates moving components even
  expect(visits).toBe(1);
  expect(windowFrame.matrixWorld.equals(moved)).toBe(true);
  car.dispose();
+});
+
+test('invisible cars keep the wheels, replacement rims and normal distance culling, then restore the body',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const car=installNativeCar(world,new Scene(),assets(),pose,response);
+ const view=(distance=0)=>{
+  car.setViewDistance(distance,1);
+  const drawn:Mesh[]=[];car.root.traverseVisible(o=>{if(o instanceof Mesh)drawn.push(o);});
+  return drawn;
+ };
+ const normal=view();
+ const add=car.attachPart(assets().model,[],'wheel_lf_dummy');
+ expect(add).toBeTypeOf('function');
+ try{
+  CHEATS.enable('invisibleCar');
+  expect(view()).toHaveLength(4);
+  expect(view(9800)).toHaveLength(4);
+  expect(view(45001)).toHaveLength(0);
+  add!();
+  const replace=car.attachPart(assets().model,[],'wheel_lf_dummy',{replace:true,everyDetail:true});
+  expect(view()).toHaveLength(5); // three stock wheels and the two synthetic rim atomics
+  replace!();
+  expect(view()).toHaveLength(4);
+  CHEATS.disable('invisibleCar');
+  expect(view()).toEqual(normal);
+ }finally{CHEATS.disable('invisibleCar');car.dispose();}
 });

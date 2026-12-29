@@ -84,3 +84,39 @@ test('smash n boom blows up the car the player rams',async({page})=>{
  await expect.poll(async()=>(await state()).fleet?.cars.find((c:any)=>c.modelId===408)?.wrecked,{timeout:5000}).toBe(true);
  expect(errors).toEqual([]);
 });
+
+test('the typed invisible car toggle keeps fitted wheels and restores the body and spoiler',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().player.grounded);
+ await page.evaluate(async()=>{
+  const g=(window as any).__game,fleet=g.fleet(),up=fleet.catalog.upgrades;
+  const car=await fleet.spawnScriptCar(560,{x:2481,y:g.groundAt(2481,1666,40),z:1666},Math.PI/2);
+  (window as any).__sultan=car;
+  fleet.drawUpgradePart(car,up.idOf('wheel_sr6'));
+  fleet.drawUpgradePart(car,up.idOf('spl_a_s_b'));
+ });
+ const visible=()=>page.evaluate(()=>{
+  const car=(window as any).__sultan.car,root=car.root,wheels=new Set(Object.values(car.wheelFrameNames()));
+  let body=0,spoiler=0,rims=0;
+  root.traverseVisible((mesh:any)=>{
+   if(mesh.userData.nativeAtomic===undefined)return;
+   let part=false;
+   for(let frame=mesh;frame;frame=frame.parent){
+    if(frame.userData.nativePart)part=true;
+    if(wheels.has(frame.name)){if(part)rims++;return;}
+    if(frame.name==='ug_spoiler'&&part){spoiler++;return;}
+   }
+   body++;
+  });
+  return {body,spoiler,rims};
+ });
+ await expect.poll(async()=>{const v=await visible();return v.body>0&&v.spoiler>0&&v.rims>=4;},{timeout:15000}).toBe(true);
+ const before=await visible();
+ await page.keyboard.type('XICWMD',{delay:30});
+ await expect.poll(visible).toEqual({body:0,spoiler:0,rims:before.rims});
+ await page.keyboard.type('XICWMD',{delay:30});
+ await expect.poll(visible).toEqual(before);
+});

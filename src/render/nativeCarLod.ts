@@ -26,10 +26,16 @@ export function bindNativeCarLod(root:Object3D,model:DffModel,wheels:Record<CarW
   targets.push({node:matches[0],role:wheelFrames.has(atomic.frame)?'wheel':model.frames[atomic.frame].name.includes('_vlo')?'low':'high'});
  });
  // An atomic a tuning part has replaced (the upgrade's replacement destroyed it) stays hidden at every detail.
- let current:'high'|'low'|'culled'='high';
- const apply=(detail:'high'|'low'|'culled')=>{current=detail;for(const {node,role} of targets)node.visible=detail!=='culled'&&(role==='wheel'||role===detail)&&!node.userData.nativeReplaced;};
+ let current:'high'|'low'|'culled'='high',wheelsOnly=false;
+ const apply=(detail:'high'|'low'|'culled')=>{
+  current=detail;
+  for(const {node,role} of targets)node.visible=detail!=='culled'&&(role==='wheel'||!wheelsOnly&&role===detail)&&!node.userData.nativeReplaced;
+ };
  apply('high');
- return {update(distanceSquared:number,generationMultiplier:number){const result=nativeCarLod(distanceSquared,generationMultiplier);apply(result.detail);return result;},
-  /** The detail last chosen; the replaced atomics' visibility put right after a part comes off. */
+ return {update(distanceSquared:number,generationMultiplier:number,hideBody=false){
+   const result=nativeCarLod(distanceSquared,generationMultiplier);
+   wheelsOnly=hideBody;apply(result.detail);return result;
+  },
+  /** The detail last chosen, including a wheel-only render when a part comes off. */
   get detail(){return current;},refresh(){apply(current);}};
 }

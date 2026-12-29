@@ -57,3 +57,17 @@ test('propeller origins retain primary/secondary slots and follow the current mo
  const f=fixture();f.root.position.set(10,20,30);f.root.rotation.z=Math.PI/2;f.nodes.staticProp2.matrix.setPosition(-1,2,3);const points=f.component.propellerPositions();expect(points[0]!.x).toBeCloseTo(8,12);expect(points[0]!.y).toBeCloseTo(21,12);expect(points[0]!.z).toBe(33);expect(points[1]!.x).toBeCloseTo(8,12);expect(points[1]!.y).toBeCloseTo(19,12);
  const root=new Group(),secondary=new Group();secondary.name=BOAT_COMPONENT_NAMES.staticProp2;root.add(secondary);expect(bindNativeBoatComponents(root,452).propellerPositions()).toEqual([undefined,{x:0,y:0,z:0}]);
 });
+
+test.each([430,453,454,452])('invisible vehicles hide model %i but retain a separately drawn radar',model=>{
+ const {root,nodes,component}=fixture(model),hidden=nodes.rudder.children[0];
+ hidden.visible=false;
+ const drawn=()=>{const meshes:Mesh[]=[];root.traverseVisible(o=>{if(o instanceof Mesh)meshes.push(o);});return meshes;};
+ const before=drawn();
+ component.setHullHidden(true);
+ component.update(.3,.1,.02);
+ component.setHullHidden(true);
+ expect(drawn()).toEqual(model===452?[]:[nodes.moving.children[0]]);
+ component.setHullHidden(false);
+ expect(drawn()).toEqual(before);
+ expect(hidden.visible).toBe(false);
+});
