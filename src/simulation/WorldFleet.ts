@@ -48,6 +48,7 @@ import {PLAYER_ENTER_SPEED_LIMIT} from '../vehicle/entry';
 import type {TrainPassengerHost} from './nativeTrainPassengers';
 import {TrainCabEntry,TrainCabExit} from './nativeTrainCab';
 import {WorldTrain,trainCarriageModel} from './WorldTrain';
+import {setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity} from './nativeFrozenVehicle';
 import type {ScriptVehiclePlacement} from './ScmVehiclePool';
 import {TRAIN_TYPES,TRAIN_TRACK_FILES,readTrainTrack,stationDistances,type TrainTrack} from './nativeTrainTracks';
 import {type TrainControls,createAmbientTrain,createMissionTrain,nextStation,setTrainCruiseSpeed,setTrainSpeed,skipTrainToAllowedStation,trainStationControl,NativeTrainCarriage,type TrainLighting} from './nativeTrain';
@@ -2327,11 +2328,25 @@ export class WorldFleet {
    }
   }
  }
- /** SetNewTrainPosition updates the entity immediately; ProcessControl follows the rail on the next step. */
- setTrainPosition(train:WorldTrain,point:{x:number;y:number;z:number}){
-  const tracks=this.loadedTracks,c=train.carriage;if(!tracks)return;
-  c.setPositionOnTrack(tracks[c.trackId],point);
-  train.applyPose(true);
+ /** Android SetNewTrainPosition (0x6d7d00) projects onto the track. The generic
+  * CTrain::Teleport (0x6d7d54) resets body motion and leaves rail progress alone.
+  * Both change position even if the carriage is no longer on the rails. */
+ setTrainPosition(train:WorldTrain,point:{x:number;y:number;z:number},mode:'mission'|'teleport'='mission'){
+  const c=train.carriage,body=train.body;
+  if(mode==='teleport'){
+   c.position=[Math.fround(point.x),Math.fround(point.y),Math.fround(point.z)];
+   c.moveSpeed=[0,0,0];c.turnSpeed=0;
+   setScriptVehicleLinearVelocity(body,{x:0,y:0,z:0});
+   setScriptVehicleAngularVelocity(body,{x:0,y:0,z:0},false);
+  }else{
+   const track=this.loadedTracks?.[c.trackId];if(!track)return;
+   c.setPositionOnTrack(track,point);
+  }
+  const [x,y,z]=c.position,at={x,y:z,z:-y};
+  body.setTranslation(at,true);
+  if(body.isKinematic())body.setNextKinematicTranslation(at);
+  if(mode==='teleport')this.vehicleSectors.teleport(train);
+  if(train.occupied)this.syncTrainDriver(true);
  }
  /** A carriage leaves the world (CWorld::Remove and delete); its neighbours let go of it. */
  removeTrainCarriage(train:WorldTrain){

@@ -338,7 +338,7 @@ function vesselDoorPoint(vessel:WorldPlane|WorldBoat,seat:'driver'|number){
  * base on the requested floor. Solid bicycle tyres extend below the hull. */
 function scriptVehicleBaseOffset(vehicle:unknown){
  if(isScriptBike(vehicle)||vehicle instanceof WorldPlane)return vehicle.baseOffset;
- if(isScriptCar(vehicle))return -vehicle.nativeBody.boundsMin.z;
+ if(isScriptCar(vehicle)||vehicle instanceof WorldTrain)return -vehicle.nativeBody.boundsMin.z;
  if(vehicle instanceof WorldBoat)return -vehicle.assets.collision!.bounds.min[2];
  return 0;
 }
@@ -14424,11 +14424,9 @@ async function boot() {
                    if(body.isKinematic())body.setNextKinematicRotation(rotation);
                    return;
                   }
-                  // Generic SET_CAR_COORDINATES invokes CTrain::Teleport (0x6d7d54).
-                  // The dedicated SET_MISSION_TRAIN_COORDINATES only changes the track position.
                   if(car instanceof WorldTrain){
-                   fleet?.setTrainPosition(car,position);
-                   fleet?.vehicleSectors.teleport(car);
+                   fleet?.setTrainPosition(car,position,'teleport');
+                   if(car.occupied)requestScriptTeleportTerrain();
                    return;
                   }
                   target.settleSpawnGround=undefined;
