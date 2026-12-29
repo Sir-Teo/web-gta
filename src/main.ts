@@ -463,6 +463,7 @@ import {WorldWaterCannons,fireTruckEmission,pushPlayerWithWater} from './simulat
 import {initialTankTurret,stepTankTurret,stepTankTurretPad,tankShotDirection,tankDefaultMuzzle,TANK_FIRE_INTERVAL_MS,TANK_SHOT_RANGE,TANK_RECOIL,type TankTurret} from './simulation/nativeTankControl';
 import {carLightPools} from './render/carLightPools';
 import {pedTypeAtLeastDealer,playerKilledADealer,updateDealerStrengths} from './simulation/nativePopCycleEvents';
+import {NativeSexAppeal} from './simulation/nativeSexAppeal';
 import {CHEATS,applyStaminaCheat,megaPunchBlow,playerWeaponProofCheat,type CheatName,type PopulationTheme} from './simulation/nativeCheats';
 import {rightDoorAlignSlot,vehicleAnimation,VEHICLE_ANIM,VEHICLE_ANIM_GROUP_TABLES} from './assets/vehicleAnimGroups';
 import {stepFogReduction} from './world/nativeFogReduction';
@@ -1984,6 +1985,7 @@ async function boot() {
   return ref;
  };
  const playerRide=()=>fleet?.occupiedTrain??nonTrainRide();
+ const sexAppeal=new NativeSexAppeal(model=>fleet?.vehicleClass(model));
  // LeaveCar owns its initial CarDriveTimed delay too. An order for a
  // different vehicle cannot protect the current seat at handoff.
  const playerExitOrdered=()=>playerTasks.leavingCar&&
@@ -7708,6 +7710,7 @@ async function boot() {
     // CGameLogic::Update derives total respect before CGangWars' periodic territory refresh.
     const game=mission?.runtime.game;
     game?.stats.updateRespect(game.money,gangWars?.territoryUnderControlPercentage??0,tagManager?.percentageTagged()??0,cheats.isActive('maxRespect'));
+    if(game)sexAppeal.update(game.stats,sim.player.position,playerRide(),cheats.isActive('maxSexAppeal'));
     checkForbiddenTerritory(frame);
     if((frame&255)===56&&!game?.playerInfo.cutsceneProcessing&&!cutscenes?.running)gangWars?.updateTerritoryUnderControlPercentage();
     guard('fleet.update',()=>{
