@@ -178,7 +178,7 @@ export class WorldCar extends DrivableVehicle {
  freebies=true;freebieModelRequested?:boolean;
  /** The player's pad as this car reads it this step: the car-gun button, looking left, right or behind, and a fresh
   * horn press. The host sets it for the player's car. */
- pad:{carGun:boolean;looking:boolean;hornJustDown:boolean;stick?:{leftRight:number;upDown:number};hydraulicJump?:boolean;
+ pad:{carGun:boolean;carGunPressed?:boolean;looking:boolean;hornJustDown:boolean;stick?:{leftRight:number;upDown:number};hydraulicJump?:boolean;
   /** GetSteeringUpDown (−1 pushed forward, +1 pulled back) and GetAccelerate, for the mid-air control. */
   steerUpDown?:number;accelerate?:boolean;
   /** The hovercraft's yoke and independent accelerator and brake buttons. */
@@ -1238,7 +1238,9 @@ export class WorldCar extends DrivableVehicle {
   // CAutomobile::ProcessControl: the all-cars-nitro cheat fits every car with endless nitro each step, and a car
   // with nitro runs NitrousControl (STATUS_PHYSICS, a car the game drives, fires it without a pad).
   if(taxiBoost||CHEATS.isActive('allCarsNitro'))this.car.fitEndlessNitro();
-  if(this.car.nitro.installed)this.car.nitrousControl(0,seconds*50,this.gasPedal,playerControl&&this.occupied?{fire:this.pad.carGun,looking:this.pad.looking}:undefined,status===3);
+  // A mouse click or Ctrl tap can finish between physics steps. Use its press once, never the later release.
+  if(this.car.nitro.installed)this.car.nitrousControl(0,seconds*50,this.gasPedal,playerControl&&this.occupied?
+   {fire:this.pad.carGun||!!this.pad.carGunPressed,looking:this.pad.looking}:undefined,status===3);
   // SkipPhysics stops only the physics: damage, fire and the controls above still run.
   // A kinematic load's Rapier velocity can be zero while travelling.
   // Don't accumulate parked frames from it and then sleep on release.

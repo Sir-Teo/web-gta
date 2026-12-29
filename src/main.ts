@@ -8709,7 +8709,7 @@ async function boot() {
          // GetHydraulicJump reads ShockButtonR, TOGGLE_SUBMISSIONS in a car: the '2' key and numpad plus.
          const hovercraftStick=fleet?.occupied?.modelId===539?input.activeStick:undefined;
          const steerUpDown=Number(input.down('ArrowDown'))-Number(input.down('ArrowUp'));
-         carPad={carGun:input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'),looking,hornJustDown:horn&&!hornHeldLast,stick,hydraulicJump:input.down('Digit2')||input.down('NumpadAdd'),
+         carPad={carGun:input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'),carGunPressed:mouse||key,looking,hornJustDown:horn&&!hornHeldLast,stick,hydraulicJump:input.down('Digit2')||input.down('NumpadAdd'),
           // VEHICLE_STEERUP / STEERDOWN are the arrow keys on the PC; GetAccelerate is W (the port's arrows also drive).
           steerUpDown,accelerate:input.down('KeyW'),hovercraft:fleet?.occupied?.modelId===539?{
            pitch:hovercraftStick?-(input.stickFromPad?hovercraftStick.y:stickSteering(hovercraftStick.y)):steerUpDown,
