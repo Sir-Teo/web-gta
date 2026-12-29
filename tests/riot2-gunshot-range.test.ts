@@ -45,6 +45,16 @@ test('an NPC source uses its own origin and still skips the source and its group
  expect(forwarded).toEqual([expect.objectContaining({byPlayer:false,sourcePedType:'GANG3',origin:{x:100,y:1,z:0}})]);
 });
 
+test('busy guards record shots in earshot without reconsidering their assigned tasks',()=>{
+ const guard=ped(1,5,{mission:true,order:{kind:'killPed'}}),officer=ped(2,10,{mission:true,officer:true,arrest:2});
+ const far=ped(3,11,{mission:true,retaliate:1}),world=crowd([guard,officer,far],()=>10);
+ Object.assign(world,{takesPriority:()=>{throw new Error('reconsidered an active task');}});
+ world.gunShot({x:0,y:1,z:0},false);
+ expect(guard.highestEvent?.type).toBe(EVENT.shotFired);
+ expect(officer.highestEvent?.type).toBe(EVENT.shotFired);
+ expect(far.highestEvent).toBeUndefined();
+});
+
 test('a missing NPC source is not heard as a nearby shot or attributed to CJ',()=>{
  const witness=ped(1,1),world=crowd([witness],()=>-1);
  const forwarded:unknown[]=[];world.onGunShot=shot=>forwarded.push(shot);

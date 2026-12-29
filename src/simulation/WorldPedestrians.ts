@@ -2606,10 +2606,11 @@ export class WorldPedestrians {
     const fov=senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense),range=gunshotSenseRange(!!p.mission||!!p.attackWave,this.gunshotSenseRangeForRiot2(),fov);
     if(!gunshotWithinRange(origin,this.nativeOrigin(p),range))continue;
     if(silent&&!canSeeGunshot(this.sim.world,{x:q.x,y:q.y+PED_ORIGIN_HEIGHT,z:q.z},p.actor.player.heading,start,p.body,sourceBody))continue;
+    // CEventGroup::Add records a heard shot for scripts even when an active task blocks the response.
+    this.noteEvent(p,EVENT.shotFired);
     this.glanceAtGunshot(p,source);
     // The glance is secondary; active fights and assigned police duties keep their primary task.
     if(p.retaliate>0||p.attackWave||p.warFoe||p.turfFoe||p.order?.kind==='killPed'||p.officer&&(p.goTo||p.arrest>0))continue;
-    this.noteEvent(p,EVENT.shotFired);
     // Player gunfire can replace an NPC gunshot response, but not damage or an aimed gun.
     if(!this.takesPriority(p,EVENT.shotFired,source))continue;
     if(this.shotFiredResponse(p,source))continue;

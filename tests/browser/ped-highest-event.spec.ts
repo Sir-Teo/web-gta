@@ -35,12 +35,21 @@ test('VCRASH1 clears the aimed-gun response but its target still records the eve
   const behind=aim(target,270),facing=aim(target,90),normal=aim(control,90);
   crowd.clearMissionEvents();
   const cleared=world.getCharHighestPriorityEvent(target);
+  world.setPedRelationship(target,4,0);
   crowd.damageCollider(m.peds.entity(target).collider.handle,5,{x:1,z:0},'bullet',{weapon:22,byPlayer:true,piece:3});
-  return {behind,facing,normal,cleared,injured:aim(target,90)};
+  const injured=aim(target,90);
+  // On the next script tick the target still retaliates for the hit, but hears a new shot.
+  crowd.clearMissionEvents();
+  const p=g.sim.player.position;
+  crowd.gunShot({x:p.x,y:p.y+1,z:p.z},false);
+  const retaliating={highest:world.getCharHighestPriorityEvent(target),
+   hit:world.pedIsRespondingToEvent(target,9),shot:world.pedIsRespondingToEvent(target,15)};
+  return {behind,facing,normal,cleared,injured,retaliating};
  },handles);
  expect(result).toEqual({
   behind:{highest:0,responding:false},facing:{highest:31,responding:false},
   normal:{highest:31,responding:true},cleared:0,injured:{highest:9,responding:false},
+  retaliating:{highest:15,hit:true,shot:false},
  });
 });
 
