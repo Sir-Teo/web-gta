@@ -990,12 +990,37 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('SET_CHAR_HEALTH',[7096],1,500);
    literal('SET_CHAR_HEALTH',[12713],1,50);break;
   case 113: // SHRANGE
+   // Android +13877/+13920 starts the second and longer targets closer.
+   literal('ADD_VAL_TO_FLOAT_VAR',[13841],1,2.5);
+   literal('ADD_VAL_TO_FLOAT_VAR',[13884],1,5);
+   // +14825..14992 caps elapsed time, keeping the original divisors.
+   // The target travels six units before stopping at each difficulty.
+   for(const [test,limit] of [[14789,12000],[14865,9000],[14941,6000]]){
+    literal('IS_INT_VAR_GREATER_THAN_NUMBER',[test],1,limit);
+    literal('SET_VAR_INT',[test+15],1,limit);
+   }
+   literal('ADD_VAL_TO_FLOAT_VAR',[15222],1,10);
+   // Only north-facing ranges execute +15327..15392. Apply the offset
+   // after the slide calculation, before SET_OBJECT_COORDINATES.
+   rules.set(15291,t=>{
+    if(t.readFloat({type:3,value:63})!==0)return;
+    const lane=t.readInt({type:2,value:7448});
+    const kind=t.readInt({type:2,value:32100+4*lane});
+    const y={type:2 as const,value:296};
+    if(kind===2||kind===3||kind===4)t.writeFloat(y,t.readFloat(y)-(kind===2?2.5:5));
+   });
    // +10569 and +10637 clear each loaner before restoring its slot.
    // Reversing these deletes CJ’s own shotgun or carries over range ammo.
    literal('REMOVE_WEAPON_FROM_CHAR',[10547],1,25);
    literal('REMOVE_WEAPON_FROM_CHAR',[10615],1,28);
    literal('SET_CHAR_ACCURACY',[3278],1,85);
    literal('SET_CHAR_ACCURACY',[5170,5193],1,75);
+
+   // Android +1389..1407 checks the range phase before polling widget 71.
+   // Keep Triangle available to physical controls.
+   if(touch)rules.set(1383,t=>{
+    if(t.host?.game&&t.readInt({type:2,value:32280})>0)t.host.game.pads.rangeCancel=true;
+   });
    literal('SET_CHAR_ACCURACY',[11596,12641],1,80);break;
   case 97: // HEIST3 uses style 1 for the route and its individual legs.
    literal('TASK_DRIVE_POINT_ROUTE_ADVANCED',[3639,4509,15999],5,1);

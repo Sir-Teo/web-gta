@@ -238,6 +238,9 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Nitrous',code:'ControlLeft',className:'nitro',modes:['vehicle'],contextual:true,icon:'bolt',art:'hud_nitro'},
  // A cutscene, or a scripted scene in the widescreen bars: the cluster gives way to Skip (CCutsceneMgr's skip is Space or
  // Return just pressed), offered while the scene can be skipped.
+ // CWidgetButtonMissionCancel::Update uses Drop Jetpack in the Enter
+ // slot for SHRANGE. MenuBack pulses Triangle on release.
+ {label:'Quit shooting range',code:'MenuBack',className:'range-cancel',modes:['foot','scope','cutscene'],slot:'enter',contextual:true,onRelease:true,art:'hud_drop_jetpack'},
  {label:'Quit exercise',code:'MenuBack',className:'gym-quit',modes:['foot'],slot:'enter',contextual:true,onRelease:true,art:'hud_x'},
  {label:'Quit pool',code:'PoolQuit',className:'pool-quit',modes:['foot'],slot:'enter',contextual:true,onRelease:true,art:'hud_x'},
  {label:'Confirm export',code:'ConfirmExport',className:'export-confirm',modes:['cutscene'],contextual:true,onRelease:true,art:'mission_start'},

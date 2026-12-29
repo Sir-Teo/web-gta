@@ -42,6 +42,20 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
  return {run,t,give,task,runtime};
 }
 
+test.each([false,true])('SHRANGE offers Cancel after entry and keeps physical Triangle (touch %s)',touch=>{
+ const {runtime,t,run}=fixture(113,{},touch);
+ const pads=runtime.game.pads;
+ for(const stage of [0,1,2,5,20,0]){
+  t.writeInt({type:2,value:32280},stage);
+  pads.rangeCancel=false;pads.pads[0].triangle=0;
+  run(1383);
+  expect(pads.rangeCancel).toBe(touch&&stage>0);
+  expect(t.condition).toBe(false);
+  pads.pads[0].triangle=255;run(1383);
+  expect(t.condition).toBe(true);
+ }
+});
+
 test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop (touch %s)',touch=>{
  for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[67,1],[69,6],[74,1],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
   const {start,end}=header.missions[id];
@@ -653,6 +667,40 @@ test.each([false,true])('HOODS5 starts Sweet’s counter and schedules its first
  expect([health(),deadline(),rolls.length]).toEqual([initial,first,2]);
  run(3513,first+1);
  expect([health(),deadline(),rolls.length]).toEqual([initial-3,first+2501,0]);
+});
+
+test.each([[1,5],[2,7.5],[3,10],[4,10]])('SHRANGE type %i starts at the Android target depth', (kind,depth)=>{
+ const {t}=fixture(113);
+ t.writeInt({type:2,value:7448},1);
+ t.writeInt({type:2,value:32104},kind);
+ t.scriptSpace.set([1,0,4,0],t.base+13894);
+ t.ip=t.base+13663;t.run(0,30);
+ expect(t.readFloat({type:2,value:296})).toBe(depth);
+});
+
+test.each([[0,1,12000,20000,0,4],[270,2,9000,15000,4,0],[90,3,6000,10000,-9,0]])(
+ 'SHRANGE facing %i stops the moving target after six units', (heading,round,limit,divisor,dx,dy)=>{
+ const {t,runtime}=fixture(113);
+ const frame=runtime.game.objects.create('TARGET_FRAME',{x:100,y:200,z:30},{external:false,missionCleanup:true});
+ const lane=2;
+ const set=(value:number,n:number)=>t.writeInt({type:2,value},n);
+ set(7448,lane);set(7456,1);set(32100+lane*4,4);
+ set(32264+lane*4,150);set(32284+lane*4,round);
+ set(32388+lane*32,frame.handle);
+ t.locals.setFloat32(36*4,100,true);t.locals.setFloat32(40*4,200,true);
+ t.locals.setFloat32(63*4,heading,true);
+ t.scriptSpace.set([1,0,4,0],t.base+15324);
+ for(const ms of [limit/2,limit+350]){
+  t.locals.setInt32(32*4,ms+150,true);
+  t.ip=t.base+14688;t.run(0,100);
+  const elapsed=Math.min(ms,limit);
+  expect(t.readInt({type:2,value:32308})).toBe(elapsed);
+  expect(t.readFloat({type:2,value:32324})).toBeCloseTo(elapsed/divisor*10);
+  const remaining=6-elapsed/divisor*10;
+  expect(frame.position.x).toBeCloseTo(100+dx+Math.sign(dx)*remaining);
+  expect(frame.position.y).toBeCloseTo(200+dy+(dy?remaining:0));
+  expect(frame.position.z).toBe(30);
+ }
 });
 
 test.each([[25,28],[26,29],[27,32],[0,0]])('SHRANGE restores shotgun %i and SMG %i without range ammo',(shotgun,smg)=>{

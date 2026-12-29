@@ -7653,7 +7653,7 @@ async function boot() {
     const loader=loaderControl();touch.setCarGunLabel(loader??'Hydraulics');
     // Only Hunter and Hydra request the Rocket widget (0x6e6b84–98, 0x6e6c64).
     const aircraft=aircraftWeapons(playerControlsDisabled());
-    touch.setOffered([...offersWinch()?['winch']:[],...aircraft?.rocketsArmed&&aircraft.health>0?['rocket']:[],...game?.pads.poolQuit?['pool-quit']:game?.pads.gymCircle&&!scene&&!out?['gym-quit']:touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:fleet?.occupiedBike?.motorbike&&!fleet.occupiedBike.quad?['lean']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[],...game?.pads.exportConfirmation&&!out?['export-confirm']:[]]);
+    touch.setOffered([...offersWinch()?['winch']:[],...aircraft?.rocketsArmed&&aircraft.health>0?['rocket']:[],...game?.pads.rangeCancel&&!out?['range-cancel']:game?.pads.poolQuit?['pool-quit']:game?.pads.gymCircle&&!scene&&!out?['gym-quit']:touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:fleet?.occupiedBike?.motorbike&&!fleet.occupiedBike.quad?['lean']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[],...game?.pads.exportConfirmation&&!out?['export-confirm']:[]]);
   }
   function missionCanStep(){
     // The model can settle between frames. MAIN must see the driver in

@@ -30,6 +30,8 @@ export class ScmPads {
  loadLoot=false;
  /** Puncture Wounds polls the drop-strip widget while the car is ready. */
  stinger=false;
+ /** SHRANGE polls widget 71 only after the player enters the challenge. */
+ rangeCancel=false;
  /** Widget 69 confirms an export at the container ship. */
  exportConfirmation=false;
  /** POOL2 widget 74 cancels on release while aiming or placing the cue ball. */
