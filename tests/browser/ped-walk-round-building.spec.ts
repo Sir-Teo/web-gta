@@ -16,13 +16,20 @@ test('a ped told to kill CJ walks round the wall between them through the door',
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:30000}).toBe(true);
  const ped=await page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();return m.peds.create(25,'BALLAS1',{x:321.6,y:1126.3,z:1082.883});});
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:60000});
- await page.evaluate(h=>{const m=(window as any).__game.missionForProfiling(),w=m.adapterRef;w.setPedAreaVisible(h,5);
-  m.runtime.world.givePedScriptedTask(h,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05e2);},ped);
+ const reader=await page.evaluateHandle(h=>{const m=(window as any).__game.missionForProfiling(),w=m.adapterRef;w.setPedAreaVisible(h,5);
+  // Read the dealer's highest-priority event via 080E once per script frame.
+  const program:number[]=[];
+  for(let i=1;i<=210;i++)program.push(1,0,4,0,0x0e,8,3,0,2,3,i,2);
+  const thread=m.runtime.start(0,[],{space:new Uint8Array([...program,0x4e,0]),mission:true}).thread;
+  thread.usesMissionCleanup=false;thread.locals.setInt32(512*4,h,true);
+  m.runtime.world.givePedScriptedTask(h,{kind:'killPedOnFoot',target:1,time:-1,flags:0,actionDelay:0,actionChance:0,mustBeOnFoot:true},0x05e2);return thread;},ped);
  // He meets the wall, walks round (the task shows on him), and comes out into the front room.
  let walkedRound=false;
  await expect.poll(async()=>{const s=await page.evaluate(h=>{const m=(window as any).__game.missionForProfiling(),e=m.peds.entity(h);return {round:!!e.walkRound,at:m.adapterRef.pedPosition(h)};},ped);
   walkedRound||=s.round;return s.at.y;},{timeout:30000,intervals:[200]}).toBeLessThan(1125);
  expect(walkedRound).toBe(true);
+ const events=await reader.evaluate(thread=>Array.from({length:210},(_,i)=>thread.locals.getInt32((513+i)*4,true)).filter(Boolean));
+ expect(events).toContain(6);
  const at=await page.evaluate(h=>(window as any).__game.missionForProfiling().adapterRef.pedPosition(h),ped);
  expect(Math.abs(at.x-324)).toBeLessThan(2.5);
  expect(errors).toEqual([]);

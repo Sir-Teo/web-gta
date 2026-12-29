@@ -1,4 +1,6 @@
 import {expect,test} from 'vitest';
+import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
+import {EVENT} from '../src/ped/nativeDecisionMaker';
 import {WALK_ROUND_ATTEMPTS,WalkRoundBuildingRoute,buildingCollisionFacing,type V3} from '../src/ped/nativeWalkRoundBuilding';
 
 /** Walls as segments in the plane: the first hit along a line, or nothing. */
@@ -56,4 +58,21 @@ test('CEventBuildingCollision affects a ped walking into the wall, head on beyon
  expect(buildingCollisionFacing({x:0,y:1},{x:0,y:-1})).toEqual({affects:true,headOn:true});
  expect(buildingCollisionFacing({x:0,y:1},{x:Math.sin(.8),y:-Math.cos(.8)})).toEqual({affects:true,headOn:false});
  expect(buildingCollisionFacing({x:0,y:1},{x:1,y:0}).affects).toBe(false);
+ const glancing=(dot:number)=>buildingCollisionFacing({x:0,y:1},{x:Math.sqrt(1-dot*dot),y:dot}).affects;
+ expect(glancing(-.422)).toBe(true);
+ expect(glancing(-.421)).toBe(false);
+});
+
+test('a mission walker reports a glancing wall collision even without a route, between car and ped priorities',()=>{
+ const crowd=Object.create(WorldPedestrians.prototype);
+ crowd.isScriptObjectCollider=(handle:number)=>handle===2;
+ const p={actor:{player:{heading:Math.acos(.45)}},highestEvent:undefined};
+ const touch=(handle:number,y=0,z=-1)=>crowd.recordBuildingContact(p,{
+  collider:{handle,parent:()=>({isFixed:()=>handle!==3})},normal1:{x:0,y,z}});
+ touch(2);touch(3);touch(1,.8);touch(1,0,1);
+ expect(p.highestEvent).toBeUndefined();
+ crowd.noteEvent(p,EVENT.vehicleCollision);touch(1);
+ expect(p.highestEvent).toEqual({type:6,priority:59});
+ crowd.noteEvent(p,EVENT.pedCollision);touch(1);
+ expect(p.highestEvent).toEqual({type:2,priority:60});
 });

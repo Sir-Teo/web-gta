@@ -7320,6 +7320,13 @@ export class WorldPedestrians {
   p.walkRoundObject=undefined;
   return undefined;
  }
+ /** CCollisionEventScanner (Android 0x5afcf0) reports contact before the handler
+  * decides whether a route is needed. A glancing hit also counts for 080E. */
+ private recordBuildingContact(p:Pedestrian,{collider,normal1:n}:RAPIER.CharacterCollision){
+  if(!collider||n.y>Math.fround(.707)||collider.parent()?.isFixed()===false||this.isScriptObjectCollider?.(collider.handle))return;
+  const h=p.actor.player.heading;
+  if(buildingCollisionFacing({x:n.x,y:-n.z},{x:Math.sin(h),y:-Math.cos(h)}).affects)this.noteEvent(p,EVENT.buildingCollision);
+ }
  /** CEventBuildingCollision on a ped whose step a fixed surface ahead stopped: AffectsPed's walking-into test, then
   * ComputeBuildingCollisionResponse (reversed). A kill task walks round toward its target unless, head on, the ped can
   * see it over the wall (CPedGeometryAnalyser::CanPedTargetPed), and so does a cop seeking the player; a go-to point
@@ -11904,8 +11911,10 @@ export class WorldPedestrians {
    };
    const walking=!held&&!gettingHit&&!p.frozen&&p.health>0&&p.down===0&&speed>.05,impeded=walking&&!!p.impeded;
    const alongside=order?.kind==='gotoPed'&&this.frameDue?order.alongside:undefined;
+   const buildingContact=walking&&!p.air&&!ignorePeds&&p.event?.type!==EVENT.gunAimedAt;
    const sweep=p.frozen&&water===undefined?{movement:{x:0,y:0,z:0},grounded:true,hits:undefined}:characterMovement(p.controller,p.collider,desired,
-    filter,!!(p.areaCode??this.visibleArea?.())||pushesDoorBlockers||attractorCollisionGoal!==undefined||canWalkRoundObject===true||!!leanApproach||trackPursuitCollision||impeded||!!alongside);
+    filter,!!(p.areaCode??this.visibleArea?.())||pushesDoorBlockers||attractorCollisionGoal!==undefined||canWalkRoundObject===true||!!leanApproach||trackPursuitCollision||impeded||!!alongside,
+    buildingContact&&p.mission?hit=>this.recordBuildingContact(p,hit):undefined);
    const {movement,hits}=sweep;
    p.impeded=walking&&movement.x*along.x+movement.z*along.z<speed*dt*.9;
    if(impeded&&p.impeded&&hits?.size)this.walkedInto.push({position:{...state.position},velocity:{x:along.x*speed,z:along.z*speed},hits});
@@ -12050,7 +12059,7 @@ export class WorldPedestrians {
    if(wanderWalk||followWalk){const s=p.stuck;if(!s||(position.x-s.x)**2+(position.z-s.z)**2>=1/16)p.stuck={x:position.x,z:position.z,seconds:0};else s.seconds+=dt;}else p.stuck=undefined;
    // CEventBuildingCollision: a step mostly stopped by something fixed ahead, on a ped seeking someone or going to a
    // point, gets ComputeBuildingCollisionResponse's answer.
-   if(!p.walkRound&&!p.walkRoundObject&&!held&&speed>.05&&p.down===0&&p.health>0&&!p.air&&Math.hypot(movement.x,movement.z)<speed*dt*.5)this.buildingCollision(p,along);
+   if(buildingContact&&!p.walkRound&&!p.walkRoundObject&&Math.hypot(movement.x,movement.z)<speed*dt*.5)this.buildingCollision(p,along);
    p.body.setNextKinematicTranslation({x:position.x+movement.x,y:position.y+movement.y,z:position.z+movement.z});
    if(!p.vehicleFall){
     p.impulse.x*=Math.exp(-5*dt);p.impulse.z*=Math.exp(-5*dt);
