@@ -31,8 +31,12 @@ const gymRecords=[28,29,44,45,46,47];
 const LAST_DANCE=156;
 // Casino games share wagers, winnings and fractional skill. BLACKJ +444
 // reads skill when the first dealer chooses its limit on the next visit.
-const casinoRecords=[35,37,81];
-const records=[...gymRecords,...casinoRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,178,179,211,198,174,...mirroredRecords.map(([,id])=>id)];
+// OTB registers the largest Inside Track payout and losing stake.
+const casinoRecords=[35,37,38,39,81];
+// PROJECT registers basketball shot distance independently of BBCHAL's
+// high score. HJ keeps its best distance, height, flips, spin and stunt.
+const stuntRecords=[139,140,141,142,143];
+const records=[...gymRecords,...casinoRecords,2,...stuntRecords,LAST_DANCE,40,41,191,194,36,171,210,161,162,149,150,154,178,179,211,198,174,...mirroredRecords.map(([,id])=>id)];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 
@@ -54,6 +58,8 @@ export function readSideJobCheckpoint(input:unknown,legacy?:{doesNotGetTired:boo
   if(gymRecords.includes(id)&&!Number.isInteger(value))continue;
   if(id===46&&![40,60,80,100,120,160,200,240,280,320].includes(value))continue;
   if(id===47&&(value<20||value>110||value%10!==0))continue;
+  if((id===38||id===39)&&!positiveInt(value))continue;
+  if(id===143&&![1,3,5,7].includes(value))continue;
   if(id===174&&value>12)continue;
   if(mirroredRecords.some(([,stat])=>stat===id)&&(!positiveInt(value)||value>=999999999))continue;
   if(id<120){

@@ -207,6 +207,48 @@ test('basketball keeps the displayed high score and beats it only with a higher 
  }finally{f.sim.dispose();}
 });
 
+test('compact records preserve the best Inside Track win and loss independently of the current wager',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  locals.setInt32(563*4,8500,true);locals.setInt32(87*4,200,true);
+  a.run(7,13216,1,locals);a.run(7,13253,1,locals);
+  expect([a.stats.get(38),a.stats.get(39)]).toEqual([8500,200]);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([b.stats.get(38),b.stats.get(39)]).toEqual([8500,200]);
+  locals.setInt32(563*4,7000,true);locals.setInt32(87*4,300,true);
+  b.run(7,13216,1,locals);b.run(7,13253,1,locals);
+  expect([b.stats.get(38),b.stats.get(39)]).toEqual([8500,300]);
+  f.edit({sideJobs:{stats:{38:25.5,39:-20}}});
+  const invalid=f.load();
+  expect([invalid.stats.get(38),invalid.stats.get(39)]).toEqual([0,0]);
+ }finally{f.sim.dispose();}
+});
+
+test('compact records keep shot distance and jump records without carrying in-flight state',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  const run=(ip:number)=>{
+   const t=new ScmThread(file,ip,0,locals,{game:a.r.game,startScript(){}},a.r.scriptSpace);
+   expect(()=>t.run(0,1)).toThrow(/watchdog/);
+  };
+  locals.setFloat32(17*4,12.75,true);run(103293);
+  a.globals.setFloat32(5252,58.75,true);a.globals.setFloat32(5216,17.25,true);
+  a.globals.setInt32(5184,2,true);a.globals.setInt32(5200,540,true);
+  for(const ip of [161421,161445,161545,161553,161933])run(ip);
+  const records=(v:typeof a)=>[2,139,140,141,142,143].map(id=>v.stats.get(id));
+  expect(records(a)).toEqual([12.75,58,17,2,540,5]);
+  expect(a.p.save()).toBe(true);expect(f.progress().save()).toBe(true);
+  const b=f.load();
+  expect(records(b)).toEqual(records(a));
+  expect([b.at(5252),b.at(5216),b.at(5184),b.at(5200)]).toEqual([0,0,0,0]);
+  f.edit({sideJobs:{stats:{2:-1,139:2.5,140:-5,141:0,142:2**31,143:6}}});
+  expect(records(f.load())).toEqual([0,0,0,0,0,0]);
+ }finally{f.sim.dispose();}
+});
+
 test('the BMX and NRG-500 challenges keep independent first-clear awards and fastest times',()=>{
  const f=fixture();
  try{
