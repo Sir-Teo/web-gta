@@ -5,6 +5,7 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {NativeAcquaintance,ACQUAINTANCE_HATE,ACQUAINTANCE_RESPECT,ACQUAINTANCE_LIKE} from '../src/ped/nativeAcquaintance';
 import {missionDecisionTemplate} from '../src/ped/missionDecisions';
 import {EVENT} from '../src/ped/nativeDecisionMaker';
+import {NativePedScanner} from '../src/ped/nativePedScanner';
 
 // RIOT2 sets MISSION2 to respect itself and hate MISSION1, then sets 074E to 8 m and six friends.
 function scene(){
@@ -98,6 +99,40 @@ test('Black Project guards see through the gate mesh until a solid object blocks
   world.step();
   expect(sees()).toBe(false);
  }finally{world.free();}
+});
+
+test.each([
+ {distance:10.3,ticks:1,seen:true},
+ {distance:10.3,ticks:17,seen:false},
+ {distance:39.997,ticks:1,seen:false}, // Eye height puts CJ beyond the 40 m sphere.
+ {distance:-9,ticks:1,seen:false},
+])('HEIST2 checks the live target at $distance m on tick $ticks',({distance,ticks,seen})=>{
+ // Dam and Blast, first patrol after the cutscene. Guard l163 (Android l172)
+ // gets a 10 m sense range, m_steal and a 30 m friend alert radius.
+ const q={x:-826.372925,y:6.0692,z:-1946.9884},goal={x:-823.3667,z:-1933.53992};
+ const heading=Math.atan2(goal.x-q.x,goal.z-q.z),acquaintance=new NativeAcquaintance();
+ acquaintance.set(ACQUAINTANCE_HATE,1);
+ const at=(d:number)=>({x:q.x+Math.sin(heading)*d,y:q.y,z:q.z+Math.cos(heading)*d});
+ const player={position:at(9.9),health:100,crouched:false},body={isEnabled:()=>true};
+ const scanner=new NativePedScanner<'guard'|'player'>();
+ const guard={actor:{player:{position:q,heading}},goTo:goal,mission:true,scriptPedType:24,health:100,
+  ranges:{sense:10,informFriends:30,informFriendLimit:10},acquaintance,pedScanner:scanner};
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  sim:{player,playerCollider:body,playerBody:body,world:{castRay:()=>null}},
+  scriptDecisionMaker:()=>missionDecisionTemplate('m_steal.ped'),
+ });
+ const tick=()=>scanner.tick('guard',true,false,guard.ranges.sense,['player'] as const,who=>{
+  const p=who==='guard'?q:player.position;
+  return {position:{x:p.x,y:-p.z,z:p.y+1},dead:false};
+ });
+ tick();
+ expect(scanner.entities).toEqual(['player']);
+ player.position=at(distance);
+ for(let i=0;i<ticks;i++)tick();
+ expect(scanner.entities).toEqual(ticks===17?[]:['player']);
+ crowd.scanMissionEnemies(guard,.1);
+ if(seen)expect(guard).toMatchObject({highestEvent:{type:EVENT.acquaintancePedHate}});
+ else expect(guard).not.toHaveProperty('highestEvent');
 });
 
 test('a threat reaches only the first six respected friends after the delay and does not spread again',()=>{

@@ -1361,8 +1361,7 @@ export class WorldPedestrians {
    if(type===undefined||!((hate|dislike)&(1<<type))||(foe?foe.health:this.sim.player.health)<=0)continue;
    if(foe&&(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party))continue;
    if(this.sharesPlayerGroup(p,foe))continue;
-   const q=foe?foe.actor.player.position:this.sim.player.position;
-   if(!this.seesForAcquaintance(p,state.heading,Math.hypot(q.x-state.position.x,q.z-state.position.z),foe))continue;
+   if(!this.seesForAcquaintance(p,state.heading,'cached',foe))continue;
    const dm=this.threatDecisionMaker(p);
    if(!dm)return;
    // MANSIO1 assigns separate rows to the two groups its civilians fear.
@@ -1501,12 +1500,16 @@ export class WorldPedestrians {
   * scanner's radius (a gang ped's seeing range, 40) and its 40-unit cap; in front (dot > ms_fThresholdDotProduct, 0),
   * unless either is in a vehicle; and a line clear of buildings and objects from 0.75 above the ped's origin to 0.75
   * above his (a unit lower while he ducks). Only a player target gets the additional lighting check. */
- private seesForAcquaintance(p:Pedestrian,heading:number,distance:number,target?:Pedestrian){
+ private seesForAcquaintance(p:Pedestrian,heading:number,distance:number|'cached',target?:Pedestrian){
   if(!target&&this.law?.native.everybodyBackOff)return false;
-  const maxRange=senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense);
   const q=p.actor.player.position,t=target?target.actor.player.position:this.sim.player.position;
   const seat=target?undefined:this.playerSeatOrigin?.();
-  if((seat?Math.hypot(seat.x-q.x,seat.y+q.z):distance)>Math.min(maxRange,GANG_SEEING_RANGE))return false;
+  // CEntityScanner (Android 0x5aa00c–70) applies the sense range on refresh.
+  // Until then, a cached candidate only needs to pass the live 40 m sight test.
+  if(distance!=='cached'){
+   const maxRange=senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense);
+   if((seat?Math.hypot(seat.x-q.x,seat.y+q.z):distance)>Math.min(maxRange,GANG_SEEING_RANGE))return false;
+  }
   const targetOnFoot=target?true:!seat&&this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled();
   if(targetOnFoot&&(t.x-q.x)*Math.sin(heading)+(t.z-q.z)*Math.cos(heading)<=0)return false;
   // CanPedTargetPed (Android 0x59d084–13c) measures from the observer's origin to
