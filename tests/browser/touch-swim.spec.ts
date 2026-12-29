@@ -26,3 +26,23 @@ test('a phone swims with Dive and Swim, and Enter shows only beside a vehicle',a
  await expect.poll(async()=>(await state()).player.position.y,{timeout:10000}).toBeLessThan(surface-.5);
  expect(errors).toEqual([]);
 });
+
+test('a paired tablet mouse dives while the touch buttons are hidden',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.placePlayer(2600,2,2600));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.fadeAlpha===0&&!s.terrainHold&&s.following.pending===null&&s.player.swimming&&s.player.swimState===0;
+ });
+ const controls=page.locator('.touch-controls');
+ await expect(controls).toHaveAttribute('data-mode','swim');
+ await page.keyboard.press('KeyA');
+ await expect(controls).toHaveClass(/keys/);
+ const viewport=page.viewportSize()!;
+ await page.mouse.click(viewport.width/2,viewport.height/2);
+ // Amphibious Assault recognizes the dive when GET_CHAR_SWIM_STATE reaches 4.
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.state().player.swimState),{timeout:10000}).toBe(4);
+});
