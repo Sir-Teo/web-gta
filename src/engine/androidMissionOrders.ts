@@ -26,7 +26,7 @@ const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
  [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
- [95,462338663],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
+ [95,462338663],[99,3152048766],[100,1799003219],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
  [129,2965774416],[131,548913537],[133,2464303366]
 ]);
@@ -340,6 +340,15 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    if(resume!==undefined)i.end=t.base+resume;
   });
  }
+ // Mobile inserts a wait after an assignment, just before branches merge.
+ // Preserve that write and yield only on the path that performs it.
+ function waitAfterAssignment(at:number,ms:number){
+  rules.set(at,(t,i)=>{
+   if(i.name!=='SET_LVAR_INT')return;
+   t.writeInt(i.parameters[0],t.readInt(i.parameters[1]));
+   i.name='WAIT';i.opcode=1;i.parameters=[{type:5,value:ms}];
+  });
+ }
  // Mobile mission settings. Keep the desktop challenges on
  // their original thresholds, even if the player changes input mid-mission.
  if(touch)switch(id){
@@ -514,6 +523,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     i.name='PRINT_HELP';i.opcode=scmOpcode(i.name);
    });
    break;
+  case 99:waitAfterAssignment(3850,1000);break; // HEIST4 +3857 after the introduction
+  case 100:waitAfterAssignment(6786,100);break; // HEIST5 +6846 after mounting the gun
   case 101: // HEIST9 +11068 uses 0A6D HM9_49 0. Help leaves the dialogue channel free.
    rules.set(11126,(_,i)=>{
     if(i.name!=='PRINT_NOW')return;

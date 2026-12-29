@@ -561,6 +561,29 @@ test.each([false,true])('HEIST3 retains the mobile model between scenes and time
  expect(released.at(-1)).toBe(178);
 });
 
+test.each([false,true])('the Cop Wheels introduction and depot gun mount yield once on mobile (touch %s)',touch=>{
+ for(const [id,at,local,value,delay] of [[99,3850,275,-99,1000],[100,6786,152,1,100]]){
+  const {runtime,t}=fixture(id,{},touch);
+  const next=decodeScmInstruction(runtime.scriptSpace,t.base+at).end;
+  runtime.scriptSpace.set([1,0,4,0],next);
+  t.ip=t.base+at;
+  expect(t.run(200,2)).toBe('waiting');
+  expect(t.locals.getInt32(local*4,true)).toBe(value);
+  if(touch){
+   expect(t.ip).toBe(next);
+   expect(t.run(200+delay-1)).toBe('waiting');
+   expect(t.ip).toBe(next);
+   expect(t.run(200+delay,1)).toBe('waiting');
+  }
+  expect(t.ip).toBe(next+4);
+  if(id===99){
+   // A later tick skips the introduction and reaches the merge without sleeping.
+   t.ip=t.base+3736;expect(t.run(2000,4)).toBe('waiting');
+   expect(t.ip).toBe(next+4);expect(t.wakeTime).toBe(2000);
+  }
+ }
+});
+
 test('HEIST3 changes driving style on the route and each leg without changing speed',()=>{
  const {task}=fixture(97);
  for(const at of [3639,3657,3690,3723,3756,4509,4527,4560,4593,4626,15999])
