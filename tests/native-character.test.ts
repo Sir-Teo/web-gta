@@ -1,3 +1,4 @@
+import {normalPlayerMovement} from '../src/assets/normalPlayerMovement';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -675,4 +676,45 @@ test('moving, one-shot, NPC script and ordinary looping poses still advance on t
   character.stepReaction(duration/4);
   expect(character.reactionProgress).toBeCloseTo(.25);
  }
+});
+
+function playerMovement(){
+ const files=new Map(PLAYER_CLASSIC_FILES.map(n=>[n,new Uint8Array(readFileSync('public/play/world/files/player/'+n))]));
+ const body=readPlayerBaseBody(files,'normal','classic');
+ const pack=readIfp(new Uint8Array(readFileSync('public/play/world/files/animations/ped.ifp')));
+ const {walk,...moves}=normalPlayerMovement(pack);
+ sim=new Simulation();sim.player.grounded=true;
+ character=new NativeCharacter({...body,...moves,clip:walk.clip,track:walk.track!,convention:'san-andreas-ped'});
+}
+test('the player trains at full RUN blend and stops on entering a jump',()=>{
+ playerMovement();
+ const step=(y:number,jump=false)=>character.step(1/60,{...controls,y,jump},sim);
+ for(let i=0;i<60;i++)step(.75);
+ expect(character.moveBlendRatio).toBeCloseTo(1.6);
+ expect(character.groundExercise).toBeUndefined();
+ for(let i=0;i<24;i++)step(1);
+ expect(character.groundExercise).toBe('run');
+ step(1,true);
+ expect(character.groundExercise).toBeUndefined();
+});
+
+test('sprint startup publishes the run blend delta to player movement, then releases the ratio',()=>{
+ playerMovement();
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));
+ sim.respawn={x:0,y:.03,z:0};sim.resetPlayer();sim.world.step();
+ const step=(sprint:boolean)=>{
+  const moved=character.step(1/60,{...controls,y:.75,sprint},sim);
+  sim.step(1/60,moved);
+ };
+ for(let i=0;i<90;i++)step(false);
+ expect(character.moveBlendRatio).toBeCloseTo(1.6);
+ step(true);
+ // RUN was at 0.6. Blending with delta 4 writes 1 + 4 * (1 - 0.6).
+ expect(character.groundExercise).toBeUndefined();
+ expect(character.moveBlendRatio).toBeCloseTo(2.6);
+ expect(sim.player.moveBlend).toBe(character.moveBlendRatio);
+ for(let i=0;i<60;i++)step(true);
+ expect(character.groundExercise).toBe('sprint');
+ expect(character.moveBlendRatio).toBeCloseTo(1.6);
+ expect(sim.player.moveBlend).toBeCloseTo(1.6);
 });

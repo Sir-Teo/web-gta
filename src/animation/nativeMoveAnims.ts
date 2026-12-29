@@ -36,6 +36,9 @@ export type MoveState='still'|'walk'|'run'|'sprint';
 export class NativeMoveAnims{
  readonly assocs=new Map<MoveClip,MoveAssociation>();
  moveState:MoveState='still';
+ /** CPlayerPed::SetRealMoveAnim (Android 0x5b635c, 0x5b6454, 0x5b6478)
+  * only calls CStats on full RUN or the active SPRINT branch. */
+ exercise?:'run'|'sprint';
  /** m_headingRate is zeroed while a run stop plays (RestoreHeadingRate puts it back). */
  headingLocked=false;
  constructor(readonly clips:Readonly<Record<MoveClip,MoveClipInfo>>){this.add('idle');}
@@ -50,7 +53,7 @@ export class NativeMoveAnims{
  private remove(clip:MoveClip){this.assocs.delete(clip);}
  /** CTaskSimplePlayerOnFoot::MakeAbortable at ABORT_PRIORITY_IMMEDIATE: BlendAnimation(IDLE, 1000), idle at once with
   * the walk, run, sprint and stop clips gone and the heading rate back. */
- reset(){this.assocs.clear();this.add('idle');this.headingLocked=false;this.moveState='still';}
+ reset(){this.exercise=undefined;this.assocs.clear();this.add('idle');this.headingLocked=false;this.moveState='still';}
  /** CAnimManager::BlendAnimation for these non-partial clips. */
  private blendAnimation(clip:MoveClip,delta:number){
   let fadedOut=false;
@@ -94,6 +97,7 @@ export class NativeMoveAnims{
  }
  /** CPlayerPed::SetRealMoveAnim for the current move blend ratio and sprint request. */
  setRealMoveAnim(ratio:number,sprint:boolean,playback?:{buttonSpeed:number;fixedCamera?:boolean}){
+  this.exercise=undefined;
   let walk=this.assocs.get('walk'),run=this.assocs.get('run'),sprintAssoc=this.assocs.get('sprint'),walkStart=this.assocs.get('walkStart'),idle=this.assocs.get('idle');
   const sprintSpeed=playback?.fixedCamera?Math.fround(.7):Math.max(1,nativeButtonSprintResult(playback?.buttonSpeed??0,SPRINT_MODE.ground));
   if(sprintAssoc)sprintAssoc.speed=sprintSpeed;
@@ -146,12 +150,22 @@ export class NativeMoveAnims{
   }else if(walkStart){
    walk.playing=false;run.playing=false;walk.blend=0;run.blend=0;
   }else if(this.moveState==='sprint'){
+   // Android 0x5b639c..0x5b6408. Request RUN first when SPRINT
+   // has no association and RUN is still blending in from WALK.
+   if(!sprintAssoc&&run.blend<1){
+    if(run.blend===0&&walk.blend===0)walk.blend=1;
+    if(run.delta<=0)this.blendAnimation('run',4);
+    // +34 is the association's blend delta. SetRealMoveAnim writes
+    // this ratio after the pad has slewed it (0x5b63e8..0x5b6404).
+    return Math.fround(1+Math.fround(run.delta));
+   }
+   this.exercise='sprint';
    if(sprintAssoc){if(sprintAssoc.delta<0){sprintAssoc.delta=2;run.delta=-2;}}
    else{walk.blend=0;run.blend=1;this.blendAnimation('sprint',2).speed=sprintSpeed;}
   }else{
    if(ratio<1){walk.blend=1;run.blend=0;this.moveState='walk';}
    else if(ratio<2){walk.blend=2-ratio;run.blend=ratio-1;this.moveState='run';}
-   else{walk.blend=0;run.blend=1;this.moveState='run';}
+   else{walk.blend=0;run.blend=1;this.moveState='run';this.exercise='run';}
    walk.delta=0;run.delta=0;
   }
  }

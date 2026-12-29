@@ -45,7 +45,7 @@ import {populationOutsideView} from './render/populationVisibility';
 import {PED_BOUND_RADIUS,PedScanView,scannerDistanceSquared,type PedScanPoint} from './ped/nativePedScanner';
 import {generateCarCreationCoors2,newCarCreationCache} from './simulation/nativeCarCreationCoors';
 import {NativeHunger} from './simulation/nativeHunger';
-import {turnToward} from './simulation/nativePlayerLocomotion';
+import {NATIVE_BLEND_RUN_FULL,turnToward} from './simulation/nativePlayerLocomotion';
 import {NativeParachuteTimer,WEAPON_PARACHUTE} from './simulation/nativeParachuteTimer';
 import {sphereTouchingVehicle} from './vehicle/sphereTouchingVehicle';
 import {NativeStatReactions,readActionReactionStats,STAT_BIKE_SKILL,swimTrainingActive} from './simulation/nativeStatReactions';
@@ -8366,9 +8366,6 @@ async function boot() {
          inAircraft=!!plane;}
         {const game=mission?.runtime.game;
          if(game&&statReactions&&sim.player.health>0){
-          const bike=fleet?.occupiedBike,onFoot=!worldCar?.occupied&&!fleet?.occupied&&!bike&&!fleet?.occupiedBoat&&!fleet?.occupiedPlane&&!playerPassenger;
-          if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='sprint')statReactions.sprinting(1000/30);
-          else if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='run')statReactions.running(1000/30);
           // CPlayerInfo 0x4ae804 uses CJ's physical seat, including passengers.
           // The focused vehicle can be a remote model. It earns no skill by itself.
           const ride=gameFrameDue?nonTrainRide():undefined;
@@ -9080,6 +9077,13 @@ async function boot() {
            else moved={...moved,vehicleFall:playerVehicleFall.kind==='train'?'train':true,reactionMotion:vehicleFallMotion(playerVehicleFall,view,sim.player.heading,step)};
           }
           sim.step(step,moved);
+          // Read this step's movement branch. A ride can retain the pre-entry footMove.
+          if(gameFrameDue&&statReactions&&mission&&sim.player.health>0&&sim.player.grounded&&!sim.player.swimming&&!sim.climbing&&!sim.jetPack){
+           const exercise=walkingView?walkingView.groundExercise:
+            sim.footMove==='run'&&sim.player.moveBlend<NATIVE_BLEND_RUN_FULL?undefined:sim.footMove;
+           if(exercise==='run')statReactions.running(1000/30);
+           else if(exercise==='sprint')statReactions.sprinting(1000/30);
+          }
           // CPed::PlayFootSteps (0x58b2dc–334, 0x58b604–614): only the
           // first foot-down marker posts a quiet sound. Check both physics
           // substeps so a marker isn't lost before the next script tick.

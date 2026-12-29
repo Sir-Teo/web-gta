@@ -1069,10 +1069,11 @@ export class NativeCharacter {
       const looped = LOOPED_MOVES.has(segment.clip), d = clip.motion.between(segment.from, segment.wrapped ? segment.to + clip.duration : segment.to, this.basis, looped);
       x += d.x * segment.blend; z += d.z * segment.blend;
     }
-    anims.setRealMoveAnim(this.moveBlend, !!controls.sprint && runnable && !controls.walk,{buttonSpeed,fixedCamera:controls.cameraMode===MODE_FIXED});
+    const sprintBlendRatio=anims.setRealMoveAnim(this.moveBlend, !!controls.sprint && runnable && !controls.walk,{buttonSpeed,fixedCamera:controls.cameraMode===MODE_FIXED});
     this.seconds += dt; this.motionTransition.reset();
+    if(sprintBlendRatio!==undefined)this.moveBlend=sprintBlendRatio;
     // A run stop zeroes m_headingRate until it ends.
-    return { ...controls, sprint: anims.moveState === 'sprint', facing: anims.headingLocked ? sim.player.heading : controls.facing, animationMotionSpace: this.motionSpace, animationMotion: { x, z } };
+    return { ...controls, sprintBlendRatio, sprint: anims.moveState === 'sprint', facing: anims.headingLocked ? sim.player.heading : controls.facing, animationMotionSpace: this.motionSpace, animationMotion: { x, z } };
   }
   /** A frame of CTaskSimpleUseGun movement: the clump update, then ControlGunMove and SetMoveAnim. */
   private stepGunMove(dt: number, controls: Controls, fight = false): Controls {
@@ -1292,6 +1293,10 @@ export class NativeCharacter {
   private transitionTargets(){const targets:Object3D[]=[];this.owner.root.traverse(o=>{if(Number.isInteger(o.userData.nativeFrame)&&this.source.model.frames[o.userData.nativeFrame]?.hanim)targets.push(o);});return targets;}
   get inVehiclePose(){return !!this.vehicleClip;}
   /** m_nMoveState is PEDMOVE_SPRINT. */
+  get groundExercise(){
+    if(this.moveAnims)return this.action==='move'?this.moveAnims.exercise:undefined;
+    if(this.action==='sprint'||this.action==='run'&&this.moveBlend>=2)return this.action;
+  }
   get sprinting(){return this.moveAnims?this.action==='move'&&this.moveAnims.moveState==='sprint':this.action==='sprint';}
   /** CPlayerPedData::m_fMoveBlendRatio: 0 still, 1 walking, 2 running. */
   get moveBlendRatio(){return this.moveBlend;}

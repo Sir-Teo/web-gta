@@ -70,6 +70,8 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   holdMove?: boolean;
   /** The RUN and SPRINT associations' blends at the jump (CTaskSimpleJump::Launch), from the character's move anims. */
   moveAssociations?: { run?: number; sprint?: number };
+  /** SetRealMoveAnim can override the input blend during sprint startup. */
+  sprintBlendRatio?:number;
   /** An aimed gun's weapon.dat row: CTaskSimpleUseGun moves the ped on the GunMove clips at `moveSpeed`. */
   gunMove?: { aimWithArm: boolean; moveAim: boolean; moveFire: boolean; firing: boolean; moveSpeed: number; gangStand?: boolean };
   /** CTaskSimpleFight's stance: a melee weapon targeted on foot, shuffling on the FightSh clips. */
@@ -920,6 +922,7 @@ export class Simulation {
     // In the air (bIsInTheAir) CTaskComplexJump or CTaskComplexInAirAndLand owns the ped, so PlayerControlZelda does
     // not run: the ratio stays as the jump or the drop left it, and the landing clip is picked from that.
     if (held || this.playerInAir && !this.player.grounded) { /* CTaskComplexJump / CTaskSimpleLand own the ped */ }
+    else if(sprinting&&controls.sprintBlendRatio!==undefined)this.player.moveBlend=controls.sprintBlendRatio;
     else if (this.player.crouched) this.player.moveBlend = stepMoveBlend(this.player.moveBlend, length > 0 ? 0.9 : 0, dt);
     // PlayerControlZelda sets the ratio straight to 0 when the stick is released; only a push slews.
     else if (length === 0 && !this.player.swimming) this.player.moveBlend = 0;

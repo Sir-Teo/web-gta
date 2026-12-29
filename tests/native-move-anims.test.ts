@@ -74,3 +74,48 @@ test('an association fading at two per second is removed on frame 30',()=>{
  anims.update(1/60);
  expect(anims.assocs.has('idle')).toBe(false);
 });
+
+test('only the active run and sprint branches train, including after a sprint release',()=>{
+ const anims=new NativeMoveAnims(CLIPS);
+ anims.setRealMoveAnim(2,true);
+ expect(anims.exercise).toBeUndefined(); // WALK_start
+ const state=drive(anims,40,.75,false);
+ expect(anims.moveState).toBe('run');
+ expect(anims.exercise).toBeUndefined(); // mixed walk and run
+ anims.setRealMoveAnim(2,false);
+ expect(anims.exercise).toBe('run');
+ drive(anims,45,1,true,state);
+ expect(anims.exercise).toBe('sprint');
+ drive(anims,2,1,false,state);
+ expect(anims.exercise).toBeUndefined(); // sprint fades while RUN comes back
+ drive(anims,70,1,false,state);
+ expect(anims.exercise).toBe('run');
+ anims.reset();
+ expect(anims.exercise).toBeUndefined();
+});
+
+test('sprinting from a partial walk/run blend brings RUN fully in before SPRINT trains',()=>{
+ const a=new NativeMoveAnims(CLIPS);
+ const state=drive(a,60,.75,false);
+ expect(blend(a,'run')).toBeCloseTo(.6);
+ drive(a,1,.75,true,state);
+ expect(a.assocs.has('sprint')).toBe(false);
+ expect(a.exercise).toBeUndefined();
+ expect(a.assocs.get('run')!.delta).toBeCloseTo(1.6);
+ drive(a,10,.75,true,state);
+ expect(blend(a,'run')).toBeCloseTo(.6+1.6/6);
+ expect(a.exercise).toBeUndefined();
+ drive(a,8,.75,true,state);
+ expect(a.exercise).toBe('sprint');
+ expect(a.assocs.has('sprint')).toBe(true);
+});
+
+test('launching directly from idle completes WALK_start and RUN before a sprint',()=>{
+ const a=new NativeMoveAnims(CLIPS),state=drive(a,20,1,true);
+ expect(a.assocs.has('walkStart')).toBe(false);
+ expect(a.assocs.has('sprint')).toBe(false);
+ expect(blend(a,'walk')+blend(a,'run')).toBeCloseTo(1);
+ expect(a.assocs.get('run')!.delta).toBe(4);
+ drive(a,25,1,true,state);
+ expect(a.exercise).toBe('sprint');
+});
