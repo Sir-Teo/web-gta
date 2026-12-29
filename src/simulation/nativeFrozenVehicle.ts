@@ -94,19 +94,19 @@ export function detachVehicleMotion(body:RAPIER.RigidBody,onRails=false){
 }
 
 /** A position-driven body ignores velocity writes. The script can still read one before ApplyMoveSpeed clears it. */
-export function setScriptVehicleLinearVelocity(body:RAPIER.RigidBody,velocity:RAPIER.Vector){
+export function setScriptVehicleLinearVelocity(body:RAPIER.RigidBody,velocity:RAPIER.Vector,wake=true){
  const state=held.get(body);
  const deck=attachment.get(body);
  if(deck)deck.linear=floatVelocity(velocity);
  else if(state)state.linear=floatVelocity(velocity);
- else body.setLinvel(velocity,true);
+ else body.setLinvel(velocity,wake);
 }
 export function frozenVehicleLinearVelocity(body:RAPIER.RigidBody):Readonly<RAPIER.Vector>{
  return held.get(body)?.linear??attachment.get(body)?.linear??atRest;
 }
 
 /** Keep a scripted turn-rate write through a same-frame release, as with linear velocity. */
-export function setScriptVehicleAngularVelocity(body:RAPIER.RigidBody,velocity:RAPIER.Vector,add:boolean){
+export function setScriptVehicleAngularVelocity(body:RAPIER.RigidBody,velocity:RAPIER.Vector,add:boolean,wake=true){
  const state=held.get(body);
  if(add){
   const previous=vehicleAngularVelocity(body);
@@ -115,7 +115,14 @@ export function setScriptVehicleAngularVelocity(body:RAPIER.RigidBody,velocity:R
  const deck=attachment.get(body);
  if(deck)deck.angular=floatVelocity(velocity);
  else if(state)state.angular=floatVelocity(velocity);
- else body.setAngvel(velocity,true);
+ else body.setAngvel(velocity,wake);
+}
+
+/** CAutomobile::Teleport (0x6acdb8) and CBike::Teleport (0x6ba2c4) clear both speeds.
+ * A 0574 hold can otherwise restore the old motion on a same-frame release. */
+export function clearVehicleTeleportMotion(body:RAPIER.RigidBody,wake=true){
+ setScriptVehicleLinearVelocity(body,atRest,wake);
+ setScriptVehicleAngularVelocity(body,atRest,false,wake);
 }
 
 export function isDirectPlayback(body:RAPIER.RigidBody){

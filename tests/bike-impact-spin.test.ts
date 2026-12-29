@@ -10,6 +10,7 @@ import {handlingForWorldVehicle,readHandling} from '../src/assets/handling';
 import {readVehicleAnimGroups} from '../src/assets/vehicleAnimGroups';
 import {readVehicleIde} from '../src/assets/vehicleIde';
 import {prepareHandling} from '../src/simulation/nativeHandling';
+import {syncFrozenVehicle,vehicleLinearVelocity,vehicleAngularVelocity} from '../src/simulation/nativeFrozenVehicle';
 import {NativePlayerWheelStats} from '../src/simulation/nativeWheelStats';
 import {Simulation} from '../src/simulation/Simulation';
 import {WorldBike} from '../src/simulation/WorldBike';
@@ -135,6 +136,20 @@ test('0519 clears bike contact queries only until the next collision pass',async
  bike.afterStep();
  expect(bike.hasBodyContact(other)).toBe(true);
  expect(bike.entitiesCollided()).toBeGreaterThan(0);
+});
+
+test('a bike placed during 0574 loses its old movement before release in the same frame',async()=>{
+ const {bike}=await rider();
+ const body=bike.body,rest={x:0,y:0,z:0};
+ body.setLinvel({x:11,y:2,z:-8},true);body.setAngvel({x:1,y:2,z:-3},true);
+ syncFrozenVehicle(body,true,false,true);
+ bike.place({x:1,y:3,z:2},body.rotation());
+ expect(vehicleLinearVelocity(body)).toMatchObject(rest);
+ expect(vehicleAngularVelocity(body)).toMatchObject(rest);
+ syncFrozenVehicle(body,false);
+ expect(body.linvel()).toMatchObject(rest);
+ expect(body.angvel()).toMatchObject(rest);
+ expect(body.translation()).toMatchObject({x:1,y:3,z:2});
 });
 
 test('0574 off wakes a resting bike while retaining its queued impact',async()=>{

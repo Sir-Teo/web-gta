@@ -48,7 +48,7 @@ import {PLAYER_ENTER_SPEED_LIMIT} from '../vehicle/entry';
 import type {TrainPassengerHost} from './nativeTrainPassengers';
 import {TrainCabEntry,TrainCabExit} from './nativeTrainCab';
 import {WorldTrain,trainCarriageModel} from './WorldTrain';
-import {setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity} from './nativeFrozenVehicle';
+import {clearVehicleTeleportMotion} from './nativeFrozenVehicle';
 import type {ScriptVehiclePlacement} from './ScmVehiclePool';
 import {TRAIN_TYPES,TRAIN_TRACK_FILES,readTrainTrack,stationDistances,type TrainTrack} from './nativeTrainTracks';
 import {type TrainControls,createAmbientTrain,createMissionTrain,nextStation,setTrainCruiseSpeed,setTrainSpeed,skipTrainToAllowedStation,trainStationControl,NativeTrainCarriage,type TrainLighting} from './nativeTrain';
@@ -2347,8 +2347,7 @@ export class WorldFleet {
   if(mode==='teleport'){
    c.position=[Math.fround(point.x),Math.fround(point.y),Math.fround(point.z)];
    c.moveSpeed=[0,0,0];c.turnSpeed=0;
-   setScriptVehicleLinearVelocity(body,{x:0,y:0,z:0});
-   setScriptVehicleAngularVelocity(body,{x:0,y:0,z:0},false);
+   clearVehicleTeleportMotion(body);
   }else{
    const track=this.loadedTracks?.[c.trackId];if(!track)return;
    c.setPositionOnTrack(track,point);

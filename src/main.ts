@@ -543,7 +543,7 @@ import {VehicleFrameMotion,stoppedByTravel} from './simulation/vehicleFrameMotio
 import {ScriptVehicleAttachments,nativeRowsOf,rowsToPortQuaternion,inFrame} from './simulation/ScriptVehicleAttachments';
 import type {FleetVehicle} from './simulation/WorldFleet';
 import {releaseScriptVehicleLoad} from './simulation/vehicleAttachmentRelease';
-import {vehicleLinearVelocity,vehicleAngularVelocity,frozenVehicleLinearVelocity,setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity,syncFrozenVehicle} from './simulation/nativeFrozenVehicle';
+import {vehicleLinearVelocity,vehicleAngularVelocity,frozenVehicleLinearVelocity,setScriptVehicleAngularVelocity,setScriptVehicleLinearVelocity,syncFrozenVehicle,clearVehicleTeleportMotion} from './simulation/nativeFrozenVehicle';
 import {NativeRopes} from './render/NativeRopes';
 import {PedHarness} from './simulation/pedHarness';
 import {ROPE_RENDER_RANGE} from './simulation/nativeRope';
@@ -14341,7 +14341,7 @@ async function boot() {
                    if(isScriptDrivable(vehicle))vehicle.resetAfterTeleport();
                    const point={x,y:y+lift,z};
                    body.setTranslation(point,true);if(body.isKinematic())body.setNextKinematicTranslation(point);
-                   body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
+                   clearVehicleTeleportMotion(body);
                    fleet?.vehicleSectors.teleport(vehicle);
                    // SetCharCoordinates (Android 0x41605c) moves the vehicle before clearing its hull.
                    if(position.groundPending)fleet?.deferScriptVehicleGround(vehicle,lift,position.groundPending);
@@ -14462,7 +14462,7 @@ async function boot() {
                   else{
                    body.setTranslation({x:position.x,y:position.z,z:-position.y},true);
                    body.setRotation(rotation,true);
-                   body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
+                   clearVehicleTeleportMotion(body);
                   }
                   if(body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased){
                    body.setNextKinematicTranslation(body.translation());body.setNextKinematicRotation(body.rotation());

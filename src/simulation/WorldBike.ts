@@ -64,7 +64,7 @@ import {stepBikeWheelRoll,type BikeWheelRoll} from './bikeWheelRoll';
 import {stepWheelAnimation} from './nativeWheelAnimation';
 import {bindNativeCarLod} from '../render/nativeCarLod';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {carriedByRecording,takeDetachedVehicleStep,syncFrozenVehicle,vehicleLinearVelocity,vehicleAngularVelocity} from './nativeFrozenVehicle';
+import {carriedByRecording,takeDetachedVehicleStep,syncFrozenVehicle,vehicleLinearVelocity,vehicleAngularVelocity,clearVehicleTeleportMotion} from './nativeFrozenVehicle';
 import {recordAttachmentImpact,type AttachmentImpact} from './vehicleAttachmentRelease';
 import {usesRecordingMotion} from './recordingBody';
 import {skidmarkContact} from './skidmarkContact';
@@ -1731,7 +1731,8 @@ export class WorldBike extends DrivableVehicle {
  place(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number}){
   const body=this.body;
   this.resetAfterTeleport();
-  body.setTranslation(position,false);body.setRotation(rotation,false);body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);
+  body.setTranslation(position,false);body.setRotation(rotation,false);
+  clearVehicleTeleportMotion(body,false);
   this.settleAfterPlacement();
  }
  private settleAfterPlacement(){

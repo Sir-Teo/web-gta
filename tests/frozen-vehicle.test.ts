@@ -1,7 +1,7 @@
 import {afterEach,beforeAll,expect,test} from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {recordingVehicle,usesRecordingMotion} from '../src/simulation/recordingBody';
-import {carriedByRecording,detachVehicleMotion,syncFrozenVehicle,updateAttachedMotion,vehicleLinearVelocity,vehicleAngularVelocity,frozenVehicleLinearVelocity,setScriptVehicleLinearVelocity} from '../src/simulation/nativeFrozenVehicle';
+import {carriedByRecording,detachVehicleMotion,syncFrozenVehicle,updateAttachedMotion,vehicleLinearVelocity,vehicleAngularVelocity,frozenVehicleLinearVelocity,setScriptVehicleLinearVelocity,clearVehicleTeleportMotion} from '../src/simulation/nativeFrozenVehicle';
 let world:RAPIER.World|undefined;beforeAll(async()=>{await RAPIER.init();});afterEach(()=>{world?.free();world=undefined;});
 function setup(type=RAPIER.RigidBodyType.Dynamic){world=new RAPIER.World({x:0,y:-9.81,z:0});const body=world.createRigidBody(new RAPIER.RigidBodyDesc(type).setTranslation(0,2,0)),collider=world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,1),body);return {world,body,collider};}
 
@@ -29,6 +29,17 @@ test('freezing leaves independent body/collider disabling intact and restores an
 
 test('a freeze cancels queued movement but permits explicit script teleports while held',()=>{
  const {world,body}=setup(RAPIER.RigidBodyType.KinematicPositionBased);body.setNextKinematicTranslation({x:50,y:2,z:0});syncFrozenVehicle(body,true);world.step();expect(body.translation()).toEqual({x:0,y:2,z:0});body.setTranslation({x:3,y:4,z:5},true);syncFrozenVehicle(body,true);world.step();expect(body.translation()).toEqual({x:3,y:4,z:5});syncFrozenVehicle(body,false);expect(body.bodyType()).toBe(RAPIER.RigidBodyType.KinematicPositionBased);
+});
+
+test.each([true,false])('teleporting a sleeping body respects the requested wake flag %s',wake=>{
+ const {body}=setup();
+ body.sleep();
+ body.setLinvel({x:1,y:0,z:0},false);body.setAngvel({x:0,y:2,z:0},false);
+ expect(body.isSleeping()).toBe(true);
+ clearVehicleTeleportMotion(body,wake);
+ expect(body.isSleeping()).toBe(!wake);
+ expect(body.linvel()).toMatchObject({x:0,y:0,z:0});
+ expect(body.angvel()).toMatchObject({x:0,y:0,z:0});
 });
 
 test('attachment motion updates with the carrier and disappears on release',()=>{
