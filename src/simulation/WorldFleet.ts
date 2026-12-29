@@ -975,7 +975,7 @@ export class WorldFleet {
   // vehicleFlags.bIsLocked, which keeps the car from being removed (missionCar), and STATUS_ABANDONED: nobody drives
   // it. Its doors (m_nDoorLock) are left as they are, CARLOCK_UNLOCKED, for LOCK_CAR_DOORS to change.
   car.missionCar=true;car.driverless=true;
-  if(position.y>MAP_Z_LOW_LIMIT)car.waitForCollision(false);
+  if(position.y>MAP_Z_LOW_LIMIT)car.waitForCollision(false,false,undefined,position.missionCleanup);
   const occupied=this.occupied;
   if(occupied&&!ground.deferred)car.protectOccupiedSpawn(occupied);
   this.clearScriptSpawnSpace(car,ground.deferred,offset,placeOnRoad,reservation);

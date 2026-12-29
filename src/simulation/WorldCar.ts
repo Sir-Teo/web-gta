@@ -1772,10 +1772,12 @@ export class WorldCar extends DrivableVehicle {
   * `from` starts that search at a specified height. A deferred CREATE_CAR uses its own full-column lookup. */
  waitingForCollision=false;
  settleSpawnGround?:()=>boolean;
- private collisionWait:{seconds:number;reground:boolean;evenOccupied:boolean;from?:number;fromGhost?:boolean;approachHeight?:number}={seconds:0,reground:false,evenOccupied:false};
+ private collisionWait:{seconds:number;reground:boolean;evenOccupied:boolean;from?:number;fromGhost?:boolean;approachHeight?:number;missionSpawn?:boolean}={seconds:0,reground:false,evenOccupied:false};
  /** `evenOccupied`: the car waits with the player in it too (a script moved it); otherwise the player taking the
   * wheel ends the wait. */
- waitForCollision(reground:boolean,evenOccupied=false,from?:number){this.waitingForCollision=true;this.collisionWait={seconds:0,reground,evenOccupied,from};}
+ waitForCollision(reground:boolean,evenOccupied=false,from?:number,missionSpawn=false){
+  this.waitingForCollision=true;this.collisionWait={seconds:0,reground,evenOccupied,from,missionSpawn};
+ }
  private collisionArrived(seconds:number,checkNow=false){
   const w=this.collisionWait;w.seconds-=seconds;if(w.seconds>0&&!checkNow)return false;w.seconds=.5;
   const p=this.car.body.translation(),top=w.from??(w.reground?1000:p.y+2);
@@ -1796,6 +1798,12 @@ export class WorldCar extends DrivableVehicle {
    // Set down with its underside a little under the surface (a script's point at a kerb), the game's suspension lines,
    // which start above the wheels, push it up; the browser's would start under the surface, so it is set on it.
    const ground=top-hit.timeOfImpact,minZ=this.collisionBounds.min[2],bottom=p.y+minZ;
+   // QUARRY's Dumper has a 1.75 m collision box offset but stands 2.53 m
+   // above the road. The box can clear the center of a slope while its
+   // front tyres are buried. Align once, after SET_CAR_HEADING, and only
+   // if the script placed the bottom of the box on the road.
+   if(w.missionSpawn&&this.modelId===406&&!this.controlled&&!this.frozen&&this.recordingSlot<0&&
+      Math.abs(ground-bottom)<.05&&this.placeOnRoadProperly(this.sim.isScriptGround))return true;
    if(ground>bottom&&ground-bottom<WAITING_CAR_LIFT_LIMIT)this.car.body.setTranslation({x:p.x,y:ground-minZ,z:p.z},true);
   }
   return true;
