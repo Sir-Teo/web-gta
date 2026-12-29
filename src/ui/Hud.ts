@@ -448,6 +448,7 @@ export class Hud {
   messageClock: () => number = () => performance.now();
   private bigQueue: {title:string;milliseconds:number}[] = [];
   private bigSubtitleUntil = 0;
+  get bigMessageShowing(){return !!(this.bigMessageUntil||this.bigSubtitleUntil);}
   /** CMessages::AddBigMessage (or AddBigMessageQ with `queued`, which waits for the one showing) in the middle style
    * stunt bonuses use; `subtitle` is the separate line below (AddBigMessageWithNumber's REWARD), kept `subtitleMs`. */
   bigMessage(title: string, subtitle = '', milliseconds = 5000, subtitleMs = milliseconds, queued = false) {

@@ -314,14 +314,13 @@ test('BURGJB tracks a house across both doors and returns CJ outside when the in
 for(const touch of [false,true])test.describe(touch?'phone burglary':'desktop burglary',()=>{
  if(touch){
   test.use({isMobile:true,hasTouch:true,viewport:{width:844,height:390}});
-  test.beforeEach(async({page})=>{
-   await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
-  });
  }
 test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and pays at the San Fierro lockup',async({page},testInfo)=>{
  test.setTimeout(240000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  const {house,car}=await startSanFierroBurglary(page,touch);
+ const steering=page.locator('.touch-steering-choice');
+ if(touch)await expect(steering).toBeVisible();
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),{runtime}=m;
   const t=runtime.active.find(({thread}:any)=>thread.name==='BURGJB')?.thread;
@@ -465,8 +464,10 @@ test('BURGJB finds a furnished kitchen, keeps stolen loot out on re-entry, and p
  },car);
  await expect.poll(read,{timeout:70000}).toMatchObject({money:start.money+20,itemsStolen:start.itemsStolen+1,garage:1,gaveUp:[],skipped:[]});
  await expect(page.getByText('This load: 1 item $20',{exact:true})).toBeVisible();
+ if(touch)await expect(steering).toBeHidden();
  await page.screenshot({path:testInfo.outputPath('burglary-lockup-payout.png')});
  await expect.poll(read,{timeout:20000}).toMatchObject({money:start.money+20,loaded:0,control:true,enabled:true});
+ if(touch)await expect(steering).toBeVisible();
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return !s.terrainHold&&s.fadeAlpha===0;});
  await page.screenshot({path:testInfo.outputPath('burglary-lockup-resumed.png')});
  expect(errors).toEqual([]);
