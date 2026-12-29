@@ -541,6 +541,26 @@ test('CPRACE, SYN2 and ZERO2 use the six Android cruise speeds on direct and rec
  }
 });
 
+test.each([false,true])('HEIST3 retains the mobile model between scenes and times the keycard hint (touch %s)',touch=>{
+ const models:(number|string)[]=[],released:(number|string)[]=[];
+ const {runtime,t,run}=fixture(97,{
+  createChar:(_type,model)=>models.push(model),
+  markModelNotNeeded:model=>released.push(model),
+ },touch);
+ run(7620);
+ // Stop at the area switch after releasing the first set of models.
+ runtime.scriptSpace.set([1,0,4,0],t.base+14506);
+ t.ip=t.base+14487;
+ expect(t.run(0,5)).toBe('waiting');
+ expect(released).toEqual(touch?[249,168,101]:[249,178,168,101]);
+ run(19732);
+ expect(models).toEqual(touch?[178,178]:[290,290]);
+ run(22543);
+ expect(runtime.game.help).toMatchObject({message:'HEI3_95',permanent:!touch});
+ run(23156);
+ expect(released.at(-1)).toBe(178);
+});
+
 test('HEIST3 changes driving style on the route and each leg without changing speed',()=>{
  const {task}=fixture(97);
  for(const at of [3639,3657,3690,3723,3756,4509,4527,4560,4593,4626,15999])

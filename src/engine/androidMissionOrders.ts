@@ -506,6 +506,14 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     i.parameters=[{type:3,value:32},{type:5,value:1800}];
    });
    break;
+  case 97: // HEIST3 keeps model 178 loaded for both appearances until mission cleanup.
+   literal('CREATE_CHAR',[7620,19732],1,178);
+   rules.set(14487,(t,i)=>{if(i.name==='MARK_MODEL_AS_NO_LONGER_NEEDED')i.end=t.base+14497;});
+   rules.set(22543,(_,i)=>{
+    if(i.name!=='PRINT_HELP_FOREVER')return;
+    i.name='PRINT_HELP';i.opcode=scmOpcode(i.name);
+   });
+   break;
   case 101: // HEIST9 +11068 uses 0A6D HM9_49 0. Help leaves the dialogue channel free.
    rules.set(11126,(_,i)=>{
     if(i.name!=='PRINT_NOW')return;
