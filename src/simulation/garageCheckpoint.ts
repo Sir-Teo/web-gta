@@ -68,6 +68,9 @@ export function restoreLegacyGarageAccess(runtime:ScmRuntime){
  if(!marked(2589,27))garages.deactivate('MDSSFSE');
  if(global(1499)!==1)garages.deactivate('MDS1SFS');
  if(!marked(2590,27))garages.deactivate('VECMOD');
+ // MAIN +88371 (Android +94706) grants Michelle’s free resprays once.
+ // The relationship flag prevents the script from reopening the bay after load.
+ if(global(406)&(1<<21)){garages.changeType('MICHDR',5);garages.setResprayFree('MICHDR',true);}
  // BUYPRO1 replaces property icons with save discs. INITIAL already
  // deactivated the safehouse garages before this checkpoint was applied.
  if(marked(1719,35)){garages.activate('CN2GAR2');garages.activate('DHANGAR');}

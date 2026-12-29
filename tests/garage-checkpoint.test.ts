@@ -1,3 +1,6 @@
+import {readIpl} from '../src/assets/ipl';
+import {ScmThread} from '../src/engine/ScmThread';
+import {captureCampaign,restoreCampaign} from '../src/simulation/campaignCheckpoint';
 import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
@@ -66,4 +69,38 @@ test('legacy access requires the purchase disc, not a different marker reusing i
  expect(marker(1626,35)&0xffff).toBe(old&0xffff);
  restoreLegacyGarageAccess(r);
  expect(g.garages.filter(garage=>garage.inactive).map(garage=>garage.name)).toEqual(['BLOB69']);
+});
+
+test('an older campaign keeps Michelle’s free garage while the relationship perk is set',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const map=readIpl(readFileSync('public/play/world/files/ipl/SF/SFe.ipl')).garages;
+ function load(){
+  const {runtime:r,header}=ScmRuntime.load(script);
+  r.game.zones.load(['TEST']);r.start(header.entry).thread.name='MAIN';
+  const g=r.game.garages;g.load(map);
+  const bay=g.garages[g.numberByName('MICHDR')];
+  const run=(offset:number,count:number)=>{
+   const t=new ScmThread(r.scriptSpace,header.entry+offset,0,undefined,{game:r.game,startScript(){}});
+   expect(()=>t.run(0,count)).toThrow(/watchdog/);
+  };
+  return {r,g,bay,run};
+ }
+ const reload=(r:ScmRuntime)=>{
+  const saved=JSON.parse(JSON.stringify(captureCampaign(r,100,true)));
+  const fresh=load();restoreCampaign(fresh.r,saved,200);restoreLegacyGarageAccess(fresh.r);
+  return fresh;
+ };
+ const a=load();
+ expect(a.bay).toMatchObject({type:1,resprayFree:false});
+ a.run(88371,3);
+ const free={type:5,resprayFree:true,doorState:GARAGE_DOOR_OPEN,doorPosition:1};
+ expect(a.bay).toMatchObject(free);
+ const b=reload(a.r);
+ expect(b.bay).toMatchObject(free);
+ expect(b.g.freeResprays).toBe(false);
+ b.run(89196,4);
+ expect(b.bay).toMatchObject({type:19,resprayFree:false});
+ const c=reload(b.r);
+ expect(c.bay).toMatchObject({resprayFree:false,doorState:GARAGE_DOOR_CLOSED});
+ expect(c.bay.type).not.toBe(5);
 });
