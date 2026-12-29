@@ -27,6 +27,8 @@ test('the mobile HUD grows both bars with their own stats without healing the pl
  await expect.poll(read).toMatchObject({hp:110,stat:1000,max:220,width:'137px',armour:'137px',fill:50,limit:'220',value:'110'});
  await expect(page.locator('.armour-bar')).toBeVisible();
  expect(await page.locator('.armour-bar i').evaluate(e=>e.style.width)).toBe('50%');
+ await expect(page.locator('.armour-bar i')).toHaveCSS('background-color','rgb(255, 255, 255)');
+ await expect(page.locator('.armour-bar')).toHaveCSS('background-color','rgb(127, 127, 127)');
 });
 
 test('surface swimming shows a full breath bar below armour without covering the radar',async({page})=>{
@@ -49,6 +51,8 @@ test('surface swimming shows a full breath bar below armour without covering the
  },undefined,{timeout:60000});
  await expect(breath).toBeVisible({timeout:4000});
  await expect(breath.locator('i')).toHaveCSS('width','131px');
+ await expect(breath.locator('i')).toHaveCSS('background-color','rgb(137, 162, 192)');
+ await expect(breath).toHaveCSS('background-color','rgb(68, 81, 96)');
  for(const [width,height] of [[568,320],[390,844],[844,390]]){
   await page.setViewportSize({width,height});
   await expect.poll(()=>page.evaluate(()=>{

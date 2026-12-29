@@ -509,6 +509,13 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 /* On a touch screen the key hints and the desktop-only readouts give way to the controls, and the HUD text the
  * original sets in the bottom right corner (area and vehicle names, the mission title and timers) moves left of the buttons. */
 .touch .onboarding{display:none}
+/* Android clock (0x35068c) and armour (0x350e4c) use HUD white. RenderBreathBar
+   (0x350ff4) supplies its own blue. DrawBarChart halves each channel. */
+.touch .game-time{color:#fff}
+.touch .armour-bar{background:rgb(127,127,127)}
+.touch .armour-bar i{background:#fff}
+.touch .breath-bar{background:rgb(68,81,96)}
+.touch .breath-bar i{background:rgb(137,162,192)}
 /* Edge to edge on a notched phone (viewport-fit=cover): the HUD's text and the menus keep out of the safe-area insets. */
 .touch .status{right:max(4.6%,calc(env(safe-area-inset-right) + 10px));top:max(4.3%,calc(env(safe-area-inset-top) + 6px))}
 .touch .wanted-status,.touch .weapon-readout{right:calc(28px + env(safe-area-inset-right))}

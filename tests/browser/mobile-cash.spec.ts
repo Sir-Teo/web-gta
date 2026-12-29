@@ -18,10 +18,13 @@ test('the touch HUD counts towards the balance once per game frame and shows deb
  expect(rolling.cash).toBe(1000000);
  expect(rolling.shown).toBe('$'+(12345*rolling.frames));
  const readout=page.locator('.cash');
+ await expect(page.locator('.game-time')).toHaveCSS('color','rgb(255, 255, 255)');
  await page.evaluate(()=>{const s=(window as any).__game.sim;s.displayMoney=2;s.money=-5;});
  await expect(readout).toHaveText('$-5');
  await expect(readout).toHaveClass(/negative/);
+ await expect(readout).toHaveCSS('color','rgb(180, 25, 29)');
  await page.evaluate(()=>(window as any).__game.sim.money=350);
  await expect(readout).toHaveText('$350');
  await expect(readout).not.toHaveClass(/negative/);
+ await expect(readout).toHaveCSS('color','rgb(54, 104, 44)');
 });
