@@ -52,7 +52,7 @@ import {NativeStatReactions,readActionReactionStats,STAT_BIKE_SKILL,swimTraining
 import {NativeBodyExercise,applyBodyExercise} from './simulation/nativeBodyExercise';
 import {NativeDrivingTraining,nativeCarAirControlModifier} from './simulation/nativeDrivingTraining';
 import {NativeCyclingTraining} from './simulation/nativeCyclingTraining';
-import {updateVehicleTravelStats} from './simulation/nativeVehicleTravel';
+import {finishTravelFrame} from './simulation/nativePlayerTravel';
 import {NativeFlyingTraining,nativeSpeedSquared,trainingVelocity} from './simulation/nativeVehicleTraining';
 import {NativeMotorbikeTraining} from './simulation/nativeMotorbikeTraining';
 import {bikeContactPointCount,touchBikeBurnout} from './simulation/nativeBikeControls';
@@ -4485,6 +4485,7 @@ async function boot() {
   };
   const scriptVehicleStopped=(entity:unknown,seated=false)=>stoppedByTravel(vehicleTravel.distance((entity as ScriptCar).car.body),seated);
   sim.beforeWorldStep=()=>{
+   vehicleTravel.capture(sim.playerBody);
    if(fleet){
     for(const {vehicle} of fleet.nativeVehicles())vehicleTravel.capture(vehicle.car.body,'scriptStatus' in vehicle?vehicle.scriptStatus:undefined);
    }else if(worldCar&&!worldCar.disposed)vehicleTravel.capture(worldCar.car.body,worldCar.scriptStatus);
@@ -8359,11 +8360,10 @@ async function boot() {
           else if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='run')statReactions.running(1000/30);
           // CPlayerInfo 0x4ae804 uses CJ's physical seat, including passengers.
           // The focused vehicle can be a remote model. It earns no skill by itself.
-          const ride=gameFrameDue?playerRide():undefined;
+          const ride=gameFrameDue?nonTrainRide():undefined;
           if(ride){
            const velocity=trainingVelocity(ride.body.linvel()),appearance=nativeVehicleAppearance(ride.modelFlags);
-           updateVehicleTravelStats(game.stats,50/30,ride,vehicleTravel.distance(ride.body),velocity,appearance);
-           if(!(ride instanceof WorldTrain)&&nativeSpeedSquared(velocity)>0){
+           if(nativeSpeedSquared(velocity)>0){
             const cycle=isScriptBike(ride),plane=ride instanceof WorldPlane;
             if(appearance===2&&cycle&&ride.motorbike&&motorbikeTraining){
              const result=motorbikeTraining.step(50/30,{velocity,contactWheels:ride.wheelContactPoints,skill:progression.bikeSkill},game.showUpdateStats);
@@ -8747,8 +8747,10 @@ async function boot() {
         controls.cameraMode=render.fixedCamera?.nativeMode;
         // CTaskSimpleSwim player states: Space surfaces, attack dives, sprint selects the crawl while there is energy for
         // it (ControlButtonSprint's HandleSprintEnergy fails once spent, as the on-foot sprint does).
+        let waterSprint=false;
         if(onFoot&&sim.player.health>0&&!law.arrested&&!carEntry.active){
-          const splash=updatePlayerSwim(sim.player,{moveMag:Math.max(0,axes.y),sprint:sim.previewPlayerSprint(step,controls,SPRINT_MODE.water).factor>=1,jump:jumpPressed,dive:key||mouseFires&&mouse||click,underwaterStroke:render.nativeCharacter?.swimUnderAssociation(),lungCapacity:sim.playerLungCapacity(),drownsInWater:sim.playerDrownsInWater},swimWater,step,carEntry.clips.peek('swim','Swim_Dive_Under')?.duration);
+          waterSprint=sim.previewPlayerSprint(step,controls,SPRINT_MODE.water).factor>=1;
+          const splash=updatePlayerSwim(sim.player,{moveMag:Math.max(0,axes.y),sprint:waterSprint,jump:jumpPressed,dive:key||mouseFires&&mouse||click,underwaterStroke:render.nativeCharacter?.swimUnderAssociation(),lungCapacity:sim.playerLungCapacity(),drownsInWater:sim.playerDrownsInWater},swimWater,step,carEntry.clips.peek('swim','Swim_Dive_Under')?.duration);
           // Ground-only sprint filters below must not overwrite the swim task's physical pad input.
           if(sim.player.swimming)controls={...controls,sprintInput:controls.sprint};
           // CEventDamage::AffectsPed turns WEAPON_DROWNING away from a ped that does not drown.
@@ -9077,7 +9079,11 @@ async function boot() {
            }
           }
         }
-        if(gameFrameDue){vehicleTravel.finishFrame();sim.stepMoneyDisplay();}
+        if(gameFrameDue){
+          finishTravelFrame(vehicleTravel,sim.player.health>0?mission?.runtime.game.stats:undefined,50/30,playerRide(),{
+            body:sim.playerBody,jetPack:!!sim.jetPack,swimming:sim.player.swimming,swimBlend:sim.player.swimBlend,walkX:axes.x,waterSprint});
+          sim.stepMoneyDisplay();
+        }
         frameProfile.stepPlayer+=performance.now()-tPlayer;
         if(render.nativeCharacter?.duckRollDone)duck.rollFinished();
         kickSweptProps();releaseSortedOutCollisions();

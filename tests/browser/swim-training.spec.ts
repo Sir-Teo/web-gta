@@ -39,6 +39,7 @@ test('ordinary underwater and surface swimming train separate native stats while
   expect(surface).toMatchObject({underwater:false,sprinting:false,rate:10,before:{lung:50},after:{stamina:200,lung:50,capacity:1375},counters:{swim:0}});
   expect(await page.evaluate(()=>(window as any).__swimTraining.footRows)).toEqual([]);
   await page.screenshot({path:'artifacts/swim-training.png'});
+  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(26))).toBeGreaterThan(0);
  }finally{
   await page.keyboard.up('KeyW');const result=await page.evaluate(async()=>{const path='/src/simulation/nativeStatReactions.ts',{NativeStatReactions}=await import(path),s=(window as any).__swimTraining;Object.assign(NativeStatReactions.prototype,s.original);return {rows:s.rows,footRows:s.footRows};});
   writeFileSync('artifacts/swim-training.json',JSON.stringify({...result,errors},null,2));

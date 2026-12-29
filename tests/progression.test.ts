@@ -982,7 +982,7 @@ test('vehicle travel, wheel records and garage spending survive reload, but the 
   const storage={getItem:()=>raw||null,setItem:(_:string,v:string)=>{raw=v;}};
   const first=new Progression(new WeaponInventory(),sim,storage),game=new ScmGameState();
   first.bindHistoryStats(game.stats);
-  const ids=[4,5,6,7,8,9,27,169,10,11,12,17,18,19,16,138],values=[1.5,2,3,4.75,99.5,100,13,156,58.25,17.5,32.75,7,3,4,200,3];
+  const ids=[3,26,173,4,5,6,7,8,9,27,169,10,11,12,17,18,19,16,138],values=[12.25,5.5,78,1.5,2,3,4.75,99.5,100,13,156,58.25,17.5,32.75,7,3,4,200,3];
   ids.forEach((id,i)=>game.stats.set(id,values[i]));
   expect(first.save()).toBe(true);
   const second=new Progression(new WeaponInventory(),sim,storage),loaded=new ScmGameState();

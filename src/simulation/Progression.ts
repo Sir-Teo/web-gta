@@ -9,7 +9,7 @@ import {WEAPONS} from '../weapons/catalog';
 import {skillStatWeapon,type WeaponInventory} from '../weapons/Inventory';
 import {weaponTraining} from '../weapons/weaponTraining';
 import type {Simulation} from './Simulation';
-import {STAT_CITY_UNLOCKED,STAT_FIRES_EXTINGUISHED,STAT_HIGHEST_FIREFIGHTER_MISSION_LEVEL,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_PARAMEDIC_MISSION_LEVEL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_LIVES_SAVED_ON_AMBULANCE_MISSION,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_PHOTOGRAPHS_TAKEN,STAT_TOTAL_LEGITIMATE_KILLS,type ScmStats} from '../engine/ScmGameState';
+import {STAT_CITY_UNLOCKED,STAT_FIRES_EXTINGUISHED,STAT_HIGHEST_FIREFIGHTER_MISSION_LEVEL,STAT_CRIMINALS_KILLED_ON_VIGILANTE_MISSION,STAT_FLYING_SKILL,STAT_HIGHEST_PARAMEDIC_MISSION_LEVEL,STAT_HIGHEST_VIGILANTE_MISSION_LEVEL,STAT_LIVES_SAVED_ON_AMBULANCE_MISSION,STAT_KILLS_SINCE_LAST_CHECKPOINT,STAT_PEOPLE_YOUVE_WASTED,STAT_PHOTOGRAPHS_TAKEN,STAT_TOTAL_LEGITIMATE_KILLS,ScmStats} from '../engine/ScmGameState';
 import {parseFlightSchoolProgress,readFlightSchoolProgress,writeFlightSchoolProgress,type FlightSchoolProgress} from '../assets/flightSchoolProgress';
 import type {FlightSchoolLayout} from '../assets/scmFlightSchool';
 import {CHEAT_ALL_TAXIS_NITRO,CHEAT_PROSTITUTES_PAY_YOU} from '../engine/ScmCheats';
@@ -17,7 +17,7 @@ import type {ScmRuntime} from '../engine/ScmRuntime';
 import type {ScmPickups} from '../engine/ScmPickups';
 import {bindFlightSchoolStory,parseFlightSchoolStory,type FlightSchoolStoryProgress} from './flightSchoolStory';
 import {NativeZonesVisited} from '../world/nativeZonesVisited';
-import {STAT_FLIGHT_TIME,VEHICLE_TRAVEL_STATS} from './nativeVehicleTravel';
+import {TRAVEL_STATS} from './nativePlayerTravel';
 import {STAT_LONGEST_WHEELIE_DISTANCE,STAT_LONGEST_STOPPIE_DISTANCE,STAT_LONGEST_2_WHEELS_DISTANCE,
  STAT_LONGEST_WHEELIE_TIME,STAT_LONGEST_STOPPIE_TIME,STAT_LONGEST_2_WHEELS_TIME} from './nativeWheelStats';
 import {STAT_AUTO_REPAIR_AND_PAINTING_BUDGET,STAT_VEHICLE_RESPRAYS,HIDEOUT_SLOT_COUNT,STORED_CARS_PER_GARAGE,readStoredCar,type StoredCar} from '../engine/ScmGarages';
@@ -312,10 +312,10 @@ export class Progression {
     if(int32(value)&&value>=0)this.visits[key]=value;
    }
    if(data.vehicleStats&&typeof data.vehicleStats==='object'&&!Array.isArray(data.vehicleStats)){
-    for(const id of [...VEHICLE_STATS,...VEHICLE_TRAVEL_STATS]){
+    for(const id of [...VEHICLE_STATS,...TRAVEL_STATS]){
      const value=data.vehicleStats[id];
      if(typeof value!=='number'||value<0||!Number.isFinite(Math.fround(value)))continue;
-     const integer=id===STAT_VEHICLE_RESPRAYS||id===STAT_FLIGHT_TIME;
+     const integer=!ScmStats.isFloat(id);
      if(integer&&!int32(value))continue;
      this.vehicleStats[id]=integer?value:Math.fround(value);
     }
@@ -436,7 +436,7 @@ export class Progression {
   stats.bind(STAT_PHOTOGRAPHS_TAKEN,{get:()=>this.photographsTaken??0,set:value=>{this.photographsTaken=value;}});
   // Keep travel in the native arrays. A full campaign restores them after
   // this binding, and an older slot may have no compact copy of these stats.
-  for(const id of VEHICLE_TRAVEL_STATS){
+  for(const id of TRAVEL_STATS){
    const value=this.travelStats?this.travelStats.storedValue(id):this.vehicleStats[id];
    if(value!==undefined)stats.set(id,value);
   }
@@ -608,7 +608,7 @@ export class Progression {
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
    const script=this.scriptBinding;
    const vehicleStats={...this.vehicleStats};
-   if(this.travelStats)for(const id of VEHICLE_TRAVEL_STATS){
+   if(this.travelStats)for(const id of TRAVEL_STATS){
     const value=this.travelStats.storedValue(id);
     if(value)vehicleStats[id]=value;else delete vehicleStats[id];
    }

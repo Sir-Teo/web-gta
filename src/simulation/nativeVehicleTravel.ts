@@ -11,7 +11,8 @@ const f=Math.fround;
  * vehicle's collision displacement (+120) counts even for passengers. Flight
  * time uses move speed independently, before the skill and wheel checks. */
 export function updateVehicleTravelStats(stats:Pick<ScmStats,'increment'>,timeStep:number,
- ride:{modelId:number;modelFlags:number},distance:number,velocity:readonly [number,number,number],appearance=nativeVehicleAppearance(ride.modelFlags)){
+ ride:{modelId:number;modelFlags:number},distance:number,velocity:readonly [number,number,number]){
+ const appearance=nativeVehicleAppearance(ride.modelFlags);
  const stat=ride.modelId===457?7:BMX_MODELS.has(ride.modelId)?27:byAppearance[appearance];
  if(stat)stats.increment(stat,distance);
  if((stat===8||stat===9)&&f(Math.sqrt(nativeSpeedSquared(velocity)))>f(.2)){

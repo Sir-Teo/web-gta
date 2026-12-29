@@ -38,6 +38,7 @@ test('real running and sprinting award native stamina after body exercise and pa
    expect(row.body).toEqual({fat:native.fat,muscle:native.muscle,maxHealth:native.maxHealth,fatCounter:native.fatCounter,healthCounter:native.healthCounter,messageState:native.messageState});
    expect(row.input.exerciseRate).toBe(native.external.find(e=>e.name==='BodyExercise')!.rate);
   }
+  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(3))).toBeGreaterThan(0);
  }finally{
   await page.keyboard.up('KeyW');await page.keyboard.up('ShiftLeft');await page.evaluate(async()=>{const a='/src/simulation/nativeStatReactions.ts',b='/src/simulation/nativeBodyExercise.ts',{NativeStatReactions}=await import(a),{NativeBodyExercise}=await import(b),t=(window as any).__groundTraining;NativeStatReactions.prototype.running=t.running;NativeStatReactions.prototype.sprinting=t.sprinting;NativeBodyExercise.prototype.step=t.body;});
   writeFileSync('artifacts/ground-training.json',JSON.stringify({rows,errors},null,2));
