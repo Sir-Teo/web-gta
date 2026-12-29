@@ -7356,33 +7356,39 @@ export class WorldPedestrians {
   return undefined;
  }
  /** CCollisionEventScanner (Android 0x5afcf0) reports contact before the handler
-  * decides whether a route is needed. A glancing hit also counts for 080E. */
+  * decides whether a route is needed. Return true for a glancing hit. */
  private recordBuildingContact(p:Pedestrian,{collider,normal1:n,witness1}:RAPIER.CharacterCollision){
   if(!collider||n.y>Math.fround(.707)||collider.parent()?.isFixed()===false||this.isScriptObjectCollider?.(collider.handle))return;
   // The capsule climbs road seams below the native body spheres.
   // Only the standing line reaches below .8 - .35 m (Android 0x55c254).
   if(n.y>.05&&witness1.y<p.actor.player.position.y+.45)return;
   const h=p.actor.player.heading;
-  if(buildingCollisionFacing({x:n.x,y:-n.z},{x:Math.sin(h),y:-Math.cos(h)},p.walkRound?.collider===collider.handle).affects)this.noteEvent(p,EVENT.buildingCollision);
+  const facing=buildingCollisionFacing({x:n.x,y:-n.z},{x:Math.sin(h),y:-Math.cos(h)},p.walkRound?.collider===collider.handle);
+  if(!facing.affects)return;
+  this.noteEvent(p,EVENT.buildingCollision);
+  return !facing.headOn;
  }
- /** CEventBuildingCollision on a ped whose step a fixed surface ahead stopped: AffectsPed's walking-into test, then
-  * ComputeBuildingCollisionResponse (reversed). A kill task walks round toward its target unless, head on, the ped can
-  * see it over the wall (CPedGeometryAnalyser::CanPedTargetPed), and so does a cop seeking the player; a go-to point
-  * walks round only head on (the jump over
-  * a low obstacle is not taken). The building treated as an object, the climb for the player's group and the hit
-  * head of a ped with neither task are not here. */
- private buildingCollision(p:Pedestrian,along:{x:number;z:number}){
+ /** ComputeBuildingCollisionResponse. A glancing hit tries one side of the wall
+  * (Android 0x4f5370 for SeekEntity, 0x4f5424 for a point). A head-on hit
+  * tries both sides unless the ped can already see its kill target over the wall.
+  * Jumping low obstacles and climbing for the player's group are not here. */
+ private buildingCollision(p:Pedestrian,along:{x:number;z:number},glance?:RAPIER.CharacterCollision){
   const goal=this.walkRoundGoal(p);if(!goal)return;
   const c=p.body.translation(),l=Math.hypot(along.x,along.z);if(l<1e-6)return;
-  const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray(c,{x:along.x/l,y:0,z:along.z/l}),BUILDING_PROBE_REACH,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+  const hit=glance?.collider?{collider:glance.collider,normal:glance.normal1,point:glance.witness1}:
+   this.sim.world.castRayAndGetNormal(new RAPIER.Ray(c,{x:along.x/l,y:0,z:along.z/l}),BUILDING_PROBE_REACH,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
   // The vertical test is signed (Android 0x4f517c). A downward overhang can block a walker.
   if(!hit||hit.normal.y>Math.fround(.707))return;
   const h=p.actor.player.heading,normal={x:hit.normal.x,y:-hit.normal.z,z:0},facing=buildingCollisionFacing(normal,{x:Math.sin(h),y:-Math.cos(h)});
   if(!facing.affects)return;
-  if(goal.kill){
-   if(facing.headOn&&goal.target){const eye=this.nativeOrigin(p),to=this.nativeOrigin(goal.target);eye.z+=.6;if(!this.buildingHit(eye,to))return;}
-  }else if(!facing.headOn)return;
-  const impact={x:c.x+along.x/l*hit.timeOfImpact,y:-(c.z+along.z/l*hit.timeOfImpact),z:c.y};
+  if(!glance&&!goal.kill&&!facing.headOn)return;
+  if(goal.kill&&facing.headOn&&goal.target){
+   const eye=this.nativeOrigin(p),to=this.nativeOrigin(goal.target);eye.z+=.6;if(!this.buildingHit(eye,to))return;
+  }
+  // The capsule can touch down near the feet. Keep the same body-height
+  // origin for both probes so the half-metre drop cannot enter the floor.
+  const impact='point' in hit?{x:hit.point.x,y:-hit.point.z,z:c.y}:
+   {x:c.x+along.x/l*hit.timeOfImpact,y:-(c.z+along.z/l*hit.timeOfImpact),z:c.y};
   // CreateFirstSubTask: a walk (or slower) scratches its head, a run or sprint hits the wall.
   const clip=goal.moveState<=4?'xpressscratch':'hit_wall',playing=p.view.hasReaction(clip);
   if(playing)p.view.playReaction(clip);
@@ -11949,9 +11955,10 @@ export class WorldPedestrians {
    const walking=!held&&!gettingHit&&!p.frozen&&p.health>0&&p.down===0&&speed>.05,impeded=walking&&!!p.impeded;
    const alongside=order?.kind==='gotoPed'&&this.frameDue?order.alongside:undefined;
    const buildingContact=walking&&!p.air&&!ignorePeds&&p.event?.type!==EVENT.gunAimedAt;
+   let glance:RAPIER.CharacterCollision|undefined;
    const sweep=p.frozen&&water===undefined?{movement:{x:0,y:0,z:0},grounded:true,hits:undefined}:characterMovement(p.controller,p.collider,desired,
     filter,!!(p.areaCode??this.visibleArea?.())||pushesDoorBlockers||attractorCollisionGoal!==undefined||canWalkRoundObject===true||!!leanApproach||trackPursuitCollision||impeded||!!alongside,
-    buildingContact&&p.mission?hit=>this.recordBuildingContact(p,hit):undefined);
+    buildingContact&&p.mission?hit=>{if(this.recordBuildingContact(p,hit))glance??=hit;}:undefined);
    const {movement,hits}=sweep;
    p.impeded=walking&&movement.x*along.x+movement.z*along.z<speed*dt*.9;
    if(impeded&&p.impeded&&hits?.size)this.walkedInto.push({position:{...state.position},velocity:{x:along.x*speed,z:along.z*speed},hits});
@@ -12094,9 +12101,10 @@ export class WorldPedestrians {
    if(!pushedPed&&speed&&Math.hypot(movement.x,movement.z)<speed*dt*.2)p.blocked+=dt;else p.blocked=0;
    // CPedIntelligence::ProcessStaticCounter: m_AnotherStaticCounter counts while a walker stays within a quarter unit.
    if(wanderWalk||followWalk){const s=p.stuck;if(!s||(position.x-s.x)**2+(position.z-s.z)**2>=1/16)p.stuck={x:position.x,z:position.z,seconds:0};else s.seconds+=dt;}else p.stuck=undefined;
-   // CEventBuildingCollision: a step mostly stopped by something fixed ahead, on a ped seeking someone or going to a
-   // point, gets ComputeBuildingCollisionResponse's answer.
-   if(buildingContact&&!p.walkRound&&!p.walkRoundObject&&Math.hypot(movement.x,movement.z)<speed*dt*.5)this.buildingCollision(p,along);
+   // A glancing collision can leave most of the stride intact. Use its
+   // actual contact point even when the forward ray would miss the corner.
+   if(buildingContact&&!p.walkRound&&!p.walkRoundObject&&(glance||Math.hypot(movement.x,movement.z)<speed*dt*.5))
+    this.buildingCollision(p,along,glance);
    p.body.setNextKinematicTranslation({x:position.x+movement.x,y:position.y+movement.y,z:position.z+movement.z});
    if(!p.vehicleFall){
     p.impulse.x*=Math.exp(-5*dt);p.impulse.z*=Math.exp(-5*dt);
