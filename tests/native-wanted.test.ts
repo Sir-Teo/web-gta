@@ -1,3 +1,4 @@
+import {policeDontCareAboutPedType} from '../src/ped/nativeAcquaintance';
 import {expect,test} from 'vitest';
 import {CRIME,NativeWanted,updatePursuitRoster} from '../src/simulation/nativeWanted';
 import {WEATHER_REGION,nativeWeatherRegion} from '../src/world/weatherRegion';
@@ -117,4 +118,24 @@ test('the crime multiplier rounds as a float before converting chaos to an integ
  w.multiplier=Math.fround(.01);
  w.reportCrimeNow(CRIME.destroyHeli,false);
  expect(w.chaos).toBe(4);
+});
+
+test('a reduced vehicle crime adds five chaos and reaches one star on the tenth report',()=>{
+ const w=new NativeWanted(),reduced=policeDontCareAboutPedType('GANG2');
+ for(let i=0;i<9;i++)w.registerCrime(CRIME.killPedWithCar,'ped:'+i,reduced);
+ w.update(1.1,true);
+ expect([w.chaos,w.level]).toEqual([45,0]);
+ w.registerCrimeImmediately(CRIME.killPedWithCar,'ped:9',reduced);
+ expect([w.chaos,w.level]).toEqual([50,1]);
+ w.registerCrimeImmediately(CRIME.killPedWithCar,'ped:10',policeDontCareAboutPedType('CIVMALE'));
+ expect(w.chaos).toBe(68);
+});
+
+test('the reduced crime factor is applied to the active mission multiplier',()=>{
+ const w=new NativeWanted();w.multiplier=.5;
+ w.registerCrimeImmediately(CRIME.killPedWithCar,'ped:1',true);
+ expect(w.chaos).toBe(2);
+ w.gangWarFighting=()=>true;
+ w.registerCrimeImmediately(CRIME.killPedWithCar,'ped:2',true);
+ expect(w.chaos).toBe(2);
 });

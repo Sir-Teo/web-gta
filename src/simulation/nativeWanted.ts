@@ -143,10 +143,11 @@ export class NativeWanted {
  reportCrimeNow(type:number,dontCare:boolean,position=this.crimePosition?.()){
   if(CHEATS.isActive('neverWanted'))return false;
   let mul=this.gangWarFighting()?0:Math.max(Math.fround(this.multiplier),0);
-  if(dontCare)mul=Math.fround(mul/3);
-  mul=Math.fround(mul*(CRIME_CHAOS[type]??1));
+  // Android 0x4c618c–1a4 multiplies by 0x3eaa7efa (0.333f).
+  // ReportCrimeNow rounds the sum once before converting to integer.
+  if(dontCare)mul=Math.fround(mul*Math.fround(.333));
   const before=this.level;
-  if(type!==CRIME.none&&type!==CRIME.fireWeapon)this.chaos+=Math.trunc(mul);
+  if(type!==CRIME.none&&type!==CRIME.fireWeapon)this.chaos=Math.trunc(Math.fround(this.chaos+mul*(CRIME_CHAOS[type]??1)));
   this.chaos=Math.max(this.chaos,this.chaosBeforeParole);
   this.updateWantedLevel();
   const raised=this.level>before;if(raised)this.onLevelRaisedByCrime?.(type,position);
