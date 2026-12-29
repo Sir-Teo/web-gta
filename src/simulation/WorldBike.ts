@@ -859,9 +859,10 @@ export class WorldBike extends DrivableVehicle {
   setVehicleRenderRange(this,nearby||recorded);
   // CBike::ProcessControlInputs (iOS 0x1004563f0–0x100456420) eases
   // forward lean with the same time step and gain as horizontal steering.
-  if(!this.quad&&active&&!frozen&&!recorded&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
+  const balance=active&&!frozen&&!recorded&&!this.quad;
+  if(balance&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
    this.setRiderForward(rawSteerTowards(this.riderForward,input.leanForward??0,dt));
-  }else if(this.motorbike&&!this.quad&&active&&!frozen&&!recorded&&!placing&&(!this.occupied||this.scriptDriven)){
+  }else if(balance&&this.motorbike&&!placing&&(!this.occupied||this.scriptDriven)){
    // CBike::ProcessControl (0x6b6aa8, 0x6b6d54). An unattended
    // motorcycle off its stand uses the bike row. AI riders and the
    // stand use the vehicle row. Player lean only moves the COM fore/aft.
