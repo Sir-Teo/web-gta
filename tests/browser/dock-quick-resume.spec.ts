@@ -1,4 +1,4 @@
-import {expect,test} from '@playwright/test';
+import {expect,test,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
 const sites=[
@@ -9,12 +9,7 @@ const sites=[
 test.setTimeout(120000);
 test.use({viewport:{width:960,height:540}});
 
-for(const site of sites)test(site.name+' crane resumes at the door and checks the declared mission flag on re-entry',async({page})=>{
- const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
- page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,250));});
- await page.goto('/?campaign');
- for(const name of ['Start Game','New Game','Start new game'])await page.getByRole('button',{name,exact:true}).click({timeout:60000});
- await endStoryMission(page);
+async function approach(page:Page,site:typeof sites[number]){
  const door=await page.evaluate(async({script,base})=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   r.game.stats.set(181,2);g.sim.money=765;
@@ -42,6 +37,16 @@ for(const site of sites)test(site.name+' crane resumes at the door and checks th
   },undefined,{timeout:30000});
   await page.evaluate(({x,y,z})=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,x,y,z-.7),door);
  }
+ return door;
+}
+
+for(const site of sites)test(site.name+' crane resumes at the door and checks the declared mission flag on re-entry',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,250));});
+ await page.goto('/?campaign');
+ for(const name of ['Start Game','New Game','Start new game'])await page.getByRole('button',{name,exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const door=await approach(page,site);
  const read=()=>page.evaluate(({script,base})=>{
   const g=(window as any).__game,m=g?.missionForProfiling(),r=m?.runtime;
   if(!r)return;
@@ -111,4 +116,37 @@ for(const site of sites)test(site.name+' crane resumes at the door and checks th
  expect(await save()===next).toBe(true);
  console.log('left',site.name,JSON.stringify(await read()));
  expect(errors).toEqual([]);
+});
+
+test.describe('touch crane controls',()=>{
+ test.use({isMobile:true,hasTouch:true,viewport:{width:844,height:390}});
+ for(const site of [...sites,{name:'Quarry',script:'CRANE3',mode:4} as const])test(site.name+' switches Enter to Exit crane and back on foot',async({page})=>{
+  await page.goto('/?campaign');
+  for(const name of ['Start Game','New Game','Start new game'])await page.getByRole('button',{name,exact:true}).tap({timeout:60000});
+  await endStoryMission(page);
+  const door=site.script==='CRANE3'?{x:705.158,y:916.008,z:-18.952}:await approach(page,site);
+  const walk=()=>page.evaluate(({x,y,z})=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,x,y,z-.7),door);
+  if(site.script==='CRANE3')await walk();
+  const crane=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.playerInfo.controlsCrane);
+  const enter=page.getByRole('button',{name:'Enter',exact:true}),exit=page.getByRole('button',{name:'Exit crane',exact:true});
+  await page.waitForFunction(script=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   return !g.state().terrainHold&&(script==='CRANE3'?r.globals.getInt32(41968,true)===1:r.game.help.message==='CR_2');
+  },site.script,{timeout:20000});
+  await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','hud_car');
+  await enter.tap();
+  await page.waitForFunction(script=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   const t=r.active.find(({thread}:any)=>thread.name===script)?.thread;
+   return g.state().fadeAlpha===0&&t?.locals.getInt32(script==='CRANE1'?20:script==='CRANE2'?0:12,true)===3;
+  },site.script,{timeout:15000});
+  expect(await crane()).toBe(site.mode);
+  await expect(exit.locator('.widget-art')).toHaveAttribute('data-art','hud_x');
+  await expect(enter).toHaveCount(0);
+  await exit.tap();
+  await expect.poll(crane,{timeout:15000}).toBe(0);
+  await walk();
+  await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','hud_car',{timeout:15000});
+  await expect(exit).toHaveCount(0);
+ });
 });

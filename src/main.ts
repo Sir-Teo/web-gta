@@ -7618,6 +7618,8 @@ async function boot() {
     const exitBlocked=inVehicle&&(remoteMode()||padSwitchedOff('enterCar'));
     const touchEnterNear=asked.includes('VEHICLE_ENTER_EXIT')||!onCall&&!exitBlocked&&(!!touchCarry||inVehicle||!!sim.jetPack||!!target);
     if(onCall)touch.setEnterArt('hud_Cellphone','End call');
+    // CRANE1, CRANE2 and CRANE3 switch from widget 69 to 71 in the cab.
+    else if(touchEnterNear&&game?.playerInfo.controlsCrane)touch.setEnterArt('hud_x',undefined,'Exit crane');
     else if(touchEnterNear){
      touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,
       hydraulics:'hydraulics' in target&&!!target.hydraulics},!inVehicle&&!sim.jetPack,!!sim.jetPack),

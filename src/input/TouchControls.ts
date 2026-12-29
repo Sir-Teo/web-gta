@@ -90,6 +90,7 @@ export function showHelpIcons(box:HTMLElement,text:string,named:readonly string[
 export type TouchMode='foot'|'scope'|'swim'|'vehicle'|'aircraft'|'cutscene';
 /** The layouts the buttons are adjusted in: on foot's serves the scope and the water, whose buttons share its slots. */
 type LayoutGroup='foot'|'vehicle'|'aircraft';
+const entryLabel=(mode?:TouchMode)=>mode==='vehicle'||mode==='aircraft'?'Exit':'Enter';
 const layoutGroup=(mode:TouchMode):LayoutGroup=>mode==='vehicle'||mode==='aircraft'?mode:'foot';
 /** The round widgets' sizes, by the names the port's layout files give them: CTouchInterface reads SCALE_SMALL as 17,
  * SCALE_MEDIUM 24, SCALE_LARGE 29 and SCALE_LARGER 32, half a widget's width on its 640-wide screen. A button keeps
@@ -666,7 +667,7 @@ export class TouchControls {
   if(mode===this.mode&&!changed)return;
   this.mode=mode;this.element.dataset.mode=mode;
   const entry=this.buttons.find(({spec})=>spec.className==='enter');
-  entry?.element.setAttribute('aria-label',mode==='vehicle'||mode==='aircraft'?'Exit':'Enter');
+  entry?.element.setAttribute('aria-label',entryLabel(mode));
   if(mode!=='foot'&&mode!=='scope')this.cancelWeaponPress();
   if(mode==='cutscene'){this.releaseStick();this.releaseLook();}
   else if(changed||mode==='vehicle'&&this.steering==='arrows')this.releaseStick();
@@ -743,9 +744,13 @@ export class TouchControls {
  }
  /** The enter widget's art (its class's update, arm64 0x1004afd8c): the vehicle beside or under the player, or the
   * jetpack to take off (enterWidgetArt). */
- setEnterArt(art:TouchWidgetArt,vehicleName?:string,carry?:'Pick up'|'Put down'|'Load'){
+ setEnterArt(art:TouchWidgetArt,vehicleName?:string,action?:'Pick up'|'Put down'|'Load'|'Exit crane'){
   const button=this.buttons.find(b=>b.spec.className==='enter')?.element;
   if(!button)return;
+  // A crane keeps foot controls while the same input changes to dismount.
+  const carry=action==='Exit crane'?undefined:action;
+  const label=action==='Exit crane'?action:entryLabel(this.mode);
+  if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
   // Two cars can use identical art. Keep the action name stable and identify the selected vehicle separately.
   if(button.dataset.carry!==carry){
    if(carry)button.dataset.carry=carry;
