@@ -529,7 +529,7 @@ export interface Pedestrian {
   /** CTaskSimpleDuck for its time: ducked where it stands. */
   |{kind:'duckFor';untilMs:number}
   /** The launch association moves the ped before the jump or climb takes over. */
-  |{kind:'jumping';launch?:PedJumpLaunch}
+  |{kind:'jumping';launch?:PedJumpLaunch;hitHead?:boolean}
   |{kind:'fallingDown'}
   |{kind:'rolling';clip:string;elapsed:number;ready:boolean}
   |{kind:'sitting';phase:'pre'|'down'|'idle'|'up';time:number;until:number;idleMs:number}
@@ -756,7 +756,7 @@ export interface Pedestrian {
   /** CTaskSimpleInAir: off the ground the ped falls under CPhysical::ApplyGravity (0.008 units a frame²) with the
    * ped air resistance; `vz` is the vertical speed (m/s), `minVz` the fastest fall, `clip` the fall clip playing
    * (FALL_glide, then FALL_fall past 0.1 units a frame), `seconds` the time in the air. */
-  air?:{vz:number;minVz:number;clip?:'fall_glide'|'fall_fall';seconds:number;
+  air?:{vz:number;minVz:number;clip?:'climb_jump'|'fall_glide'|'fall_fall';seconds:number;
    /** A jump's horizontal speed (m/s, renderer frame), carried through the air. */
    h?:{x:number;z:number};
    fromBike?:boolean;fromCar?:boolean;inAir?:boolean};
@@ -5654,7 +5654,10 @@ export class WorldPedestrians {
  private applyOrder(ped:Pedestrian,order:ScriptedPedOrder){
   if(ped.order?.kind==='abseil')this.releaseAbseil(ped);
   if(ped.order?.kind==='chat'&&ped.view.reactionName===CHAT_CLIP)ped.view.clearReaction();
-  if(ped.order?.kind==='jumping'&&ped.order.launch&&ped.order.launch.clip===ped.view.reactionName)ped.view.clearReaction();
+  if(ped.order?.kind==='jumping'){
+   const clip=ped.order.hitHead?'hit_wall':ped.order.launch?.clip;
+   if(clip&&ped.view.reactionName===clip)ped.view.clearReaction();
+  }
   this.stopScriptFlee(ped);
   ped.order=undefined;ped.scriptWanders=order.kind==='wander';
   // A clip a script left on its last frame holds the pose until the ped's next task replaces it.
@@ -6834,11 +6837,23 @@ export class WorldPedestrians {
     return;
    }
   }
+  // HasPedHitHead follows a missed hold (Android 0x67c838). A blocked launch
+  // runs CTaskSimpleHitHead (0x67d388) in place of the flight and landing.
+  const blocked=this.sim.checkPedJumpBlocked(ped.actor.player,ped.collider,ped.body);
+  if(blocked==='blocked'){
+   if(ped.order?.kind==='jumping')ped.order.hitHead=true;
+   ped.view.playReaction('hit_wall');
+   return;
+  }
   // NPC locomotion uses a single WALK, RUN or SPRINT clip.
-  const jump=nativeJumpStatLaunch({player:false,modifier:1,highJump:launch.highJump||!!ped.follow,
+  const jump=nativeJumpStatLaunch({player:false,modifier:1,climbJump:blocked==='climbJump',highJump:launch.highJump||!!ped.follow,
    run:launch.action==='run'?1:undefined,sprint:launch.action==='sprint'?1:undefined});
   const h=ped.actor.player.heading,speed=jump.forwardSpeed*50;
   ped.air={vz:jump.upVelocity*50,minVz:0,seconds:0,h:{x:Math.sin(h)*speed,z:Math.cos(h)*speed}};
+  if(blocked==='climbJump'&&this.catalog?.animations.climb_jump){
+   if(!ped.view.hasReaction('climb_jump'))ped.view.installReactions({climb_jump:this.catalog.animations.climb_jump});
+   ped.view.playReaction('climb_jump');ped.air.clip='climb_jump';
+  }
  }
  /** A ped as CTaskSimpleClimb sees it: the native collision centre a unit above the feet and a heading whose forward
   * is (−sin, cos), as the player's (Simulation.nativePed). */
@@ -10736,7 +10751,7 @@ export class WorldPedestrians {
        p.order.launch=undefined;
        if(!p.view.reactionName&&!p.air&&!p.down&&p.health>0)this.launchJump(p,launch);
       }
-     }else if(!p.climb&&!p.air&&p.landing===undefined)this.startNextOrder(p);
+     }else if(!p.climb&&!p.air&&p.landing===undefined&&!(p.order.hitHead&&p.view.reactionName==='hit_wall'))this.startNextOrder(p);
     }else if(p.order.kind==='duckFor'){
      dx=0;dz=0;
      // 0x6972cc–304 waits through the deadline. Deletion of the pose also
@@ -11914,7 +11929,9 @@ export class WorldPedestrians {
    if(p.air){
     const air=p.air,h=air.fromCar||air.fromBike?air.h:undefined;
     if(air.inAir===false&&!this.jumpGroundNear(p))air.inAir=true;
-    air.vz-=NATIVE_JUMP_GRAVITY*dt;
+    // Android 0x67b114–194 gives back .0028 of gravity while CLIMB_jump is playing.
+    const climbJump=air.clip==='climb_jump'&&p.view.reactionName==='climb_jump';
+    air.vz-=NATIVE_JUMP_GRAVITY*(climbJump ? .65 : 1)*dt;
     const speed=h?Math.hypot(h.x,h.z,air.vz):Math.abs(air.vz);
     const drag=Math.pow(Math.max(0,1-speed/50*NATIVE_PED_AIR_RESISTANCE),dt*50);
     if(h){h.x*=drag;h.z*=drag;}
@@ -12087,7 +12104,7 @@ export class WorldPedestrians {
      const knockdown=fell&&minVz<-0.4*50;
      if(!knockdown&&!scriptPose){const clip=fell?'fall_collapse':'fall_land';const duration=p.view.reactionDuration(clip)??(fell?1.5:0.6);if(p.view.hasReaction(clip))p.view.playReaction(clip,duration);p.landing=duration;}
      if(knockdown||damage>0)this.landingImpacts.push({ped:p,heading:state.heading,damage,knockdown});
-    }else if(p.air){
+    }else if(p.air&&!(p.air.clip==='climb_jump'&&p.view.reactionName==='climb_jump')){
      // FALL_glide until the fall passes 0.1 units a frame with nothing under it: CTaskSimpleInAir's vertical line from
      // the ped's centre down 4 units (buildings, vehicles and objects, no peds) hitting finds the ground near enough
      // that the drop stays a glide. FALL_fall, once started, stays.

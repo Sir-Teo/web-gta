@@ -3508,12 +3508,12 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   - `CPed::ProcessControl` is a stub. Gravity and air resistance for peds
     follow its Vice City ancestor, which calls `CPhysical::ProcessControl`.
     Vice City's ped air resistance (0.4 / 70) is SA's 1/175.
-  - A blocked jump runs `CTaskSimpleHitHead` (reversed): HIT_WALL blends
-    in and CJ stands still until the clip ends.
-  - A climb jump shows CLIMB_jump while it plays in the air, as
-    `CTaskSimpleInAir` keeps it. The glide follows once it ends.
-  - Peds count in the climb-jump sphere, which `TestSphereAgainstWorld`
-    leaves out.
+  - After a missed hold, both CJ and scripted NPCs check overhead clearance
+    (Android 0x67c838, 0x67c94c). A blocked jump plays HIT_WALL until
+    the clip ends or a new command interrupts it (0x67d388, 0x6506a4).
+  - A wall in the forward probe launches the ped straight up. CLIMB_jump
+    reduces gravity by 35% until the glide takes over (0x67cca4, 0x67b114).
+    Other peds block the overhead test and are excluded from the forward probe.
 - The previous browser jump was tuned: 6.6 m/s against 19.6 m/s² (a
   1.11-unit hop). It kept only the ground speed at the press, steered with 8%
   of the stick in the air, and dropped the ground speed off ledges.

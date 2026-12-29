@@ -1260,15 +1260,17 @@ export class Simulation {
     if (task.heightForPos === CLIMB.FINISHED_V) this.playerInAir = false;
     this.jumpGlide = task.heightForPos === CLIMB.FINISHED_V ? undefined : { invalidClimb: task.invalid, pushMs: 0, climbJump: 0 };
   }
+  private checkIfJumpBlocked() {
+    if (!this.playerStuck) return this.checkPedJumpBlocked(this.player,this.playerCollider,this.playerBody);
+  }
   /** CTaskSimpleJump::CheckIfJumpBlocked (0x67D590). The ped position is one unit above the feet and ms_colModelPed1's
    * spheres sit at −0.2, 0.2 and 0.6. A 0.25 sphere 0.25 ahead, 0.25 above the head sphere, makes a climb jump; the
    * spheres shrunk to 0.3 and raised 0.75 touching anything block the jump. Peds block the jump (TestCollision) but
    * never make a climb jump (TestSphereAgainstWorld with peds off). */
-  private checkIfJumpBlocked(): 'blocked' | 'climbJump' | undefined {
-    if (this.playerStuck) return undefined;
-    const p = this.player.position, forward = { x: Math.sin(this.player.heading), z: Math.cos(this.player.heading) }, rotation = { x: 0, y: 0, z: 0, w: 1 };
+  checkPedJumpBlocked(actor:{position:Vec3;heading:number}, collider:RAPIER.Collider, body:RAPIER.RigidBody): 'blocked' | 'climbJump' | undefined {
+    const p = actor.position, forward = { x: Math.sin(actor.heading), z: Math.cos(actor.heading) }, rotation = { x: 0, y: 0, z: 0, w: 1 };
     const touches = (center: Vec3, radius: number, peds = true) => this.world.intersectionWithShape(center, rotation, new RAPIER.Ball(radius),
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody, peds ? undefined : c => c.solverGroups() !== PED_SOLVER_GROUPS) !== null;
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, collider, body, peds ? undefined : c => c.solverGroups() !== PED_SOLVER_GROUPS) !== null;
     if ([-.2, .2, .6].some(z => touches({ x: p.x, y: p.y + 1 + .75 + z, z: p.z }, .3))) return 'blocked';
     return touches({ x: p.x + forward.x * .25, y: p.y + 1 + .6 + .25, z: p.z + forward.z * .25 }, .25, false) ? 'climbJump' : undefined;
   }
