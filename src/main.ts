@@ -10359,10 +10359,10 @@ async function boot() {
     }
     if(follower)follower.leadSeconds=Math.min(4,Math.max(2,latencyEma/1000+.8));
     const eligible=(!!tripSkipTerrain||playerMayTakeTerrain())&&sim.deathRemaining===0&&importedScene.area===0;
-    // An aircraft well above the ground needs no collision under it: it flies on while the windows catch up, and
-    // the hold only applies when it comes down into terrain that is not there yet.
+    // High flight can continue while terrain catches up. After a script teleport the last altitude
+    // belongs to the old position, and a missing hillside would make the next ray measure from sea level.
     const focusVehicle=fleet?.remoteVehicle??fleet?.occupiedPlane;
-    const airborne=focusVehicle instanceof WorldPlane&&focusVehicle.altitude>40;
+    const airborne=!scriptTeleported&&focusVehicle instanceof WorldPlane&&focusVehicle.altitude>40;
     const focus=terrainFocus(),focused=focus!==sim.player.position;
     // The published worker accepts a newer follow request while it reads an old one. The workshop provider is serial.
     const obsolete=afterScriptTeleport&&eligible&&staticWorld?follower?.discardPendingOutside(focus):undefined;
