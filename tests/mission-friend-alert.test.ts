@@ -1,4 +1,5 @@
 import {expect,test} from 'vitest';
+import {Ray,Vector3} from 'three';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {NativeAcquaintance,ACQUAINTANCE_HATE,ACQUAINTANCE_RESPECT,ACQUAINTANCE_LIKE} from '../src/ped/nativeAcquaintance';
 import {missionDecisionTemplate} from '../src/ped/missionDecisions';
@@ -23,6 +24,48 @@ function scene(){
  const deliver=(ms:number)=>{crowd.gameTimeMs=()=>ms;crowd.deliverFriendAlerts();};
  return {crowd,enemy,sender,friends,scan,deliver};
 }
+
+test('VCRASH1 guards measure the 40 m limit to the target eye on the pueblo roof',()=>{
+ // Patrol l87 (Android l95) turns at +2470 on nw_bit_10. The roof is des_pueblo09.
+ const q={x:-1295.20764,y:85.97890,z:-2506.54834},t={x:-1300.99033,y:92.61719,z:-2545.54694};
+ const guard={actor:{player:{position:q}},scriptPedType:24,ranges:{sense:70}};
+ const player={position:t,crouched:false},body={isEnabled:()=>true};
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  sim:{player,playerCollider:body,playerBody:body,world:{castRay:()=>null}},
+ });
+ const heading=Math.atan2(-1310.58423-q.x,-2517.54297-q.z),distance=Math.hypot(t.x-q.x,t.z-q.z);
+ expect(distance).toBeCloseTo(39.425,3);
+ // Standing 40.111 m, ducking 39.939 m.
+ expect(crowd.seesForAcquaintance(guard,heading,distance)).toBe(false);
+ player.crouched=true;
+ expect(crowd.seesForAcquaintance(guard,heading,distance)).toBe(true);
+ expect(crowd.seesForAcquaintance(guard,heading+Math.PI,distance)).toBe(false);
+});
+
+test('VCRASH1 guards see the driver of the spare Maverick through the pueblo openings',()=>{
+ // l75 at heading 10.304. The aircraft centre and driver are on opposite sides
+ // of the sight line past two des_pueblo10 faces during l85's patrol.
+ const t={x:-1343.21973,y:87.30851,z:-2538.33667},seat={x:-1343.96112,y:2539.85261,z:87.21964};
+ const walls=[
+  [new Vector3(-1321.0625,2539.1796875,86.65625),new Vector3(-1321.0625,2543.609375,89.1640625),new Vector3(-1321.0625,2544.28125,86.65625)],
+  [new Vector3(-1319.7578125,2538.828125,87.3828125),new Vector3(-1319.7578125,2539.1796875,88.4140625),new Vector3(-1319.7578125,2538.828125,88.4140625)],
+ ];
+ type Point={x:number;y:number;z:number};
+ const native=(p:Point)=>new Vector3(p.x,-p.z,p.y);
+ const world={castRay:({origin,dir}:{origin:Point;dir:Point},length:number)=>{
+  const ray=new Ray(native(origin),native(dir)),hit=new Vector3();
+  return walls.some(([a,b,c])=>ray.intersectTriangle(a,b,c,false,hit)&&hit.distanceTo(ray.origin)<=length);
+ }};
+ const body={isEnabled:()=>false},q={x:-1311.56472,y:86.7421875,z:-2545.87036};
+ const guard={actor:{player:{position:q}},scriptPedType:24,ranges:{sense:70}};
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  sim:{player:{position:t,crouched:false},playerCollider:body,playerBody:body,world},playerSeatOrigin:()=>seat,
+ });
+ const sees=()=>crowd.seesForAcquaintance(guard,Math.PI/2,Math.hypot(t.x-q.x,t.z-q.z));
+ expect(sees()).toBe(true); // +2059 to +2076
+ q.x=-1312.43757;q.z=-2538.56831;
+ expect(sees()).toBe(false); // +2076 to +2093
+});
 
 test('a threat reaches only the first six respected friends after the delay and does not spread again',()=>{
  const {sender,enemy,friends,scan,deliver}=scene();

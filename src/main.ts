@@ -2039,13 +2039,14 @@ async function boot() {
   return weaveSamples={vehicles,peds:trafficPeds(),objects};
  };
  scriptCars.weaveTraffic=weaveTraffic;
+ const playerSeatOrigin=()=>seatedPedMatrix(playerRide(),playerPassenger?passengerIndex(playerPassenger.seat):'driver')?.position;
  const driveScanWorld:DriveTargetScanWorld<DriveScanPed,DriveScanVehicle>={
   peds:(from,range)=>pedSectors.scan(from,range),
   vehicles:(from,range)=>fleet?.vehicleSectors.scan(from,range)??[],
   ped:p=>{
    if(p==='player'){
-    const vehicle=playerRide(),q=sim.player.position;
-    return {position:seatedPedMatrix(vehicle,playerPassenger?passengerIndex(playerPassenger.seat):'driver')?.position??{x:q.x,y:-q.z,z:q.y+PED_ORIGIN_HEIGHT},dead:sim.player.health<=0};
+    const q=sim.player.position;
+    return {position:playerSeatOrigin()??{x:q.x,y:-q.z,z:q.y+PED_ORIGIN_HEIGHT},dead:sim.player.health<=0};
    }
    const body=p.body;
    if(driveScanRefs.get(body)!==p)return undefined;
@@ -11227,7 +11228,8 @@ async function boot() {
           pedestrians.playerOnGoTo=()=>playerTasks.onGoTo;
           pedestrians.pedSlotOf=pedSlotOf;
           pedestrians.onPedAdded=ped=>pedSectors.add(driveScanRef(ped));
-          pedestrians.playerVisibleInLight=observer=>playerVisibleInLight(playerLighting(),observer,driveScanWorld.ped('player')!.position);
+          pedestrians.playerSeatOrigin=playerSeatOrigin;
+          pedestrians.playerVisibleInLight=(observer,target)=>playerVisibleInLight(playerLighting(),observer,target);
           pedestrians.onPedTeleport=ped=>pedSectors.teleport(driveScanRef(ped));
           pedestrians.closestScanTarget=closestScanTarget;
           pedestrians.seatedPeds=function*(){

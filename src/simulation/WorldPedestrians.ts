@@ -27,7 +27,7 @@ import type {NativePointLights} from '../world/nativePointLights';
 import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
 import {isBikeFallClip,pedReactionMotion,setCharacterAnim} from '../animation/pedReactionMotion';
-import {NativeEntityScanner,NativePedScanner,PED_BOUND_RADIUS,pedScanDistanceSquared,scannerDistanceSquared} from '../ped/nativePedScanner';
+import {NativeEntityScanner,NativePedScanner,PED_BOUND_RADIUS,pedScanDistanceSquared,pedSightPoint,scannerDistanceSquared} from '../ped/nativePedScanner';
 import {attackWaveWeapon} from './GangWars';
 import {runOverShake} from '../engine/nativePadShakes';
 import {deadPedWeaponDrops} from './WeaponDrops';
@@ -1494,8 +1494,9 @@ export class WorldPedestrians {
    if(dm&&this.takesPriority(p,alert.type,foe))this.respondToThreat(p,foe,dm,this.relationshipTo(p,foe),alert.type);
   }
  }
- /** The observer's native XYZ origin for CPedIntelligence::CanSeeEntityWithLights. */
- playerVisibleInLight?:(observer:Vec3)=>boolean;
+ /** Seated ped matrix in native XYZ, shared with the ped scanner. */
+ playerSeatOrigin?:()=>Vec3|undefined;
+ playerVisibleInLight?:(observer:Vec3,target:Vec3)=>boolean;
  /** CPedAcquaintanceScanner::FindClosestAcquaintance's tests for the player as the candidate (iOS 0x1003566e8): within the
   * scanner's radius (a gang ped's seeing range, 40) and its 40-unit cap; in front (dot > ms_fThresholdDotProduct, 0),
   * unless either is in a vehicle; and a line clear of buildings and objects from 0.75 above the ped's origin to 0.75
@@ -1503,14 +1504,18 @@ export class WorldPedestrians {
  private seesForAcquaintance(p:Pedestrian,heading:number,distance:number,target?:Pedestrian){
   if(!target&&this.law?.native.everybodyBackOff)return false;
   const maxRange=senseRange(nativePedType(pedTypeName(p)),p.ranges?.sense);
-  if(distance>Math.min(maxRange,GANG_SEEING_RANGE))return false;
   const q=p.actor.player.position,t=target?target.actor.player.position:this.sim.player.position;
-  const targetOnFoot=target?true:this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled();
+  const seat=target?undefined:this.playerSeatOrigin?.();
+  if((seat?Math.hypot(seat.x-q.x,seat.y+q.z):distance)>Math.min(maxRange,GANG_SEEING_RANGE))return false;
+  const targetOnFoot=target?true:!seat&&this.sim.playerCollider.isEnabled()&&this.sim.playerBody.isEnabled();
   if(targetOnFoot&&(t.x-q.x)*Math.sin(heading)+(t.z-q.z)*Math.cos(heading)<=0)return false;
-  if(!target&&this.playerVisibleInLight&&!this.playerVisibleInLight({x:q.x,y:-q.z,z:q.y+PED_ORIGIN_HEIGHT}))return false;
-  const crouched=target?target.actor.player.crouched:this.sim.player.crouched;
-  // From the ped's origin (a unit above its feet) + 0.75 to the target's, a unit lower while he ducks.
-  const from={x:q.x,y:q.y+PED_ORIGIN_HEIGHT+ACQUAINTANCE_EYE_HEIGHT,z:q.z},to={x:t.x,y:t.y+PED_ORIGIN_HEIGHT+ACQUAINTANCE_EYE_HEIGHT-(crouched?1:0),z:t.z};
+  // CanPedTargetPed (Android 0x59d084–13c) measures from the observer's origin to
+  // the target's eye, including elevation and ducking. Only the sight ray starts higher.
+  const origin=this.nativeOrigin(p),crouched=target?target.actor.player.crouched:this.sim.player.crouched;
+  const at=seat??this.nativeOrigin(target??'player'),eye=pedSightPoint(at,crouched);
+  if(scannerDistanceSquared(origin,eye)>GANG_SEEING_RANGE**2)return false;
+  if(!target&&this.playerVisibleInLight&&!this.playerVisibleInLight(origin,at))return false;
+  const from={x:q.x,y:origin.z+ACQUAINTANCE_EYE_HEIGHT,z:q.z},to={x:eye.x,y:eye.z,z:-eye.y};
   const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz);
   return length<1e-3||!this.sim.world.castRay(new RAPIER.Ray(from,{x:dx/length,y:dy/length,z:dz/length}),length,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
  }
