@@ -535,3 +535,44 @@ test('the seated wager exposes the three on-foot pad actions and restores vehicl
   for (const name of ['Gas', 'Brake', 'Hydraulics', '◀ Look', 'Look ▶']) await expect(button(name)).toBeVisible();
   await expect(button('Sprint')).toBeHidden();
 });
+
+test('only successive taps on the same Sprint or Swim button jump', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { controls, input } = (window as any).touchOwnership;
+    controls.setMode('foot');
+    const root: HTMLElement = controls.element;
+    const stick = root.querySelector<HTMLElement>('.touch-stick-zone')!;
+    const sprint = root.querySelector<HTMLElement>('[aria-label="Sprint"]')!;
+    const swim = root.querySelector<HTMLElement>('[aria-label="Swim"]')!;
+    const send = (el: HTMLElement, type: string, pointerId: number, time: number, y=180) => {
+      const e = new PointerEvent(type,{pointerType:'touch',pointerId,clientX:65,clientY:y,bubbles:true});
+      Object.defineProperty(e,'timeStamp',{value:time});
+      el.dispatchEvent(e);
+    };
+    const tap = (el: HTMLElement,time: number) => {
+      send(el,'pointerdown',2,time);send(el,'pointerup',2,time+10);
+    };
+    const read = (time: number) => controls.sprintJump.read(time)??null;
+    send(stick,'pointerdown',1,0);send(stick,'pointermove',1,40,75);
+    send(sprint,'pointerdown',2,100);send(sprint,'pointerdown',3,130);
+    send(sprint,'pointerup',2,150);send(sprint,'pointerup',3,160);
+    const pair = read(165);
+    tap(sprint,200);
+    const running = [read(215),read(220),input.climbStick(true),input.down('Space')];
+    send(stick,'pointerup',1,250);
+    const released = [read(260),input.activeStick??null];
+    controls.setMode('swim');tap(swim,280);
+    const transition = read(300);
+    tap(swim,350);
+    const stroke = read(370);
+    controls.setKeyboard(true);controls.setKeyboard(false);
+    const hidden = read(380);
+    input.hold('ShiftLeft','gamepad');input.release('ShiftLeft','gamepad');
+    input.hold('ShiftRight','gamepad');input.release('ShiftRight','gamepad');
+    tap(swim,415);
+    const pad = read(430);
+    return {pair,running,released,transition,stroke,hidden,pad};
+  });
+  expect(result).toEqual({pair:null,running:['press','held','pull',false],released:['held',null],
+    transition:null,stroke:'press',hidden:null,pad:null});
+});

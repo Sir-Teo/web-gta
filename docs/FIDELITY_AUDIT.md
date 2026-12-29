@@ -3569,6 +3569,9 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     Auto Climb accepts forward travel beyond half. A lighter touch beyond
     one quarter up works if the stick is less than 0.4 radians to either
     side of vertical, excluding exactly zero (0x49f0b8).
+  - A double tap on Sprint or Swim asks for a jump (Android 0x49f318,
+    0x49f418). The 330 ms window starts with the first press. The input
+    comes from the touch button and leaves keyboard and pad sprint alone.
   - Android 2.11.311 reads player fat for climb reach unless swimming
     (0x67ffe0). The launch loses one row of holds above 400 and another
     above 800. In midair the first row is always out of reach. The playing

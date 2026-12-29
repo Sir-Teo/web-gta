@@ -8650,7 +8650,11 @@ async function boot() {
         const steerX=steeringPad&&'forward' in axes&&(worldCar?.occupied||fleet?.occupied||fleet?.occupiedBoat||fleet?.occupiedBike||isScriptCar(fleet?.remoteVehicle))
          ?steeringPad.steeringLeftRight(0,steerNow,!gameFrameDue):steerNow;
         const steerAxes=axes.x===steerX?axes:{...axes,x:steerX};
-        let jumpPressed=input.consume('Space')&&!law.arrested&&!weapons.stealth&&!entryBusy&&!controlsOff&&!padSwitchedOff('jump')&&!playerDown&&!gettingHit&&sim.knockdown===0;
+        // JumpJustDown and SwimJumpJustDown read their own touch widgets (0x49f318, 0x49f418).
+        // Keep them separate from Space: the same key can thrust a jetpack or brake a vehicle.
+        if(touch&&(!onFoot||controlsOff||law.arrested||sim.jetPack||craneOwnsEnter()||weapons.aiming||padSwitchedOff('jump')))touch.sprintJump.reset();
+        const sprintJump=touch?.sprintJump.read(performance.now());
+        let jumpPressed=(input.consume('Space')||sprintJump==='press')&&!law.arrested&&!weapons.stealth&&!entryBusy&&!controlsOff&&!padSwitchedOff('jump')&&!playerDown&&!gettingHit&&sim.knockdown===0;
         // CTaskSimplePlayerOnFoot::PlayerControlDucked (reversed): sprint, a jump press or an exit-vehicle press stands a
         // crouched CJ up (ClearTaskDuckSecondary). Only the ducked control runs that frame, so the press does not also jump.
         if(sim.player.crouched&&sim.player.grounded&&!law.arrested&&!controlsOff&&
@@ -8678,7 +8682,7 @@ async function boot() {
         const sprintPressedLeft=input.consume('ShiftLeft'),sprintPressedRight=input.consume('ShiftRight');
         // A hardware stick remains active when the touch HUD is hidden.
         const climbStick=input.climbStick(touchSettings.autoClimb,controlsOff||law.arrested);
-        let controls:import('./simulation/Simulation').Controls = { ...axes, jetPack:!!sim.jetPack, jetPackInput:sim.jetPack?{accelerate:input.down('Space')&&!controlsOff&&!law.arrested,brake:(input.down('ShiftLeft')||input.down('ShiftRight'))&&!controlsOff&&!law.arrested}:undefined, cameraYaw: render.yaw, cameraPitch: Math.asin(Math.max(-1,Math.min(1,render.camera.getWorldDirection(fogReductionForward).y))), walk:walkHeld(), sprint: !controlsOff&&(input.down('ShiftLeft') || input.down('ShiftRight')),sprintJustPressed:!controlsOff&&(sprintPressedLeft||sprintPressedRight),playerSprintDisabled:playerSprintDisabled(),sprintDisabled:playerSprintDisabled()||!!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy)||aimOverridesSprint&&weapons.aiming, jump: jumpPressed&&!input.down('MouseAim')&&hipGun===undefined&&!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy),jumpHeld:input.down('Space')&&!controlsOff&&!law.arrested&&!padSwitchedOff('jump'),
+        let controls:import('./simulation/Simulation').Controls = { ...axes, jetPack:!!sim.jetPack, jetPackInput:sim.jetPack?{accelerate:input.down('Space')&&!controlsOff&&!law.arrested,brake:(input.down('ShiftLeft')||input.down('ShiftRight'))&&!controlsOff&&!law.arrested}:undefined, cameraYaw: render.yaw, cameraPitch: Math.asin(Math.max(-1,Math.min(1,render.camera.getWorldDirection(fogReductionForward).y))), walk:walkHeld(), sprint: !controlsOff&&(input.down('ShiftLeft') || input.down('ShiftRight')),sprintJustPressed:!controlsOff&&(sprintPressedLeft||sprintPressedRight),playerSprintDisabled:playerSprintDisabled(),sprintDisabled:playerSprintDisabled()||!!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy)||aimOverridesSprint&&weapons.aiming, jump: jumpPressed&&!input.down('MouseAim')&&hipGun===undefined&&!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy),jumpHeld:(input.down('Space')||!!sprintJump)&&!controlsOff&&!law.arrested&&!padSwitchedOff('jump'),
           autoClimb:climbStick==='pull',abortClimb:climbStick==='drop',
           exitVehicle:input.vehicleButtonHeld&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
           pedBodies:pedestrians?.bodyHandles,

@@ -1,3 +1,4 @@
+import {TouchSprintJump} from './touchSprintJump';
 import {TouchBikeBalance} from './touchBikeBalance';
 import {fitTouchRows,type TouchBox} from './touchRows';
 import type {Input} from './Input';
@@ -381,6 +382,8 @@ export class TouchControls {
     // driving pad also presses L1, which belongs to Grab on touch.
     const code=this.grabOffered&&spec.className==='fire'?'ControlRight':spec.code;
     if(this.offered.has('lean'))this.bikeBalance.press(code,e.timeStamp);
+    if(code==='ShiftLeft'&&e.pointerType==='touch'&&!this.element.hidden&&!button.hidden&&!this.keyboard&&!button.classList.contains('on')&&
+       (this.mode==='foot'||this.mode==='swim'))this.sprintJump.press(e.pointerId,e.timeStamp);
     this.holdButton(e.pointerId,button,code,e.timeStamp);},options);
    if(spec.slide)button.addEventListener('pointermove',e=>{if(!this.editing)this.slide(e);},options);
    if(spec.looksIn){const last=new Map<number,{x:number;y:number}>();
@@ -609,6 +612,7 @@ export class TouchControls {
  // vertical weight shifts. Never let that drag take over the steering axis.
  private leanOnly=false;
  readonly bikeBalance=new TouchBikeBalance();
+ readonly sprintJump=new TouchSprintJump();
  private moveStick(x:number,y:number){
   let dx=this.leanOnly?0:x-this.stickOrigin.x,dy=y-this.stickOrigin.y;const length=Math.hypot(dx,dy);
   const travel=this.stickTravel;
@@ -627,6 +631,7 @@ export class TouchControls {
  private releaseButton(id:number,completed:boolean,at?:number){
   const held=this.held.get(id);if(!held)return;
   this.held.delete(id);
+  this.sprintJump.release(id,completed);
   let codeHeld=this.latched.has(held.code),elementHeld=false;
   for(const other of this.held.values()){
    if(other.code===held.code)codeHeld=true;
@@ -665,6 +670,7 @@ export class TouchControls {
   // Adjusting the layout, the game's mode waits until Done.
   if(this.editing){this.editing.mode=mode;return;}
   if(mode===this.mode&&!changed)return;
+  if(this.mode!==mode)this.sprintJump.reset();
   this.mode=mode;this.element.dataset.mode=mode;
   const entry=this.buttons.find(({spec})=>spec.className==='enter');
   entry?.element.setAttribute('aria-label',entryLabel(mode));
@@ -787,6 +793,7 @@ export class TouchControls {
   const mode=this.mode??'foot';
   const activity=mode==='vehicle'||this.element.dataset.activity==='casino'?this.element.dataset.activity:undefined;
   const scriptButtons=!!activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
+  if(scriptButtons||this.editing)this.sprintJump.reset();
   const coach=mode==='vehicle'&&!this.editing&&this.coach;
   // A passenger aims with a swipe. The driver's stick must not intercept the left thumb.
   const hideStick=mode==='vehicle'&&!this.editing&&this.passenger;
@@ -899,7 +906,7 @@ export class TouchControls {
   this.input.cancel('AltLeft');
  }
  private releaseButtonsAndStick(){
-  this.bikeBalance.reset();
+  this.sprintJump.reset();this.bikeBalance.reset();
   this.steeringPress=undefined;this.input.tilt=undefined;
   this.input.cancelTouchTaps();
   for(const cancel of this.cancelSticks.values())cancel();
