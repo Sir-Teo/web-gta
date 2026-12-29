@@ -1,7 +1,6 @@
-/* CPlayerInfo::WorkOutEnergyFromHunger (0x56ED60), pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166
- * (PlayerInfo.cpp). Each change of the clock's hour counts one hour without food. Past 48 the stomach rumbles and the
- * pad shakes every hour: the first time the NOTEAT help shows, and from then on fat goes 25 at a time, then muscle,
- * and once both are gone the player loses 2 health an hour. */
+/* CPlayerInfo::WorkOutEnergyFromHunger (Android 0x4af280). Each change of the clock hour
+ * counts one hour without food. After 48 hours NOTEAT warns the player. Subsequent
+ * hours cost 25 fat, 25 muscle when eligible, or health if neither stat changed. */
 
 export const HUNGRY_AFTER_HOURS=48;
 
@@ -36,9 +35,10 @@ export class NativeHunger {
    player.rumble();
    if(this.messageShown){
     let fatLost=false;
-    if(player.fat()>0){player.decrementFat(25);fatLost=true;if(!this.lastHungryState)this.lastHungryState=this.hoursDidntEat+24;}
-    if(player.muscle()<=0||this.hoursDidntEat<=this.lastHungryState&&this.lastHungryState){if(!fatLost)player.hurt(2);}
-    else player.decrementMuscle(25);
+    if(player.fat()>0){player.decrementFat(25);fatLost=true;if(!this.lastHungryState)this.lastHungryState=(this.hoursDidntEat+24)&0xff;}
+    if(player.muscle()>0&&(!this.lastHungryState||this.hoursDidntEat>this.lastHungryState))player.decrementMuscle(25);
+    // 0x4af430 loads -1.6 as a double from 0x23d450, then stores the result as a float.
+    else if(!fatLost)player.hurt(1.6);
    }else{player.helpMessage();this.messageShown=true;}
   }
   if(changed)this.lastHour=hour;

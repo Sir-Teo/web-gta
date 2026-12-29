@@ -6,7 +6,7 @@ import {removeDriverFreebie,setDriverFreebie} from '../src/vehicle/nativeFreebie
 const body=(fat=0,muscle=0)=>{
  const log:string[]=[],state={fat,muscle,health:100};
  return {log,state,player:{fat:()=>state.fat,muscle:()=>state.muscle,decrementFat:(v:number)=>{state.fat=Math.max(0,state.fat-v);log.push('fat');},
-  decrementMuscle:(v:number)=>{state.muscle=Math.max(0,state.muscle-v);log.push('muscle');},hurt:(v:number)=>{state.health-=v;log.push('hurt');},
+  decrementMuscle:(v:number)=>{state.muscle=Math.max(0,state.muscle-v);log.push('muscle');},hurt:(v:number)=>{state.health=Math.fround(state.health-v);log.push('hurt');},
   rumble:()=>log.push('rumble'),helpMessage:()=>log.push('NOTEAT')}};
 };
 const hours=(hunger:NativeHunger,from:number,count:number,player:any,never=false,blocked=false)=>{for(let h=from;h<from+count;h++)for(let f=0;f<3;f++)hunger.update(h%24,never,blocked,player);};
@@ -19,9 +19,21 @@ test('WorkOutEnergyFromHunger: 48 hours are free, then NOTEAT, then fat, then mu
  log.length=0;hours(hunger,50,2,player);
  // Fat goes first, and muscle is spared until 24 hours after the first fat loss.
  expect(log).toEqual(['rumble','fat','rumble','fat']);expect(state.fat).toBe(0);
- log.length=0;hours(hunger,52,23,player);expect(log.filter(e=>e==='muscle')).toEqual([]);expect(state.health).toBe(100-2*23);
+ log.length=0;hours(hunger,52,23,player);expect(log.filter(e=>e==='muscle')).toEqual([]);expect(state.health).toBe(63.200035095214844);
  log.length=0;hours(hunger,75,2,player);expect(log).toEqual(['rumble','muscle','rumble','muscle']);expect(state.muscle).toBe(0);
  log.length=0;hours(hunger,77,1,player);expect(log).toEqual(['rumble','hurt']);
+});
+
+test('Android hunger subtracts 1.6 health after the warning and stores the muscle deadline in a byte',()=>{
+ const hunger=new NativeHunger(),{log,state,player}=body();
+ hours(hunger,0,51,player);
+ expect(log).toEqual(['rumble','NOTEAT','rumble','hurt']);
+ expect(state.health).toBe(Math.fround(98.4));
+ const resumed=new NativeHunger(),late=body(25,25);
+ resumed.hoursDidntEat=230;
+ hours(resumed,0,3,late.player);
+ // The first fat loss is at hour 232. 232 + 24 wraps to 0 in the deadline byte.
+ expect(late.log).toEqual(['rumble','NOTEAT','rumble','fat','muscle']);
 });
 
 test('the never-hungry cheat and a blocked frame count no hours',()=>{
