@@ -3267,7 +3267,7 @@ export class WorldPedestrians {
    }
    // Native Update makes one regular AddToPopulation call per frame. Serialize browser asset work
    // and back off only when no placement fits, to avoid repeatedly scanning the same empty band.
-   if(gameFrames<=0||!this.pathWindow||this.busy||now<this.nextCheck||creationBlocked||this.noCivilians())return;
+   if(gameFrames<=0||!this.pathWindow||this.busy||now<this.nextCheck||creationBlocked||this.ambientPopulationBlocked())return;
    if(!this.initialPopulationPending&&this.people.length>=(this.limits?.()?.total??26))return;
    this.busy=true;
    let filled=false;
@@ -3278,7 +3278,7 @@ export class WorldPedestrians {
    const paths=this.pathWindow;
    void paths.ready.then(async()=>{
     if(paths!==this.pathWindow)return;
-    if(this.disposed||hold||this.ambientCreationBlocked?.()||this.noCivilians())return;
+    if(this.disposed||hold||this.ambientCreationBlocked?.()||this.ambientPopulationBlocked())return;
     const center=this.populationCenter();
     const initial=this.initialPopulationPending;
     const followUpAttractor=async(created:boolean)=>{
@@ -4324,6 +4324,9 @@ export class WorldPedestrians {
   /** CPopulation::AddToPopulation returns before choosing any ambient type
    * while CGangWars::DontCreateCivilians is set. Attack waves spawn separately. */
   noCivilians:()=>boolean=()=>false;
+  // Android AddToPopulation (0x5bff24) checks the reduced traffic flag
+  // alongside turf wars. Keep existing peds and zone model streaming active.
+  private ambientPopulationBlocked(){return this.noCivilians()||CHEATS.isActive('reducedTraffic');}
   /** CPopulation::Update still manages existing peds during cutscene processing, but does not generate more. */
   ambientCreationBlocked?:()=>boolean;
   populationStreamingBlocked?:()=>boolean;
@@ -4338,7 +4341,7 @@ export class WorldPedestrians {
   gangResidencyBlocked?:()=>boolean;
   private populationAllows(type:'civilian'|'cop'|'dealer'|'gang'){
    const targets=this.pedTargets?.();
-   if(this.disposed||this.ambientCreationBlocked?.()||this.noCivilians()||this.pedTargets&&!targets)return false;
+   if(this.disposed||this.ambientCreationBlocked?.()||this.ambientPopulationBlocked()||this.pedTargets&&!targets)return false;
    const cap=this.limits?.()??{civilians:18,total:26};
    if(this.people.length>=cap.total)return false;
    if(type==='cop')return !this.dontCreateRandomCops?.()&&!this.gangWarFighting?.()&&!this.noPoliceZone?.()&&!targets?.noCops;

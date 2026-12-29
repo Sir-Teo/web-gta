@@ -1,3 +1,4 @@
+import {CHEATS} from '../src/simulation/nativeCheats';
 import { expect, test, vi } from 'vitest';
 import {choosePoliceCarModel,chooseRoadblockCarModel,WorldPolice} from '../src/simulation/WorldPolice';
 import {WorldTraffic} from '../src/simulation/WorldTraffic';
@@ -133,6 +134,31 @@ test('default police cars need a loaded pair, unlike the standalone foot officer
  expect(police.defaultOfficerModel()).toBe('lvpd1');
  resident.add(598);
  expect(police.defaultPoliceCar()).toBe(598);
+});
+
+test('reduced traffic gates the random model draw before a patrol or civilian is chosen',async()=>{
+ const here={x:0,y:0,z:0},road=patrolRoad(),pick=vi.fn(()=>({modelId:undefined}));
+ const traffic=Object.assign(Object.create(WorldTraffic.prototype),{
+  sim:{player:{position:here},worldFocus:here},
+  paths:{areas:new Map([[0,road]]),loadAround:async()=>{}},
+  // Both start choices use the near node to isolate the low-word model draw.
+  creation:{...newCarCreationCache(),avoiding:[road.nodes[1],road.nodes[1]],lastPosition:here,nextRefreshMs:5000},
+  creationView:()=>({cameraForwardZ:0,cameraFront:{x:1,y:0}}),playerVelocity:()=>({x:0,y:0}),
+  drivers:[],motorcycleDrivers:[],elapsed:0,frameCounter:0,noSpawn:()=>false,
+  fleet:{cars:new Set(),bikes:new Set(),outside:()=>true,trafficDrivers:()=>3,canChangePopulation:()=>true,trafficPick:pick},
+ });
+ const random=vi.spyOn(Math,'random');
+ try{
+  let now=0;
+  for(const [enabled,draw] of [[false,656],[true,656],[true,655],[true,65536+655],[true,65536+656],[false,656]] as const){
+   if(enabled)CHEATS.enable('reducedTraffic');else CHEATS.disable('reducedTraffic');
+   pick.mockClear();random.mockReturnValue(draw/0x80000000);
+   traffic.update(now);now+=2000;
+   await vi.waitFor(()=>expect(traffic.busy).toBe(false));
+   expect(traffic.error).toBeUndefined();
+   expect(pick.mock.calls.length>0,String(draw)).toBe(!enabled||(draw&0xffff)===655);
+  }
+ }finally{CHEATS.disable('reducedTraffic');random.mockRestore();}
 });
 
 test.each([596,523])('random patrol %i requires zero stars at selection and after streaming',async model=>{

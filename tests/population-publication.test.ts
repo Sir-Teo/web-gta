@@ -1,3 +1,4 @@
+import {CHEATS} from '../src/simulation/nativeCheats';
 import {expect,test,vi} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
@@ -1210,6 +1211,22 @@ test('mission peds and retained corpses count by native type, while bums do not 
  await vi.waitFor(()=>expect(crowd.busy).toBe(false));
  expect(crowd.spawnOfficer).not.toHaveBeenCalled();
  expect(createPed).toHaveBeenCalledOnce();
+});
+
+test('reduced traffic blocks AddToPopulation and pending street spawns while models still stream',async()=>{
+ const {crowd}=startupPopulation(true,20);
+ const allowed=()=>['civilian','gang','cop','dealer'].map(type=>crowd.populationAllows(type));
+ CHEATS.enable('reducedTraffic');
+ try{
+  expect(allowed()).toEqual([false,false,false,false]);
+  expect(crowd.canStreamPopulationModels()).toBe(true);
+  crowd.update(1000);
+  await vi.waitFor(()=>expect(crowd.busy).toBe(false));
+  expect(crowd.spawnAtAttractor).not.toHaveBeenCalled();
+ }finally{CHEATS.disable('reducedTraffic');}
+ expect(allowed()).toEqual([true,true,true,true]);
+ crowd.update(2000);
+ await vi.waitFor(()=>expect(crowd.spawnAtAttractor).toHaveBeenCalledOnce());
 });
 
 test('an offensive turf war stops ambient street creation without interrupting model streaming',async()=>{

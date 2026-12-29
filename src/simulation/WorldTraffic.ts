@@ -1,3 +1,4 @@
+import {CHEATS} from './nativeCheats';
 import {roadVehicleView,roadTrafficScan,type RoadVehicle} from './roadTraffic';
 import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -484,6 +485,9 @@ export class WorldTraffic {
     // A water start makes a boat there; the browser's traffic has none.
     if(hit.node1.water||this.kindaColliding(hit.position,RANDOM_CAR_CLEARANCE))continue;
     const link=trafficLinks(paths.areas,hit.node1).find(l=>l.to===hit.node2);if(!link)continue;
+    // Android CCarCtrl::ChooseModel (0x3cab5c) keeps only the first
+    // percentile of rand's low 16 bits when reduced traffic is active.
+    if(CHEATS.isActive('reducedTraffic')&&(rand()&0xffff)*100>=65536)continue;
     const pick=this.fleet.trafficPick(),laneCount=lanes(link).lanes;
     if(pick.modelId===undefined)continue;
     const patrolDue=!!this.spawnPatrol&&this.fleet.patrolCarDue();
