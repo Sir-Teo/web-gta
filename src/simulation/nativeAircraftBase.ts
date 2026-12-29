@@ -1,6 +1,7 @@
 import {Matrix4} from 'three';
 import type {Vec3} from '../core/math';
 import {nativeSuspensionLine} from './nativeSuspension';
+import {nativeSuspensionRestHeight} from './nativeSuspensionRestPose';
 
 type AircraftFrame={name:string;parent:number;matrix:readonly number[]};
 const WHEEL_FRAMES=['wheel_lf_dummy','wheel_lb_dummy','wheel_rf_dummy','wheel_rb_dummy'] as const;
@@ -16,6 +17,17 @@ function aircraftWheelPosition(frames:readonly AircraftFrame[],index:number,plan
   }
  }
  return {x:matrix.elements[12],y:matrix.elements[13],z:matrix.elements[14]};
+}
+
+/** SetCoordsOfScriptCar checks the base class (0x3cce40). Aircraft retain
+ * CAutomobile's front-left and rear-right road probes (0x6b3128). */
+export function aircraftRoadPose(frames:readonly AircraftFrame[],plane:boolean,upper:number,lower:number,force:number,front?:number,rear?:number){
+ const fi=frames.findIndex(f=>f.name===WHEEL_FRAMES[0]),ri=frames.findIndex(f=>f.name===WHEEL_FRAMES[3]);
+ if(fi<0||ri<0||!front||!rear)return;
+ const a=nativeSuspensionLine(aircraftWheelPosition(frames,fi,plane),upper,lower,front);
+ const b=nativeSuspensionLine(aircraftWheelPosition(frames,ri,plane),upper,lower,rear);
+ if(a.start.y<=b.start.y)return;
+ return {frontY:a.start.y,rearY:-b.start.y,frontHeight:nativeSuspensionRestHeight(a,force),rearHeight:nativeSuspensionRestHeight(b,force)};
 }
 
 /** Resolve the lines in FL, RL, FR, RR order. Coincident wheel dummies share one query and keep separate light bytes. */

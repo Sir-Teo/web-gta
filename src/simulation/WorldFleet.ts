@@ -935,7 +935,7 @@ export class WorldFleet {
  }
  /** CCarCtrl::SetCoordsOfScriptCar runs the wheel probes after the teleport.
   * Only query the destination once its colliders are in the broad phase. */
- placeScriptVehicleOnRoad(vehicle:WorldCar|WorldBike,afterStream?:()=>void){
+ placeScriptVehicleOnRoad(vehicle:WorldCar|WorldBike|WorldPlane,afterStream?:()=>void){
   const p=vehicle.car.body.translation();
   if(vehicle.frozen||vehicle.recordingSlot>=0)return;
   // Only a player transfer guarantees a new terrain window. An offscreen AI
@@ -963,7 +963,7 @@ export class WorldFleet {
     vehicle.carriage.position=[at.x,-at.z,Math.fround(pose.y)];
     if(vehicle.occupied)this.syncTrainDriver(true);
    }
-   if(placement?.placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike))this.placeScriptVehicleOnRoad(vehicle);
+   if(placement?.placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike||vehicle instanceof WorldPlane))this.placeScriptVehicleOnRoad(vehicle);
    this.clearSpaceFor(vehicle);
    placement?.onSettled?.();
   });

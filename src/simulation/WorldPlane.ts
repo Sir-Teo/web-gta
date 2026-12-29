@@ -39,7 +39,8 @@ import {DEFAULT_COLLISION_LIGHT} from '../assets/collisionLighting';
 import type {NativePointLights} from '../world/nativePointLights';
 import {installNativeVehicleBody,isVehicleCollisionPart,setVehicleHeavy} from './nativeVehicleBody';
 import {CAR_SOLVER_GROUPS,vehicleSolverGroups,PED_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
-import {aircraftBaseOffset,aircraftSuspensionProbes} from './nativeAircraftBase';
+import {aircraftBaseOffset,aircraftRoadPose,aircraftSuspensionProbes} from './nativeAircraftBase';
+import {placeAutomobileOnRoad} from './nativeAutomobileRoadPlacement';
 import {nativeWheelContactBrightness} from './nativeCarContactLighting';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
 import {prepareHandling} from './nativeHandling';
@@ -796,6 +797,11 @@ export class WorldPlane extends DrivableVehicle {
   this.previous={...position};this.previousRotation={...this.body.rotation()};this.update(1);
  }
  distance(){const p=this.sim.player.position,b=this.body.translation();return Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);}
+ placeOnRoadProperly(building?:(collider:RAPIER.Collider)=>boolean){
+  const {model,vehicle}=this.assets,{suspensionUpperLimit,suspensionLowerLimit,suspensionForce}=this.handling.values;
+  const pose=aircraftRoadPose(model.frames,!this.helicopter,suspensionUpperLimit,suspensionLowerLimit,suspensionForce,vehicle.frontWheelSize,vehicle.rearWheelSize);
+  return !!pose&&placeAutomobileOnRoad(this.sim.world,this.body,pose,building);
+ }
  get baseOffset(){return aircraftBaseOffset(this.assets.model.frames,this.collisionBounds.min[2],this.handling.values.suspensionLowerLimit,this.assets.vehicle.frontWheelSize,!this.helicopter);}
  get modelFlags(){return this.handling.values.modelFlags;}
  /** The ped_frontseat dummy in native model space, mirrored to the driver's side (GetSeatPositionInVehicle). */

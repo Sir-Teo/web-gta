@@ -13886,7 +13886,7 @@ async function boot() {
                  explosionInArea:(type,min,max)=>weapons.explosionSlots.inArea(type,min,max),
                  scriptVehicleBaseOffset,
                  clearSpaceForScriptVehicle:car=>{
-                  if(isScriptDrivable(car)&&car.settleSpawnGround)return;
+                  if((isScriptDrivable(car)||car instanceof WorldPlane)&&car.settleSpawnGround)return;
                   if(isScriptDrivable(car)||car instanceof WorldPlane||car instanceof WorldBoat||car instanceof WorldTrain)fleet?.clearSpaceFor(car);
                  },
                  rejoinScriptVehicleRoads:car=>{if(isScriptDrivable(car)&&!car.settleSpawnGround)scriptCars.rejoinRoads(car);},
@@ -14482,7 +14482,9 @@ async function boot() {
                    const rejoin=pending.rejoinRoads&&isScriptDrivable(car)?()=>scriptCars.rejoinRoads(car):undefined;
                    fleet?.deferScriptVehicleGround(car,pending.baseOffset,pending.lookup,{placeOnRoad:position.placeOnRoad,onSettled:rejoin});
                   }else{
-                   if(position.placeOnRoad&&isScriptDrivable(car))fleet?.placeScriptVehicleOnRoad(car,stream?()=>scriptCars.rejoinRoads(car):undefined);
+                   if(position.placeOnRoad&&(isScriptDrivable(car)||car instanceof WorldPlane)){
+                    fleet?.placeScriptVehicleOnRoad(car,stream?()=>{if(isScriptDrivable(car))scriptCars.rejoinRoads(car);}:undefined);
+                   }
                    if(!target.settleSpawnGround&&isScriptCar(car))car.waitForCollision(false,true);
                   }
                   fleet?.vehicleSectors.teleport(target);
