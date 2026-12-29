@@ -29,7 +29,7 @@ const touchFingerprints=new Map([
  [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
  [95,462338663],[99,3152048766],[100,1799003219],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],
- [129,2965774416],[131,548913537],[133,2464303366]
+ [129,2965774416],[131,548913537],[132,929148387],[133,2464303366]
 ]);
 
 function fingerprint(block:Uint8Array){
@@ -898,6 +898,13 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     i.opcode=0;
    });
    break;
+  case 132:
+   // MTBIKER +11790..11985 chooses the opponents' speed from the count
+   // of riders ahead. Web has already added one for the displayed place.
+   literal('IS_NUMBER_GREATER_OR_EQUAL_TO_INT_LVAR',[12028],0,3);
+   literal('IS_INT_LVAR_GREATER_THAN_NUMBER',[12113],1,3);
+   literal('IS_NUMBER_GREATER_THAN_INT_LVAR',[12120],0,5);
+   literal('IS_INT_LVAR_EQUAL_TO_NUMBER',[12205],1,7);break;
   case 133: // Stunt challenge, intro deadline, both start paths and checkpoint bonus
    literal('ADD_VAL_TO_INT_VAR',[324],1,1500);
    literal('SET_VAR_INT',[450,580],1,16000);

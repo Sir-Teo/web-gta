@@ -1852,3 +1852,27 @@ test('a simultaneous POOL2 widget release and Triangle press take the exit branc
  run(15186);expect(t.condition).toBe(false);
  pads.pads[0].triangle=0;run(15168);expect(t.condition).toBe(false);
 });
+
+test.each([false,true])('MTBIKER chooses the rival speed before counting CJ on touch (%s)',touch=>{
+ const {runtime,t,run,task}=fixture(132,{},touch);
+ const globals=new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset);
+ globals.setInt32(7196,1,true);
+ for(const ip of [1533,1543,1553])run(ip); // Course one speeds 38, 27, 23.
+ runtime.scriptSpace.set([1,0,4,0],t.base+12227);
+ const speed=(ahead:number,gate=4)=>{
+  t.locals.setInt32(758*4,ahead,true);
+  t.locals.setInt32(644*4,0,true);
+  t.locals.setInt32(745*4,gate,true);
+  t.locals.setFloat32(655*4,31,true); // Some places keep the previous speed.
+  run(11862); // Increment for display.
+  t.ip=t.base+12024;t.run(0,30);
+  expect(t.locals.getInt32(758*4,true)).toBe(ahead+1);
+  t.locals.setInt32(738*4,5,true);
+  const drive=task(13932);
+  expect(drive).toMatchObject({kind:'carDriveToCoord',speed:t.locals.getFloat32(655*4,true)});
+  return drive.speed;
+ };
+ expect([0,1,2,3,4,5].map(n=>speed(n))).toEqual(touch?[38,38,38,27,31,31]:[38,38,27,31,31,23]);
+ expect(speed(2,16)).toBe(23);
+ expect(speed(3,17)).toBe(touch?23:31);
+});
