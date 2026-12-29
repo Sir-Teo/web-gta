@@ -23,7 +23,7 @@ const fingerprints=new Map([
 ]);
 
 const touchFingerprints=new Map([
- [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
+ [11,601572919],[15,4270780613],[18,367503023],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
  [67,3940185833],[69,2637293877],
  [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
@@ -423,6 +423,11 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
   case 11:literal('SET_CAR_FORWARD_SPEED',[8144,12344],1,10);break;
   case 15:literal('SET_CAR_HEALTH',[5862],1,2700);break;
   case 17:literal('SET_CAR_HEALTH',[3242,13044],1,1800);break;
+  case 18: // HOODS5 +3173..3199 starts Sweet with 110 health and rolls the initial delay once.
+   literal('SET_VAR_INT',[3284],1,110);
+   literal('GENERATE_RANDOM_INT_IN_RANGE',[3291],0,4500);
+   rules.set(3310,(t,i)=>{if(i.name==='DISPLAY_ONSCREEN_COUNTER_WITH_STRING')i.end=t.base+3345;});
+   break;
   case 19: // SWEET6 already cleared the stars just before awarding progress.
    rules.set(36094,(t,i)=>{if(i.name==='PLAYER_MADE_PROGRESS')i.end=t.base+36103;});
    break;

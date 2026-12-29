@@ -607,6 +607,30 @@ test.each([
  }
 });
 
+test.each([false,true])('HOODS5 starts Sweet’s counter and schedules its first hit with the original draws (touch %s)',touch=>{
+ const rolls=touch?[0,0,16384]:[32767,0,0,16384];
+ const {runtime:r}=ScmRuntime.load(file,undefined,{next:()=>rolls.shift()!});
+ r.touchControls=touch;
+ r.loadAndLaunchMission(18);
+ const t=r.active[0].thread;
+ const health=()=>t.readInt({type:2,value:26724});
+ const deadline=()=>t.locals.getInt32(170*4,true);
+ const run=(at:number,time:number)=>{
+  t.locals.setInt32(32*4,time,true);
+  t.ip=t.base+at;t.run(0,20);
+ };
+ // Stop after the counter setup and before the next proximity test.
+ for(const end of [3345,3616])t.scriptSpace.set([1,0,4,0],t.base+end);
+ const initial=touch?110:100,first=1000+(touch?4500:2500);
+ run(3284,1000);
+ expect(r.game.onscreenTimer.counters[0]).toMatchObject({varId:26724,textKey:'SW5_A3'});
+ expect([health(),deadline(),rolls.length]).toEqual([initial,first,2]);
+ run(3513,first);
+ expect([health(),deadline(),rolls.length]).toEqual([initial,first,2]);
+ run(3513,first+1);
+ expect([health(),deadline(),rolls.length]).toEqual([initial-3,first+2501,0]);
+});
+
 test.each([false,true])('555 We Tip starts the clock at boarding or on return and preserves it through repairs (touch %s)',touch=>{
  const setVehicleHealth=vi.fn();
  const {t,run,runtime:r}=fixture(51,{setVehicleHealth,setPlayerControl:vi.fn(),makePlayerSafe:vi.fn()},touch);
