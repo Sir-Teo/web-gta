@@ -79,6 +79,40 @@ test('Paramedic releases street recruits on start and restores recruitment on ca
  expect(errors).toEqual([]);
 });
 
+test('Paramedic keeps level 12 on pagehide and restores stat messages on a repeat finish',async({page})=>{
+ test.setTimeout(180000);
+ const reward=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  return {cash:g.sim.money,saved:r.game.stats.get(151),level:r.game.stats.get(158),healthStat:r.game.stats.get(24),
+   completed:r.globals.getInt32(5948,true),showStats:r.game.showUpdateStats};
+ });
+ const complete=async()=>{
+  await page.keyboard.press('Digit2',{delay:600});
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const t=r.active.find(({thread}:any)=>thread.name==='AMBULAN')?.thread;
+   // Stage 78 deliveries at the main loop. Run the bundled level record, bonus, and cleanup.
+   if(!t||t.ip!==t.base+11094)return false;
+   r.game.stats.increment(151,78);
+   r.globals.setInt32(32844,12,true);
+   t.ip=t.base+13004;
+   return true;
+  },undefined,{timeout:30000});
+  await expect.poll(async()=>(await mission(page)).threads).not.toContain('AMBULAN');
+ };
+ await atTheWheel(page,416);
+ const initial=await reward();
+ expect(initial).toMatchObject({saved:0,level:0,completed:0});
+ await complete();
+ const first={cash:initial.cash+5000,saved:78,level:12,healthStat:1000,completed:2};
+ await expect.poll(reward).toMatchObject(first);
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await atTheWheel(page,416);
+ await expect.poll(reward).toMatchObject(first);
+ await complete();
+ await expect.poll(reward).toEqual({...first,cash:first.cash+5000,saved:156,showStats:true});
+});
+
 test('the Boxville burglary job opens only tagged doors and closes them when time runs out',async({page},testInfo)=>{
  test.setTimeout(180000);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));

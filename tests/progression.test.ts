@@ -1089,3 +1089,65 @@ test('weapon practice uses the shipped rates during startup and sends notices on
   expect(p.hit(32)).toBeUndefined();
  }finally{sim.dispose();}
 });
+
+test('Paramedic remembers its level and patients after a background save and awards progress only once',()=>{
+ const sim=new Simulation();
+ try{
+  let raw:string|null=null;
+  const storage={getItem:()=>raw,setItem:(_:string,value:string)=>{raw=value;}};
+  const fresh=()=>new Progression(new WeaponInventory(),sim,storage);
+  const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+  const load=()=>{
+   const progress=fresh(),{runtime}=ScmRuntime.load(file,{forceBigMessageAndCounter(){},fade(){}});
+   const {game,scriptSpace}=runtime,globals=new DataView(scriptSpace.buffer,scriptSpace.byteOffset,scriptSpace.byteLength),stats=game.stats;
+   progress.bindBodyStats(stats);progress.bindScriptProgress(runtime);
+   runtime.loadAndLaunchMission(122);
+   const t=runtime.active[0].thread;
+   // Run the real AMBULAN level record and reward code, ending at its RETURN.
+   scriptSpace.set([1,0,4,0],t.base+13143);
+   const finish=()=>{
+    globals.setInt32(32844,12,true);
+    stats.increment(151,78);
+    t.ip=t.base+13004;t.run(0,50);
+    expect(t.ip).toBe(t.base+13147);
+    return game.money;
+   };
+   const cleanup=()=>{
+    scriptSpace.set([1,0,4,0],t.base+13991);
+    t.ip=t.base+13952;t.run(1,50);
+    expect(t.ip).toBe(t.base+13995);
+    return runtime.active.some(s=>s.thread.ip===98052);
+   };
+   const record=()=>[globals.getInt32(5948,true),stats.get(151),stats.get(158),stats.get(24)];
+   const credit=()=>[stats.get(STAT_PROGRESS_MADE),stats.get(STAT_MISSIONS_PASSED)];
+   return {progress,record,credit,finish,cleanup,stats,globals};
+  };
+  const partial=load();
+  partial.stats.set(151,10);partial.stats.set(158,4);
+  expect(partial.progress.save()).toBe(true);
+  const resumed=load();
+  expect(resumed.record()).toEqual([0,10,4,569]);
+  raw=null;
+  const a=load();
+  expect(a.finish()).toBe(5000);
+  expect(a.record()).toEqual([1,78,12,1000]);expect(a.credit()).toEqual([1,1]);
+  expect(a.progress.save()).toBe(true);
+  expect(load().record()).toEqual([2,78,12,1000]);
+  expect(a.cleanup()).toBe(true);
+  expect(a.record()).toEqual([2,78,12,1000]);
+  expect(a.progress.save()).toBe(true);
+  expect(fresh().save()).toBe(true);
+  const b=load();
+  expect(b.record()).toEqual(a.record());
+  const before=b.credit();
+  expect(b.finish()).toBe(5000);
+  expect(b.cleanup()).toBe(false);
+  expect(b.record()).toEqual([2,156,12,1000]);expect(b.credit()).toEqual(before);
+  // A campaign checkpoint restores its own script globals and integer stats after binding.
+  b.globals.setInt32(5948,0,true);b.stats.ints.set(resumed.stats.ints);
+  expect(b.progress.save()).toBe(true);
+  expect(load().record()).toEqual([0,10,4,1000]);
+  raw=JSON.stringify({version:1,paramedicCompleted:1,livesSaved:-1,highestParamedicLevel:13});
+  expect(load().record()).toEqual([0,0,0,569]);
+ }finally{sim.dispose();}
+});

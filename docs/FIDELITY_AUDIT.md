@@ -10939,6 +10939,10 @@ that did anything.
   - **the points:** `FindNodeCoorsForScript`'s for the two nodes (beside a node with width);
   - **the heading:** the way from the second node to the first, in degrees, unwrapped;
   - **the condition:** set to whether a pair was found; zeros when none was.
+- **Paramedic rewards.** Android AMBULAN +12968 and the bundled script +13004 record the level in stat 158.
+  Each completed run pays the $5,000 bonus. Only the first awards progress, raises raw health stat 24 and
+  registers the mission passed (Android +13040, web +13076). Background saves now keep the completion flag,
+  lives saved (stat 151) and highest level. Campaign saves already include the script globals and stat arrays.
 - **Paramedic and vigilante** start and run without stopping on a command. Their patients and criminals are made
   hundreds of units from the player: a mission ped made where nothing is streamed in now waits for its collision
   (`m_bIsStaticWaitingForCollision`) instead of falling for ever, set down on the ground when it arrives if the script

@@ -241,6 +241,7 @@ export class ScmRuntime {
   g.messageFormatting={on:false,margin:0,width:0};
   g.radarZoom=0;g.radarShowBlipOnAllLevels=false;g.hideAllFrontEndMapBlips=false;
   g.displayHud=true;g.onscreenTimer.paused=false;
+  g.showUpdateStats=true; // CMissionCleanup::Process, Android 0x40e6fc
   for(let slot=1;slot<=MISSION_AUDIO_COUNT;slot++)g.missionAudio.clear(slot);
   g.releaseWeather();
   g.fires.setMaxGenerations(MISSION_CLEANUP_FIRE_GENERATIONS,this.world?.worldFires);

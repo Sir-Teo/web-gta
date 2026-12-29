@@ -47,10 +47,10 @@ test('a script that is no mission leaves the controls as it set them',()=>{
 });
 
 test('leaving a mission restores the HUD even without a pending fade, leaving other script exits alone',()=>{
- const hidden={displayHud:false,displayRadar:false,displayAreaName:false,displayVehicleName:false,
+ const hidden={displayHud:false,showUpdateStats:false,displayRadar:false,displayAreaName:false,displayVehicleName:false,
   messageFormatting:{on:true,margin:355,width:370},
   hudItemToFlash:3,forceBigMessageAndCounter:true,radarZoom:45,radarShowBlipOnAllLevels:true,hideAllFrontEndMapBlips:true};
- const restored={displayHud:true,displayRadar:true,displayAreaName:true,displayVehicleName:true,
+ const restored={displayHud:true,showUpdateStats:true,displayRadar:true,displayAreaName:true,displayVehicleName:true,
   messageFormatting:{on:false,margin:0,width:0},
   hudItemToFlash:-1,forceBigMessageAndCounter:false,radarZoom:0,radarShowBlipOnAllLevels:false,hideAllFrontEndMapBlips:false};
  for(const mission of [false,true]){
@@ -62,4 +62,20 @@ test('leaving a mission restores the HUD even without a pending fade, leaving ot
   expect(game).toMatchObject(mission?restored:hidden);
   expect(game.onscreenTimer.paused).toBe(!mission);
  }
+});
+
+test.each([0,2])('Paramedic restores stat messages without BACKON after a failed or repeated run (flag %d)',flag=>{
+ const {runtime}=ScmRuntime.load(script);
+ runtime.loadAndLaunchMission(122);
+ const t=runtime.active[0].thread;
+ new DataView(runtime.scriptSpace.buffer).setInt32(5948,flag,true);
+ // The entry hides stat messages. Only the first completion starts BACKON.
+ t.ip=t.base+239;t.scriptSpace.set(wait,t.base+243);
+ t.run(0,2);
+ expect(runtime.game.showUpdateStats).toBe(false);
+ // Return from AMBULAN's cleanup to its original TERMINATE_THIS_SCRIPT.
+ t.ip=t.base+13952;t.stack.push(t.base+14);
+ runtime.process(20,20);
+ expect(runtime.active).toHaveLength(0);
+ expect(runtime.game.showUpdateStats).toBe(true);
 });
