@@ -111,6 +111,13 @@ export function canSuspendActivity(runtime:ScmRuntime){
  const game=runtime.game;
  if(game.pads.playerSafe[0]||game.cutscene.running||game.menus.numInUse||
     game.playerInfo.controlsCrane||runtime.hasNamedThread('POOL2'))return false;
+ // CAMERA +2761..2778 hands the camera to a group member. The omitted
+ // stream holds CJ’s film count in local 10 until +3017, +3200 or +3349.
+ for(const {thread:t} of runtime.active){
+  if(!t.isExternal||t.name!=='CAMERA'||t.scriptSpace.length!==3748)continue;
+  const phase=t.locals.getInt32(2*4,true);
+  if(phase>=5&&phase<=7&&fingerprint(t.scriptSpace)===1460360967)return false;
+ }
  if(!game.miniGameInProgress)return true;
  // JFUD restores phase 2 and control at +11519/+11547. Its minigame
  // flag remains set until shop exit (+10120), even after a paid meal.

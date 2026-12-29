@@ -51,6 +51,36 @@ test('suspension leaves the last checkpoint in place while a streamed game or sh
  expect(allowed()).toBe(false);
 });
 
+test('suspension waits for the group photographer to return CJ’s camera and film',async()=>{
+ let ammo=17;
+ const {runtime:r}=ScmRuntime.load(main,{
+  fade(){},setPhotoCameraEffect(){},setPedCurrentWeapon(){},
+  pedWeaponAmmo:()=>ammo,removeWeaponFromPed:()=>{ammo=0;},
+  givePedWeapon:(_,weapon,count)=>{if(weapon===43)ammo=count;},
+ });
+ const {thread:t}=r.startStreamed(await stream(75));
+ t.run(0,20);
+ expect(t.name).toBe('CAMERA');
+ const snapshot=()=>[t.locals.getInt32(2*4,true),ammo,r.canSuspendActivity()];
+ const run=(at:number,now=0)=>{
+  t.ip=at;t.stack.push(108); // Return from the photo subroutine to the loop WAIT.
+  t.run(now,20);
+ };
+ t.locals.setInt32(2*4,4,true);
+ expect(snapshot()).toEqual([4,17,true]);
+ run(2761);
+ expect(snapshot()).toEqual([5,0,false]);
+ run(2913);
+ expect(snapshot()).toEqual([6,0,false]);
+ run(3239);
+ expect(r.game.takePhoto).toBe(true);
+ expect(snapshot()).toEqual([6,0,false]);
+ t.run(100,20);
+ expect(snapshot()).toEqual([7,0,false]);
+ run(3349,100);
+ expect(snapshot()).toEqual([0,17,true]);
+});
+
 test('suspension frees omitted ball, counter and table owners but preserves unrelated activity flags',()=>{
  const {r,g,manager}=setup(12);
  const guards=[7712,37848,35468,36868,37760,6092,36828,37800,40132,40184];
