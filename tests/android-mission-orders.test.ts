@@ -338,13 +338,20 @@ test('N.O.E. waits for the Rustler, then sets health before the original heading
  expect(events).toEqual([[1234,2000],[1234,180]]);
 });
 
-test.each([false,true])('Burn and Lap announces the final lap, accepts a stop and grades the same race length (touch %s)',touch=>{
- const {t,run}=fixture(71,{},touch);
+test.each([false,true])('Burn and Lap announces and scores the final crossing while still moving (touch %s)',touch=>{
+ let stopped=false;
+ const {t,run}=fixture(71,{vehicleIsStopped:()=>stopped},touch);
+ // Pause after either branch of the real stop OR lap-count condition.
+ const score=11166,drive=11920;
+ for(const at of [score,drive])t.scriptSpace.set([1,0,4,0],t.base+at);
  const laps=touch?3:5;
  for(const completed of [1,2,3,4,5]){
   t.writeInt({type:2,value:1016},completed);
   run(11072);expect(t.condition).toBe(completed<laps-1);
-  run(11152);expect(t.condition).toBe(completed===laps);
+  for(stopped of [false,true]){
+   t.ip=t.base+11143;t.run(0,5);
+   expect(t.ip-t.base-4).toBe(stopped||completed===laps?score:drive);
+  }
   run(11255);expect(t.condition).toBe(completed<laps);
  }
 });

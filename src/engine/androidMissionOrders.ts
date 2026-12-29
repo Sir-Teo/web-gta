@@ -484,7 +484,7 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('SET_VAR_INT',[8357,16967],1,7000);
    literal('SET_VAR_INT',[12001],1,13000);
    // Burn and Lap (Android +11609, +11689, +11792) announces the
-   // final lap after two circuits and checks for a stop after three.
+   // final lap after two circuits and finishes on the third crossing.
    literal('IS_NUMBER_GREATER_THAN_INT_VAR',[11072],0,2);
    literal('IS_INT_VAR_EQUAL_TO_NUMBER',[11152],1,3);
    literal('IS_NUMBER_GREATER_THAN_INT_VAR',[11255],0,3);
