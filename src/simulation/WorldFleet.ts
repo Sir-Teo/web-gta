@@ -733,13 +733,15 @@ export class WorldFleet {
   * street parking can fill, even if the initial window has expired. */
  private carsAtStart=2;
  /** Vehicle interest persists through a film. CTheCarGenerators::Process
-  * skips the film and counts down the nearby window only after processing. */
+  * skips both films and train rides, including a passenger coach.
+  * Count down the nearby window only after processing. */
  tickFrame(frame=0,timeMs=0,passengerOf?:WorldCar|WorldPlane|WorldBike,cutscene=false,trafficPaused=false){
   const ridden=this.occupied??this.occupiedBike??this.occupiedBoat??this.occupiedPlane??passengerOf;
   if(ridden)this.vehiclesOfInterest.register(ridden,timeMs);
   this.vehiclesOfInterest.prune(timeMs,frame,this.sim.player.position.y);
-  this.update(timeMs,cutscene);
-  if(!cutscene&&this.closeCounter>0)this.closeCounter--;
+  const skipGenerators=cutscene||!!this.occupiedTrain;
+  this.update(timeMs,skipGenerators);
+  if(!skipGenerators&&this.closeCounter>0)this.closeCounter--;
   // CCarCtrl::GenerateRandomCars runs after CTheCarGenerators::Process.
   if(cutscene)this.carsAtStart=2;
   else if(this.carsAtStart>0&&!trafficPaused&&this.outside()&&this.numRandomCars<45){
@@ -1649,7 +1651,7 @@ export class WorldFleet {
  outside:()=>boolean=()=>true;
  /** TheCamera.IsSphereVisible for a boat generator's origin (browser coordinates), for the 240-unit visible range. */
  sphereVisible?:(x:number,y:number,z:number)=>boolean;
- update(now:number,cutscene=false){
+ update(now:number,skipGenerators=!!this.occupiedTrain){
   if(this.disposed||now<this.nextCheck)return;
   // Game timestamps are whole milliseconds. Four 30 Hz frames span
   // 133 or 134 ms. Requiring 133.33 ms sometimes skipped the fourth.
@@ -1693,7 +1695,7 @@ export class WorldFleet {
   for(const plane of [...this.planes])if(!plane.occupied&&!plane.ambientFlight&&!plane.policeHeli&&!plane.missionCar&&distanceToFocus(plane)>350)this.removePlane(plane);
   for(const boat of this.boats)if(!boat.occupied&&!boat.missionCar&&distanceToFocus(boat)>350){boat.dispose();this.boats.delete(boat);this.generated.delete(boat);}
   for(const bike of this.bikes)if(!bike.occupied&&!bike.missionCar&&distanceToFocus(bike)>350&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);this.generated.delete(bike);}
-  if(!cutscene)this.processGenerators(now);
+  if(!skipGenerators)this.processGenerators(now);
  }
  private processGenerators(now:number){
   if(!this.catalog)return;
@@ -1751,7 +1753,8 @@ export class WorldFleet {
   if(this.disposed||record.timing&&record.timing!==this.generatorState.get(record.id))return false;
   // SwitchOff only clears the count. An explicit clear also holds the
   // driveway vacant while the mission places its own vehicle.
-  if(!this.pendingGenerators.get(record.id)?.cleared)return this.slots.hasSpace()&&record.generateCount?.()!==0;
+  // A model requested before boarding can finish loading on the train.
+  if(!this.pendingGenerators.get(record.id)?.cleared)return !this.occupiedTrain&&this.slots.hasSpace()&&record.generateCount?.()!==0;
   const state=this.timing(record.id);
   state.nextGenTime=now+GENERATOR_TAKEN_WAIT_MS;
   state.waitUntilFarFromPlayer=true;
