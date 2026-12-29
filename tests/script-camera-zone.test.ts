@@ -75,3 +75,35 @@ test('restoring mission objects drops streamed garage and SAM handles before the
  expect(taken.size).toBe(0);
  expect(objects.checkpoint().rows).toEqual(saved.rows);
 });
+
+test('paired camera vectors after EPILOG override the player camera through the last SCM tick',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const m=new ScmMission(script,{infoLabels:['TEST'],population:[]} as any,{} as any);
+ const camera=m.runtime.game.camera,player={inVehicle:false,enteringCar:false,exitingCar:false};
+ const from={x:20,y:-10,z:7},to={x:10,y:-30,z:7},target={x:18,y:-12,z:6};
+ camera.restoreWithJumpCut(player);
+ camera.initialiseScriptableComponents();
+ // The simulation clock has a fractional part. SCM polls CAMERA_IS_VECTOR_MOVE_RUNNING in whole milliseconds.
+ Object.assign(m,{clockMs:2000.5});
+ camera.vectorMoveLinear(from,to,2000,false,0);
+ expect(m.scriptCamera()).toBeUndefined();
+ camera.vectorTrackLinear(from,target,2000,false,0);
+ expect(m.scriptCamera()).toMatchObject({moved:true,position:{x:10,y:7,z:30},target:{x:18,y:6,z:12}});
+ Object.assign(m,{clockMs:2001});
+ expect(m.scriptCamera()).toBeUndefined();
+ camera.vectorMoveLinear(to,from,2000,false,2001);
+ camera.vectorTrackLinear(target,from,2000,false,2001);
+ expect(m.scriptCamera()?.position).toEqual({x:10,y:7,z:30});
+ camera.restore(player);
+ expect(m.scriptCamera()).toBeUndefined();
+ Object.assign(m,{clockMs:2050});
+ camera.vectorTrackLinear(target,from,2000,false,2050);
+ expect(m.scriptCamera()).toBeUndefined();
+ camera.vectorMoveLinear(to,from,2000,false,2050);
+ expect(m.scriptCamera()?.position).toEqual({x:10,y:7,z:30});
+ camera.restoreWithJumpCut(player);
+ expect(m.scriptCamera()).toBeUndefined();
+ camera.initialiseScriptableComponents();
+ camera.vectorTrackLinear(target,from,2000,false,2001);
+ expect(m.scriptCamera()).toBeUndefined();
+});

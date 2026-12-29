@@ -7384,7 +7384,15 @@ export class ScmMission {
   * returns to whatever camera it was running. */
  scriptCamera(){
   const camera=this.runtime.game.camera;
-  if(camera.lookingAtPlayer)return undefined;
+  if(camera.lookingAtPlayer){
+   if(!camera.lookingAtVector||camera.moveLinearStartTime!==camera.trackLinearStartTime)return undefined;
+   // FINALEC restores the player camera after EPILOG, then supplies both vectors
+   // directly. Its streaming anchor follows the active camera each frame.
+   const now=Math.trunc(this.clockMs)>>>0,source=camera.moveLinearPoint(now),target=camera.trackLinearPoint(now);
+   if(!source||!target)return undefined;
+   return {position:{x:source.x,y:source.z,z:-source.y},target:{x:target.x,y:target.z,z:-target.y},
+    moved:true,fov:camera.fovValue(this.clockMs)};
+  }
   const entity=camera.lookingAtVector?undefined:camera.targetEntity,at=entity&&this.cameraEntityPosition(entity);
   if(camera.modeToGoTo===MODE_FIXED){
    // The fixed camera looks at its vector, or at the entity TakeControl gave it, where that entity is now; the
