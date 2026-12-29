@@ -4,8 +4,8 @@ import {endStoryMission} from './freeRoam';
 
 test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
 for(const [lesson,name,hint] of [
- [3,'Wheelie','double-tap and hold GAS'],[4,'Jump & Stop',''],[5,'Stoppie','hold BRAKE'],
-] as const)test('Touch Bike School unlocks the next lesson after '+name,async({page})=>{
+ [3,'Wheelie','double-tap and hold GAS'],[4,'Jump & Stop',''],[5,'Stoppie','hold BRAKE'],[6,'Jump & Stoppie',''],
+] as const)test(lesson===6?'Touch Bike School completes with Jump & Stoppie':'Touch Bike School unlocks the next lesson after '+name,async({page})=>{
  test.setTimeout(85000);
  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'arrows',steeringChosen:true})));
  await page.goto('/?touch=1');
@@ -20,7 +20,8 @@ for(const [lesson,name,hint] of [
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   const global=(offset:number)=>r.globals.getInt32(offset,true);
   return {lesson:global(988),stage:global(1096),wheelie:r.game.wheelStats.bikeRearWheelCounter,
-   stoppie:r.game.wheelStats.bikeFrontWheelCounter,y:r.world.pedPosition(1).y,record:global(lesson===3?8656:lesson===4?8672:8660),unlocked:global(8648),faults:g.state().subsystemFaults};
+   stoppie:r.game.wheelStats.bikeFrontWheelCounter,y:r.world.pedPosition(1).y,
+   record:global(({3:8656,4:8672,5:8660,6:8676})[lesson]),completed:global(8680),unlocked:global(8648),faults:g.state().subsystemFaults};
  },lesson);
  const select=page.locator('[data-code=MenuSelect]');
  await select.waitFor({state:'visible',timeout:24000});
@@ -57,32 +58,50 @@ for(const [lesson,name,hint] of [
     await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[...pedals,finger]});
     await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[...pedals,{...finger,y:finger.y-range*amount}]});
    };
-   // Ride tucked, then shift all the way forward. Coast on the front
-   // wheel once the tail rises, keeping the left thumb forward.
-   await lean(.64,gas);
-   await travel(49);await release();await lean(1,brake);
-   await page.waitForFunction(()=>{
+   if(lesson===6){
+    // Start leaning as the NRG-500 descends. After touchdown the
+    // rider has a quarter-second to lift the rear wheel.
+    await press(gas);
+    await travel(70);
+    expect((await read()).stage).toBe(2);
+    await travel(74);await release();await lean(1,brake);
+    await travel(92);
+    expect((await read()).stage).toBe(3);
+   }else{
+    // Ride tucked, then shift all the way forward.
+    await lean(.64,gas);
+    await travel(49);await release();await lean(1,brake);
+   }
+   // Coast on the front wheel once the tail rises.
+   await page.waitForFunction(limit=>{
     const q=(window as any).__game.fleet().occupiedBike?.body.rotation();
-    return q&&2*(q.w*q.x-q.y*q.z)<-.438;
-   },undefined,{timeout:4500});
+    return q&&2*(q.w*q.x-q.y*q.z)<limit;
+   },lesson===6?-.38:-.438,{timeout:4500});
    await release();await lean(1);
+   if(lesson===6){
+    await travel(104);
+    expect((await read()).stoppie).toBeGreaterThan(250);
+    await travel(110);await release();await press(brake);
+   }
   }
-  await travel(70);
-  const middle=await read();
-  if(lesson!==4){
-   expect(middle.stage).toBe(1);
-   expect(lesson===3?middle.wheelie:middle.stoppie).toBeGreaterThan(0);
+  if(lesson!==6){
+   await travel(70);
+   const middle=await read();
+   if(lesson!==4){
+    expect(middle.stage).toBe(1);
+    expect(lesson===3?middle.wheelie:middle.stoppie).toBeGreaterThan(0);
+   }
+   await travel(86);
+   expect((await read()).stage).toBe(2);
+   if(lesson===4)await travel(111);
+   await release();
+   if(lesson!==4)await travel(lesson===3?109:118);
+   await press(brake);
   }
-  await travel(86);
-  expect((await read()).stage).toBe(2);
-  if(lesson===4)await travel(111);
-  await release();
-  if(lesson!==4)await travel(lesson===3?109:118);
-  await press(brake);
   await expect.poll(async()=>(await read()).record,{intervals:[50],timeout:7000}).toBeGreaterThanOrEqual(70);
   await release();
  }finally{
   await session.detach();
  }
- await expect.poll(read,{timeout:7000}).toMatchObject({unlocked:lesson+1,faults:[]});
+ await expect.poll(read,{timeout:7000}).toMatchObject(lesson===6?{completed:1,faults:[]}:{unlocked:lesson+1,faults:[]});
 });
