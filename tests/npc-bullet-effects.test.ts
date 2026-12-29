@@ -300,3 +300,31 @@ test('fire records its starter only on positive damage and an anonymous fatal bu
   expect(crowd.onKill).toHaveBeenCalledOnce();expect(crowd.onKill.mock.calls[0][0].byPlayer).toBe(false);
  }finally{f.dispose();}
 });
+
+test.each(['drive-by','anonymous'] as const)('an accepted %s round outranks a heard shot without inventing a foot attacker',mode=>{
+ const f=fixture();
+ try{
+  const {crowd,ped,collider,direction,point}=f;
+  const rider={pedType:'COP',damageSource:{}};
+  const fire=()=>mode==='drive-by'
+   ?crowd.npcBulletHit(collider.handle,5,28,direction,point,3,rider)
+   :crowd.instantHitRound(collider.handle,5,direction,point,3);
+  Object.assign(ped,{mission:true,armour:20,proofs:{bullet:true}});
+  crowd.noteEvent(ped,15);
+  fire();
+  expect(ped.highestEvent.type).toBe(15);
+  expect(ped.armour).toBe(20);
+  ped.proofs.bullet=false;
+  fire();
+  expect(ped.highestEvent).toMatchObject({type:9,priority:65});
+  expect(ped.health).toBe(100);
+  expect(ped.armour).toBe(15);
+  expect(ped.event).toBeUndefined();
+  expect(ped.lastDamagedBy?.ped).toBe(mode==='drive-by'?rider.damageSource:undefined);
+  crowd.clearMissionEvents();
+  expect(ped.highestEvent).toBeUndefined();
+  ped.health=0;
+  fire();
+  expect(ped.highestEvent).toBeUndefined();
+ }finally{f.dispose();}
+});

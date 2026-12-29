@@ -24,6 +24,22 @@ test.each([
 });
 test.each(['proof','only player'])('NPC fist rejection for %s spends neither armour nor health',mode=>{
  const f=fixture(100,40);Object.assign(f.victim,mode==='proof'?{proofs:{melee:true}}:{onlyDamagedByPlayer:true});f.hit();expect(f.victim.health).toBe(100);expect(f.victim.armour).toBe(40);expect(f.host.damageReaction).not.toHaveBeenCalled();expect(f.host.onKill).not.toHaveBeenCalled();
+ expect(f.victim).not.toHaveProperty('highestEvent');
+});
+test('an NPC blow registers damage even when armour absorbs it and the script cleared the response',()=>{
+ const {host,victim,hit}=fixture(100,40);
+ Object.assign(victim,{mission:true});
+ host.scriptDecisionMaker=()=>new Map();
+ // FightHitPed (Android 0x612ce8) goes through GenerateDamageEvent like a bullet.
+ host.noteEvent(victim,15);
+ hit();
+ expect(victim).toMatchObject({health:100,armour:12.5,highestEvent:{type:9,priority:65}});
+ expect(host.isRespondingToEvent(victim,9)).toBe(false);
+ host.clearMissionEvents();
+ host.sameScriptGroup=()=>true;
+ hit();
+ expect(victim).toHaveProperty('highestEvent',undefined);
+ expect(victim.armour).toBe(12.5);
 });
 test('NPC fist strength is truncated before weakness and partial armour',()=>{
  const f=fixture(100,1);f.source.attackMult=1.3;f.hit(6);

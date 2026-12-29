@@ -5423,7 +5423,8 @@ export class WorldPedestrians {
   if(this.npcBulletSourceBlocked(victim,source,weapon))return false;
   if(victim.health<=0){this.damageCollider(victim.collider.handle,damage,direction,'bullet',{weapon,point:end,piece,byPlayer:false});return true;}
   if(pedProofedAgainst(victim,'bullet')||!npcDamageReaches(victim,shooter??{},weapon,true,piece??this.hitPiece(victim,end)))return false;
-  if(shooter)this.noteEvent(victim,EVENT.damage);
+  // GenerateDamageEvent adds the event for mounted and anonymous shots too (Android 0x6ff874, 0x7014b4, 0x7000f8).
+  this.noteEvent(victim,EVENT.damage);
   // AccountForPedDamageStats always applies victim weakness. A foot shooter also supplies its response task context.
   const dealt=shooter?this.pedOnPedDamage(victim,shooter,damage,weapon):pedDamageFactor(damage,victim.defendMult);
   const response=spendPedArmourFloat32(dealt,victim.armour,weapon),beforeHealth=Math.fround(victim.health);
@@ -7648,6 +7649,7 @@ export class WorldPedestrians {
    // CEventDamage::AffectsPed's group gate also applies to fists; unlike DoBulletImpact, equal ped types alone do not reject a blow.
    const sourceType=nativePedType(pedTypeName(p));
    if(sourceType!==0&&sourceType!==1&&(p.follow&&foe.follow||this.sameScriptGroup?.(foe,p)))return;
+   this.noteEvent(foe,EVENT.damage);
    this.informDamage(foe,p,'melee',weapon,PED_PIECE.torso);
    const factor=npcMeleeDamage(damage,weapon,p.attackMult);
    const dealt=pedDamageFactor(factor,foe.defendMult),response=spendPedArmourFloat32(dealt,foe.armour,weapon),before=Math.fround(foe.health);
