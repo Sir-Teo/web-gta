@@ -11378,6 +11378,7 @@ export class WorldPedestrians {
    const spray:Extract<NonNullable<Pedestrian['order']>,{kind:'gunAt'}>|undefined=extinguish?.command?
     {kind:'gunAt',point:extinguish.point,player:false,fire:true,remaining:0}:undefined;
    const gunOrder=extinguish?spray:p.order?.kind==='gunAt'||p.order?.kind==='goToPointShooting'&&p.order.aimBranch!=='walk'||seekAiming&&p.order?.kind==='seekAiming'?p.order:undefined;
+   const aimWalk=gunOrder?.kind==='goToPointShooting'&&gunOrder.aimBranch==='gunControl'&&!state.crouched;
    const vehicleTask=this.carAttack(p);
    const carAttack=vehicleTask?.melee?undefined:vehicleTask;
    const carToShoot=carAttack?.phase==='attack'?this.carAttackTarget(carAttack):undefined;
@@ -11422,14 +11423,26 @@ export class WorldPedestrians {
     const at=point?{...point,y:point.y-1}:gunOrder.target?gunOrder.target.actor.player.position:this.sim.player.position;
     shotTarget=point?'point':gunOrder.target?'ped':'player';
     spot=this.spotTarget(p,at,cars,gunOrder.target);
-    // Standing, the ped turns to what it aims at; on the move it keeps its heading and aims the gun.
+    // A standing aim and GunControl face the target. Arm-aimed walks keep their travel heading.
     const standingOrder=gunOrder.kind==='gunAt'||gunOrder.kind==='seekAiming'&&gunOrder.phase==='stand';
-    if(standingOrder)gunHeading=spot.offset;
+    if(standingOrder||aimWalk)gunHeading=spot.offset;
     if(throwable){
      if(standingOrder)gunHold=0;
      if(gunOrder.kind==='gunAt'&&gunOrder.throwing)throwPoint=point;
     }else{
-     poseForGun(p,p.weapon!);this.aimGun(p,spot.offset,spot.aim);if(standingOrder){gunHold=0;if(!state.crouched)gunMoveControl=gunMoveFor(p,p.weapon!);}
+     poseForGun(p,p.weapon!);this.aimGun(p,spot.offset,spot.aim);
+     if(standingOrder||aimWalk){gunHold=0;if(!state.crouched)gunMoveControl=gunMoveFor(p,p.weapon!);}
+     if(aimWalk){
+      // GoToPointAiming::ControlSubTask (Android 0x6691ec–28c)
+      // projects the destination onto local right and backward axes
+      // while GunControl keeps the body facing its separate aim point.
+      const vx=gunOrder.x-state.position.x,vz=gunOrder.z-state.position.z,d=Math.hypot(vx,vz);
+      if(!p.frozen&&d>gunOrder.radius&&d>0){
+       const sin=Math.sin(state.heading),cos=Math.cos(state.heading);
+       gunSide=(-cos*vx+sin*vz)/d;
+       gunY=-(sin*vx+cos*vz)/d;
+      }
+     }
      const alive=gunOrder.target?gunOrder.target.health>0:gunOrder.kind==='gunAt'&&gunOrder.point?true:this.sim.player.health>0;
      // Aiming alone (CTaskComplexGoToPointAiming, CTaskComplexSeekEntityAiming) never fires.
      const fires=gunOrder.kind==='goToPointShooting'?!gunOrder.aimOnly:gunOrder.kind==='gunAt'&&gunOrder.fire;
@@ -11911,7 +11924,10 @@ export class WorldPedestrians {
    // over it, through the road (the get-up waits for the car instead, CTaskSimpleGetUp).
    const forward=hitShift??strikeStep?.forward;
    const shift=forward===undefined?(gettingHit?undefined:p.animShift):pedReactionMotion({x:0,y:forward},state.heading);
-   const stride=duck||shuffle?0:strikeStep?speed*dt*strikeStep.strideWeight:speed*dt;
+   // The gun-move clips already supply the entire aiming stride. Keep
+   // the gait speed for physical contact reporting, without adding it twice.
+   const gunStride=aimWalk&&gunMoveControl&&shift;
+   const stride=duck||shuffle||gunStride?0:strikeStep?speed*dt*strikeStep.strideWeight:speed*dt;
    p.animShift=undefined;
    // A frozen ped's move speed is reset rather than applied, whatever fed it: the shoves it takes, its clips' root
    // motion and the controller's own push out of whatever it overlaps leave it where it stands (CRASH1's girl, frozen at
