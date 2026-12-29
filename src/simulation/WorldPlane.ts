@@ -37,7 +37,7 @@ import {modelObject} from '../assets/ModelObjects';
 import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
 import {DEFAULT_COLLISION_LIGHT} from '../assets/collisionLighting';
 import type {NativePointLights} from '../world/nativePointLights';
-import {installNativeVehicleBody,isVehicleCollisionPart} from './nativeVehicleBody';
+import {installNativeVehicleBody,isVehicleCollisionPart,setVehicleHeavy} from './nativeVehicleBody';
 import {CAR_SOLVER_GROUPS,vehicleSolverGroups,PED_SOLVER_GROUPS,SCRIPT_OBJECT_SOLVER_GROUPS,SCRIPT_OBJECT_MESH_SOLVER_GROUPS} from './solverGroups';
 import {aircraftBaseOffset,aircraftSuspensionProbes} from './nativeAircraftBase';
 import {nativeWheelContactBrightness} from './nativeCarContactLighting';
@@ -235,7 +235,15 @@ export class WorldPlane extends DrivableVehicle {
  }
  toggleVtol(){if(this.modelId!==520)return '';this.vtol=!this.vtol;return this.vtol?'Hydra: vertical lift':'Hydra: forward flight';}
  /** physicalFlags.bMakeMassTwiceAsBig (SET_CAR_HEAVY): the water's drag ×1.5. */
- heavy=false;
+ private scriptHeavy=false;
+ get heavy(){return this.scriptHeavy;}
+ set heavy(heavy:boolean){
+  this.scriptHeavy=heavy;
+  const inertia=setVehicleHeavy(this.body,this.assets.handling.values,heavy);
+  Object.assign(this.handling.values,inertia);
+  if(this.pedestrianBody)Object.assign(this.pedestrianBody,inertia);
+  this.water.buoyancy=Math.fround(this.handling.buoyancy*(heavy?2:1));
+ }
  /** vehicleFlags.bHeliMinimumTilt (SET_HELI_STABILISER), read by both heli flight branches. */
  heliMinimumTilt=false;
  /** CHeli::m_fHeliRotorSpeed, nominally 0 to 0.22: dust, water, blade contact and sound read it. */

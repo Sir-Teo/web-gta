@@ -3,7 +3,7 @@ import {Quaternion,Vector3} from 'three';
 import type {Vec3} from '../core/math';
 import type {ColModel} from '../assets/col';
 import {requireAsset} from '../assets/binary';
-import type {prepareHandling} from './nativeHandling';
+import {scriptVehicleInertia,type prepareHandling} from './nativeHandling';
 import type {NativeCollisionSource} from './nativeCollision';
 import {MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
 
@@ -64,6 +64,14 @@ export function vehicleFitsStaticSpawn(world:RAPIER.World,model:ColModel,heading
 export function vehicleMassProperties(h:ReturnType<typeof prepareHandling>['values'],forwardOffset=0){
   return [h.mass,{x:h.centerOfMassX,y:h.centerOfMassZ,z:-h.centerOfMassY-forwardOffset},
     {x:h.turnMass,y:h.turnMass,z:h.turnMass},{x:0,y:0,z:0,w:1}] as const;
+}
+
+/** Update the local body without editing the model shared by other vehicles. */
+export function setVehicleHeavy(body:RAPIER.RigidBody,base:ReturnType<typeof prepareHandling>['values'],heavy:boolean){
+  const inertia=scriptVehicleInertia(base,heavy);
+  body.setAdditionalMassProperties(...vehicleMassProperties({...base,...inertia}),true);
+  body.recomputeMassPropertiesFromColliders();
+  return inertia;
 }
 
 /** Dynamic COL adapter. Pose uses browser axes; source geometry/COM convert once.

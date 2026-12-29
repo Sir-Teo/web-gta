@@ -5,6 +5,12 @@ const bytes=new Set(['percentSubmerged','gears','abs','frontLights','rearLights'
 const integers=new Set([...bytes,'monetaryValue','modelFlags','handlingFlags']);
 const f=(value:number)=>{const result=Math.fround(value);requireAsset(Number.isFinite(result),'Nonfinite prepared handling value.');return result;};
 const ACCEL=f(1/2500),VELOCITY=f(f(.277778)/50);
+/** SET_CAR_HEAVY (Android 0x4181f4, 0x418688) takes both values
+ * from the model on every call, even when the flag is already set. */
+export function scriptVehicleInertia(base:{mass:number;turnMass:number},heavy:boolean){
+  return {mass:f(base.mass*(heavy?3:1)),turnMass:f(base.turnMass*(heavy?5:1))};
+}
+
 export interface NativeGear {maxVelocity:number;changeUpVelocity:number;changeDownVelocity:number}
 
 /** Source-based preparation with explicit float32 rounding. handlingId is the

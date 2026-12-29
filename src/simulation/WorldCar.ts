@@ -18,7 +18,7 @@ import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
 import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
 import type {AircraftImpactFrame} from './AircraftImpactFrame';
 import {strongestAircraftVehicleImpact} from './nativeAircraftImpact';
-import {isVehicleCollisionPart} from './nativeVehicleBody';
+import {isVehicleCollisionPart,setVehicleHeavy} from './nativeVehicleBody';
 import {padSteeringAxis} from './nativeSteeringInput';
 import {cullAirResistance} from './nativeAirResistance';
 import {requireAsset} from '../assets/binary';
@@ -267,7 +267,14 @@ export class WorldCar extends DrivableVehicle {
  /** physicalFlags.bMakeMassTwiceAsBig, which SET_CAR_HEAVY sets: the suspension spring's damping limit ×0.75 and its
   * damping ×2 (ApplySpringCollisionAlt, ApplySpringDampening), and the water's drag ×1.5. */
  get heavy(){return this.input.suspension.makeMassTwiceAsBig;}
- set heavy(heavy:boolean){this.input.suspension.makeMassTwiceAsBig=heavy;}
+ set heavy(heavy:boolean){
+  this.input.suspension.makeMassTwiceAsBig=heavy;
+  const h=this.assets.handling,inertia=setVehicleHeavy(this.body,h.values,heavy);
+  this.mass=inertia.mass;this.turnMass=inertia.turnMass;
+  if(this.nativeBodyCache)Object.assign(this.nativeBodyCache,inertia);
+  // ProcessBuoyancy (0x6a6e38) restores the normal constant on dry ground.
+  this.water.buoyancy=Math.fround(h.buoyancy*(heavy?2:1));
+ }
  readonly horn={counter:0,pattern:0};siren=false;
  /** bIsLawEnforcer, set when the car is assigned to a police unit. */
  lawEnforcer=false;
@@ -1620,8 +1627,8 @@ export class WorldCar extends DrivableVehicle {
    if(this.assets.handling.buoyancy===undefined||this.water.buoyancy===0&&!this.water.touching)this.water.buoyancy=this.assets.handling.buoyancy??0;
    const axis=(x:number,y:number,z:number)=>{const a=rotate(q,{x,y,z});return native(a);};
    // cBuoyancy::PreCalcSetup (0x6c5e80) asks the live entity for its COL.
-   const b=this.collisionBounds;
-   const state:NativeBuoyancyBody={position:native(p),right:axis(1,0,0),forward:axis(0,0,-1),up:axis(0,1,0),boundsMin:[...b.min] as NativeVec,boundsMax:[...b.max] as NativeVec,modelId:this.modelId,heli:false,anyWheelOffGround:this.wheelGround.some(g=>!g),touchingWater:this.water.touching,mass:h.mass,turnMass:h.turnMass,centerOfMass:[h.centerOfMassX,h.centerOfMassY,h.centerOfMassZ],heavy:this.heavy,buoyancyConstant:this.water.buoyancy,moveSpeed:native({x:v.x/50,y:v.y/50,z:v.z/50}),turnSpeed:native({x:w.x/50,y:w.y/50,z:w.z/50})};
+   const b=this.collisionBounds,{mass,turnMass}=this.heavy?this.nativeBody:h;
+   const state:NativeBuoyancyBody={position:native(p),right:axis(1,0,0),forward:axis(0,0,-1),up:axis(0,1,0),boundsMin:[...b.min] as NativeVec,boundsMax:[...b.max] as NativeVec,modelId:this.modelId,heli:false,anyWheelOffGround:this.wheelGround.some(g=>!g),touchingWater:this.water.touching,mass,turnMass,centerOfMass:[h.centerOfMassX,h.centerOfMassY,h.centerOfMassZ],heavy:this.heavy,buoyancyConstant:this.water.buoyancy,moveSpeed:native({x:v.x/50,y:v.y/50,z:v.z/50}),turnSpeed:native({x:w.x/50,y:w.y/50,z:w.z/50})};
    state.drowning=this.drowning;state.hovers=this.modelId===MODEL_VORTEX&&this.occupied;
    const rotor:Parameters<typeof applyNativeBuoyancy>[3]={rotorSpeed:0,initialBuoyancy:this.assets.handling.buoyancy??0},moveSpeed=[...state.moveSpeed] as NativeVec;
    const result=applyNativeBuoyancy(state,level,dt*50,rotor,1);

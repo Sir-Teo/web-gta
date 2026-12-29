@@ -68,15 +68,15 @@ export class AircraftImpactFrame {
    if(plane.disposed||!plane.body.isValid()||!plane.body.isEnabled())continue;
    this.planes.set(plane.body,plane);
    if(this.moving.parts.size&&plane.occupied)this.moving.player(plane.body);
-   this.sample(plane.body,plane.assets.handling.values,plane.recordingSlot,plane.heavy);
+   this.sample(plane.body,plane.heavy?plane.nativeBody:plane.assets.handling.values,plane.recordingSlot,plane.heavy);
   }
   if(!this.motions.size&&!this.moving.parts.size)return;
   const carMotion=(car:WorldCar)=>{
    if(car.disposed)return;
    if(this.moving.parts.size&&car.occupied)this.moving.player(car.body);
-   const motion=this.sample(car.body,car.assets.handling.values,car.recordingSlot,car.heavy);
+   const motion=this.sample(car.body,car.heavy?car.nativeBody:car.assets.handling.values,car.recordingSlot,car.heavy);
    const trailer=car.towedVehicle;
-   if(motion&&trailer&&!trailer.disposed)motion.towedMass=trailer.assets.handling.values.mass;
+   if(motion&&trailer&&!trailer.disposed)motion.towedMass=trailer.heavy?trailer.nativeBody.mass:trailer.assets.handling.values.mass;
   };
   for(const car of fleet.cars)carMotion(car);
   if(standalone&&!fleet.cars.has(standalone))carMotion(standalone);

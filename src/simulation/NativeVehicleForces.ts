@@ -3,7 +3,7 @@ import {stepNativeSteeringInput,type NativeSteeringControl,type NativeSteeringSt
 import {nativeAirResistance,nativeCarAirResistance} from './nativeAirResistance';
 import {nativeGravity,type NativeGravityFlags} from './nativeGravity';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import type {prepareHandling} from './nativeHandling';
+import {scriptVehicleInertia,type prepareHandling} from './nativeHandling';
 import {requireAsset} from '../assets/binary';
 import {initialNativeVehicleState,resetNativeWheelContacts} from './nativeVehicleState';
 import {sampleNativeChassis} from './nativeChassis';
@@ -35,6 +35,8 @@ export interface NativeVehiclePlayerInput extends Omit<NativeVehicleForceInput,'
  * world integration remain scheduler-owned. Skip step entirely while paused. */
 export class NativeVehicleForces {
   private handling:ReturnType<typeof prepareHandling>;
+  private readonly baseInertia:{mass:number;turnMass:number};
+  private heavy=false;
   private wheelFrame=initialNativeVehicleState().wheelFrame;
   private tireTemperature=1;
   private previousGas=0;
@@ -43,6 +45,7 @@ export class NativeVehicleForces {
   constructor(private body:RAPIER.RigidBody,handling:ReturnType<typeof prepareHandling>){
     requireAsset(body.isDynamic(),'Native vehicle forces require a dynamic chassis.');
     this.handling=structuredClone(handling);
+    this.baseInertia=scriptVehicleInertia(handling.values,false);
   }
   snapshot(){return structuredClone({wheelFrame:this.wheelFrame,tireTemperature:this.tireTemperature,previousGas:this.previousGas,steering:this.steering,nitroBoosts:this.nitroBoosts});}
   resetSuspension(){resetNativeWheelContacts(this.wheelFrame);}
@@ -90,6 +93,10 @@ export class NativeVehicleForces {
   }
   step(input:NativeVehicleForceInput,alreadySkidding:boolean,chassis=sampleNativeChassis(this.body)){
     const h=this.handling;
+    if(this.heavy!==input.suspension.makeMassTwiceAsBig){
+      this.heavy=input.suspension.makeMassTwiceAsBig;
+      Object.assign(h.values,scriptVehicleInertia(this.baseInertia,this.heavy));
+    }
     requireAsset(!input.gravity||this.body.gravityScale()===0,'Disable Rapier chassis gravity before applying native gravity.');
     const gravity=input.gravity?nativeGravity(input.suspension.timeStep,input.gravity):undefined;
     let linear=gravity?{...chassis.linear,z:Math.fround(chassis.linear.z+gravity.linear.z)}:chassis.linear;

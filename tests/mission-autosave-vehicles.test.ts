@@ -355,13 +355,14 @@ test('campaign restores strong vehicles and unburstable tyres independently of c
  const parked=a.pool.create(468,position);
  await a.pool.whenSettled(parked);
  const driver=a.pool.nextHandle;
- const saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:560,tyresDontBurst:true,takeLessDamage:false}});
- expect(saved.rows).toMatchObject([{handle:parked,takeLessDamage:true},{handle:driver,tyresDontBurst:true}]);
+ const saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:560,tyresDontBurst:true,takeLessDamage:false,heavy:true}});
+ expect(saved.rows).toMatchObject([{handle:parked,takeLessDamage:true},{handle:driver,tyresDontBurst:true,heavy:true}]);
  expect(saved.rows[0]).not.toHaveProperty('tyresDontBurst');
  expect(saved.rows[1]).not.toHaveProperty('takeLessDamage');
  const b=fixture(),w=b.runtime.world!;
+ const heavy=w.setVehicleHeavy=vi.fn();
  const strong=w.setVehicleStrong=vi.fn(),burst=w.setVehicleCanBurstTyres=vi.fn();
- for(const invalid of [{takeLessDamage:1},{tyresDontBurst:'false'}]){
+ for(const invalid of [{takeLessDamage:1},{tyresDontBurst:'false'},{heavy:1}]){
   const data={...saved,rows:[{...saved.rows[0],...invalid},saved.rows[1]]} as unknown as typeof saved;
   expect(()=>prepareVehicles(b.runtime,b.pool,data,true)).toThrow('Invalid campaign vehicle table');
  }
@@ -369,6 +370,7 @@ test('campaign restores strong vehicles and unburstable tyres independently of c
  expect(strong).not.toHaveBeenCalled();
  expect(burst).not.toHaveBeenCalled();
  await Promise.all([parked,driver].map(h=>b.pool.whenSettled(h)));
+ expect(heavy.mock.calls).toEqual([[driver,true]]);
  expect(strong.mock.calls).toEqual([[parked,true]]);
  expect(burst.mock.calls).toEqual([[driver,false]]);
 });
