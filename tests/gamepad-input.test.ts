@@ -243,3 +243,31 @@ test('a loader uses vertical right stick travel for the implement and keeps came
  pad.connected=false;
  expect(poll('loader')).toBe(0);
 });
+
+test('Android ledge controls distinguish left-stick and touch-widget travel',()=>{
+ const {input,pad,gamepad}=setup();
+ const move=(x:number,y:number,auto=true)=>{input.stick={x,y};return input.climbStick(auto);};
+ expect(move(0,-.25)).toBeUndefined();
+ expect(move(0,-.26,false)).toBe('drop');
+ expect(move(.01,.25)).toBeUndefined();
+ expect(move(.01,.26)).toBe('pull');
+ expect(move(-.01,.26)).toBe('pull');
+ expect(move(0,.26)).toBeUndefined();
+ expect(move(-0,.5)).toBeUndefined();
+ expect(move(0,.51)).toBe('pull');
+ expect(input.climbStick(true,true)).toBeUndefined();
+ expect(move(.2,.3)).toBeUndefined();
+ expect(move(.2,.6)).toBe('pull');
+ expect(move(.2,.6,false)).toBeUndefined();
+ const tilt=(y:number)=>{pad.axes[1]=y;gamepad.poll(1/60,'foot');return input.climbStick(true);};
+ // A real joystick also supplies widget 167 through HID mappings 30/31.
+ expect(tilt(.18)).toBe('pull'); // A pad inside its dead zone leaves the active touch alone.
+ input.stick=undefined;expect(tilt(.18)).toBeUndefined();expect(input.stick).toBeUndefined();
+ expect(tilt(.21)).toBeUndefined();expect(input.stick).toBeDefined();
+ expect(tilt(.25)).toBeUndefined();expect(tilt(.26)).toBe('drop');
+ expect(input.climbStick(true,true)).toBeUndefined();
+ expect(input.climbStick(false)).toBe('drop');expect(tilt(.51)).toBe('drop');
+ expect(tilt(-.5)).toBeUndefined();expect(tilt(-.51)).toBe('pull');
+ expect(tilt(0)).toBeUndefined();
+ input.hold('KeyS');expect(input.climbStick(true)).toBeUndefined();
+});

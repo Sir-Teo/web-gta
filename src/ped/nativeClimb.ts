@@ -141,9 +141,8 @@ export function initialClimbHeight(hold:V3,ped:V3,inAir:boolean):ClimbHeight{
 export interface ClimbAssociation{clip:ClimbClip;time:number;step:number;blend:number;delta:number;playing:boolean;speed:number}
 const LOOPED=new Set<ClimbClip>(['CLIMB_idle']),FINISH_AUTO_REMOVE=new Set<ClimbClip>(['CLIMB_Stand_finish','CLIMB_jump2fall']);
 export interface ClimbPedState extends ClimbPed{moveSpeed:V3;isPlayer:boolean}
-/** `autoClimb`: the mobile ports' Auto Climb (MOB_ATC), the stick pushed forward past half, which climbs on as the jump
- * button held does (the iOS port's CTaskSimpleClimb asks GetJump() || its AutoClimb check where the PC asks GetJump()). */
-export interface ClimbPad{jump:boolean;jumpJustDown:boolean;exitVehicle:boolean;autoClimb?:boolean}
+// Android reads GetAutoClimb as an alternative to holding jump and GetAbortClimb to release the ledge.
+export interface ClimbPad{jump:boolean;jumpJustDown:boolean;exitVehicle:boolean;autoClimb?:boolean;abortClimb?:boolean}
 /** CTaskSimpleClimb uses the current world-space handhold throughout the animation. */
 export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
  finished=false;invalid=false;
@@ -301,7 +300,7 @@ export class NativeClimbTask<E extends ClimbEntity=ClimbEntity>{
    }
   }
   const current=this.anim;
-  if(pad?.exitVehicle)this.abort(ped);
+  if(pad?.exitVehicle||pad?.abortClimb)this.abort(ped);
   else if(this.heightForPos!==CLIMB.STANDUP&&this.heightForPos!==CLIMB.VAULT||!current||!current.playing){
    if(this.heightForAnim===CLIMB.STANDUP&&this.heightForPos<CLIMB.STANDUP&&this.testForVault(world,ped))this.heightForAnim=CLIMB.VAULT;
   }else if(!this.testForStandUp(world,ped))this.abort(ped);

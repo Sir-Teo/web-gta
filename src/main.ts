@@ -8676,10 +8676,11 @@ async function boot() {
         // PlayerControlZelda jumps only while the target button is up; PlayerControlZeldaWeapon, which moves CJ while a
         // hip-fired rifle's use-gun task runs, never does.
         const sprintPressedLeft=input.consume('ShiftLeft'),sprintPressedRight=input.consume('ShiftRight');
+        // A hardware stick remains active when the touch HUD is hidden.
+        const climbStick=input.climbStick(touchSettings.autoClimb,controlsOff||law.arrested);
         let controls:import('./simulation/Simulation').Controls = { ...axes, jetPack:!!sim.jetPack, jetPackInput:sim.jetPack?{accelerate:input.down('Space')&&!controlsOff&&!law.arrested,brake:(input.down('ShiftLeft')||input.down('ShiftRight'))&&!controlsOff&&!law.arrested}:undefined, cameraYaw: render.yaw, cameraPitch: Math.asin(Math.max(-1,Math.min(1,render.camera.getWorldDirection(fogReductionForward).y))), walk:walkHeld(), sprint: !controlsOff&&(input.down('ShiftLeft') || input.down('ShiftRight')),sprintJustPressed:!controlsOff&&(sprintPressedLeft||sprintPressedRight),playerSprintDisabled:playerSprintDisabled(),sprintDisabled:playerSprintDisabled()||!!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy)||aimOverridesSprint&&weapons.aiming, jump: jumpPressed&&!input.down('MouseAim')&&hipGun===undefined&&!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy),jumpHeld:input.down('Space')&&!controlsOff&&!law.arrested&&!padSwitchedOff('jump'),
-          // The touch settings' Auto climb (the port's MOB_ATC, on by default): its check is the pad's left stick pushed
-          // forward past half (LeftStickY under -64), the touch stick or a played pad's.
-          autoClimb:touchScreen&&touchSettings.autoClimb&&!controlsOff&&!law.arrested&&(input.stick?.y??0)>64/128,exitVehicle:input.vehicleButtonHeld&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
+          autoClimb:climbStick==='pull',abortClimb:climbStick==='drop',
+          exitVehicle:input.vehicleButtonHeld&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
           pedBodies:pedestrians?.bodyHandles,
           meleeFacing:canFireOnFoot&&!controlsOff&&!gettingHit?weapons.meleeFacing(aimAssistHandle):undefined };
         // The renderer also uses fixed transforms for attached and fly-by cameras. SetRealMoveAnim's

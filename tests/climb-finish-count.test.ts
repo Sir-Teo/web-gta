@@ -50,3 +50,22 @@ test('a vault places CJ at the ledge without adding the snap to his speed',()=>{
     expect(sim.playerBody.linvel().z).toBeCloseTo(-1);
   }finally{sim.dispose();}
 });
+
+test.each(['hang','stand','pending finish'])('a stick drop during %s never completes the climb',moment=>{
+ const sim=new Simulation(),sounds:number[]=[];
+ sim.onPlayerMovementSound=level=>sounds.push(level);
+ sim.climbWorld={entities:()=>[],contact:()=>undefined,canClimb:()=>true};
+ const durations=Object.fromEntries(CLIMB_CLIPS.map(clip=>[clip,.4])) as Record<ClimbClip,number>;
+ const task=new NativeClimbTask({kind:'train'},{position:{x:0,y:.4,z:2.1},heading:0},CLIMB.GRAB,false,durations);
+ const step=(abortClimb=false)=>sim.step(1/60,{x:0,y:0,cameraYaw:0,sprint:false,jump:false,autoClimb:moment!=='hang',abortClimb});
+ try{
+  sim.respawn={x:0,y:0,z:0};sim.resetPlayer();Object.assign(sim,{climb:task});
+  const atMoment=()=>moment==='hang'?task.anim?.clip==='CLIMB_idle':moment==='stand'?task.anim?.clip==='CLIMB_Stand':
+   task.heightForAnim===CLIMB.FINISHED&&task.heightForPos===CLIMB.STANDUP;
+  for(let i=0;i<180&&!atMoment()&&sim.climbing;i++)step();
+  expect(atMoment()).toBe(true);
+  step(true);
+  expect(sim.climbing).toBe(false);expect(sim.player.verticalSpeed).toBeCloseTo(-2.5);
+  expect(sim.climbsFinished).toBe(0);expect(sounds).toEqual([]);
+ }finally{sim.dispose();}
+});

@@ -143,6 +143,21 @@ export class Input {
   stick?: { x: number; y: number; bikeLean?: boolean };
   /** The stick is a game controller's left stick (GamepadInput) rather than the touch screen's. */
   stickFromPad = false;
+  /** Android CPad::GetAbortClimb and GetAutoClimb (0x49f194, 0x49f0b8).
+   * Widget 167 reports 128 times stick displacement, Y down, including
+   * joystick mappings 30/31 (0x506cec). Its >32 release also covers the
+   * raw pad's >64 check. Only a touch updates the widget's angle. */
+  climbStick(autoClimb:boolean,disabled=false){
+    if(disabled||!this.stick)return;
+    const {x,y}=this.stick;
+    if(y< -32/128)return 'drop';
+    if(!autoClimb)return;
+    if(y>64/128)return 'pull';
+    if(this.stickFromPad||y<=32/128)return;
+    // CWidgetRegionMove::Update 0x506af8. The native angular interval excludes exact zero.
+    const f=Math.fround,angle=f(f(Math.atan2(-y,x))+f(Math.PI/2));
+    if(angle>0&&angle<f(.4)||angle<0&&f(angle+f(2*Math.PI))>f(2*Math.PI-.4))return 'pull';
+  }
   /** The car-gun stick (CPad::GetCarGunLeftRight / UpDown) from the touch screen's Hydraulics button, x right and y down
    * in -1..1; undefined while no finger drags it. */
   carGunStick?: { x: number; y: number };

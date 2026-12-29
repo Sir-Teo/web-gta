@@ -64,8 +64,8 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   cameraMode?:number;
   /** CPad::GetJump (held) and CPad::GetExitVehicle (held), read by CTaskSimpleClimb. `jump` is the press. */
   jumpHeld?: boolean; exitVehicle?: boolean;
-  /** The mobile ports' Auto Climb: the stick pushed forward past half climbs on as jumpHeld does (ClimbPad). */
-  autoClimb?: boolean;
+  /** Android stick controls for climbing. Dropping is independent of Auto Climb and vehicle entry. */
+  autoClimb?: boolean; abortClimb?: boolean;
   /** A jump or land task owns the ped: PlayerControlZelda does not run, so the move blend and heading hold. */
   holdMove?: boolean;
   /** The RUN and SPRINT associations' blends at the jump (CTaskSimpleJump::Launch), from the character's move anims. */
@@ -1228,7 +1228,7 @@ export class Simulation {
     const previousPosition = ped.position;
     task.updateAnim(dt);
     if (this.player.health <= 0) task.abort(ped);
-    const done = task.process(ped, { jump: !!controls.jumpHeld, jumpJustDown: controls.jump, exitVehicle: !!controls.exitVehicle, autoClimb: !!controls.autoClimb }, this.climbWorld!, timeStep, this.onPlayerPain) || task.finished;
+    const done = task.process(ped, { jump: !!controls.jumpHeld, jumpJustDown: controls.jump, exitVehicle: !!controls.exitVehicle, abortClimb: controls.abortClimb, autoClimb: !!controls.autoClimb }, this.climbWorld!, timeStep, this.onPlayerPain) || task.finished;
     // ProcessPed uses SetPosn on a new climb height. Only the separate move speed belongs in the kinematic step.
     if (ped.position !== previousPosition) {
       const { x, y, z } = ped.position;
@@ -1244,10 +1244,12 @@ export class Simulation {
     this.clearPlayerSweep();
     if (!done) return;
     this.climb = undefined;
-    if (task.heightForPos === CLIMB.FINISHED || task.heightForPos === CLIMB.FINISHED_V) this.onPlayerMovementSound?.(50, ped.position);
-    // CTaskSimpleClimb::StartAnim's CLIMB_FINISHED / FINISHED_V: IDLE at 1000 wipes the move anims (the renderer resets
-    // its own on this count), not an abort that drops back to the in-air task.
-    if (task.heightForAnim === CLIMB.FINISHED || task.heightForAnim === CLIMB.FINISHED_V) this.climbsFinished++;
+    // ProcessPed can still abort after queuing the finish clip (Android 0x67e270).
+    // Only a completed stand or vault resets locomotion and emits the landing sound.
+    if (task.heightForPos === CLIMB.FINISHED || task.heightForPos === CLIMB.FINISHED_V) {
+      this.onPlayerMovementSound?.(50, ped.position);
+      this.climbsFinished++;
+    }
     if (task.standing) { this.player.grounded = true; this.player.verticalSpeed = -0.4; this.jumpGlide = undefined; return; }
     this.player.verticalSpeed = ped.moveSpeed.z * 50;
     this.player.jumpMomentum = { x: ped.moveSpeed.x * 50, z: -ped.moveSpeed.y * 50 };

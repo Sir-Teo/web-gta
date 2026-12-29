@@ -3564,6 +3564,11 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
     and their root offsets match the hold offsets above.
   - `GetCameraTargetPos` moves the camera's follow point with the body
     during CLIMB_Pull, CLIMB_Stand and CLIMB_jump_B.
+  - Android's movement stick drops a grip past one quarter travel down
+    (0x49f194). Widget 167 also reads a connected controller (0x506cec).
+    Auto Climb accepts forward travel beyond half. A lighter touch beyond
+    one quarter up works if the stick is less than 0.4 radians to either
+    side of vertical, excluding exactly zero (0x49f0b8).
   - Android 2.11.311 reads player fat for climb reach unless swimming
     (0x67ffe0). The launch loses one row of holds above 400 and another
     above 800. In midair the first row is always out of reach. The playing
