@@ -516,7 +516,7 @@ export class TouchControls {
   // inward near a screen edge, so touching the corner is still neutral.
   // On a tablet with a keyboard, let mouse presses reach the same handlers
   // as the canvas. A finger still owns its drag, stick or pinch gesture.
-  const mouseSurface=()=>this.keyboard&&(this.mode==='foot'||this.mode==='scope');
+  const mouseSurface=()=>this.keyboard&&(this.mode==='foot'||this.mode==='scope'||this.mode==='aircraft');
   for(const surface of [look,stickZone])input.bindMouseSurface(surface,options.signal,mouseSurface);
   stickZone.addEventListener('pointerdown',e=>{if(this.stickPointer!==undefined||e.pointerType==='mouse'&&mouseSurface())return;e.preventDefault();capture(stickZone,e.pointerId);
    this.stickPointer=e.pointerId;this.stickOrigin={x:e.clientX,y:e.clientY};const r=stickZone.getBoundingClientRect();

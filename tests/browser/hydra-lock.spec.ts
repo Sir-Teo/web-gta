@@ -74,3 +74,51 @@ test('a Hydra fires once per press, resumes aiming while held and uses a red loc
  expect(locked.guided).toBe(0);
  expect(released).toMatchObject({marked:false,guided:1});
 });
+
+test.describe('Vertical Bird',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('keyboard and right mouse lock the Hydra onto the first anchored ship',async({page})=>{
+  test.setTimeout(90000);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+  await endStoryMission(page);
+  await stageGroveStreet(page);
+  await page.evaluate(async()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+   const jet=m.vehicles.create(520,{x:2510,y:-1680,z:140},0);
+   const plane=await m.vehicles.whenSettled(jet);
+   w.freezeVehiclePosition(jet,true);
+   w.warpPedIntoCar(1,jet);
+   // MANSIO2's anchored ship at mainv1.scm 2540545.
+   const x=-1178.2198486328125,y=2775.03955078125,z=40;
+   const ship=m.vehicles.create(454,{x,y,z},327.18328857421875);
+   const boat=await m.vehicles.whenSettled(ship);
+   w.setVehicleHealth(ship,500);
+   w.anchorBoat(ship,true);
+   w.freezeVehiclePositionAndDontLoadCollision(ship,true);
+   const pitch=-Math.atan2(18,60);
+   w.setCarCoordinatesNoOffset(jet,x-3.7,y-60,z+19);
+   plane.body.setRotation({x:Math.sin(pitch/2),y:0,z:0,w:Math.cos(pitch/2)},true);
+   g.hydraTarget=boat.body.handle;
+  });
+  const controls=page.locator('.touch-controls');
+  await expect(controls).toHaveAttribute('data-mode','aircraft');
+  await page.waitForFunction(()=>!(window as any).__game.state().terrainHold);
+  await page.keyboard.press('KeyW');
+  await expect(controls).toHaveClass(/keys/);
+  await page.mouse.move(422,195);
+  await page.mouse.down({button:'right'});
+  try{
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,lock=g.weapons().aircraftLock;
+    return lock?.locked&&lock.target===g.hydraTarget;
+   },undefined,{timeout:12000});
+   await page.keyboard.press('KeyB');
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game;
+    return g.weapons().projectiles.some((p:any)=>p.byPlayer&&p.target===g.hydraTarget&&p.weapon===36);
+   },undefined,{timeout:3000});
+  }finally{await page.mouse.up({button:'right'});}
+  await page.waitForFunction(()=>!(window as any).__game.weapons().aircraftLock);
+ });
+});
