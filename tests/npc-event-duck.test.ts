@@ -49,6 +49,19 @@ test('a route fades through a sequenced duck and turn but a replacement order st
  expect(guard.routeStop).toBeUndefined();
 });
 
+test('074F can detect a guard ducking for a passing shot until the response ends',()=>{
+ const {crowd,guard,at,shot}=encounter();
+ shot(undefined,true);
+ expect(guard.actor.player.crouched).toBe(true);
+ crowd.clearMissionEvents();
+ expect(crowd.isRespondingToEvent(guard,EVENT.shotFiredWhizzedBy)).toBe(true);
+ expect(crowd.isRespondingToEvent(guard,EVENT.shotFired)).toBe(false);
+ expect(crowd.isRespondingToEvent(guard,-1)).toBe(true);
+ const fade=guard.eventDuck!.untilMs+1;
+ at(fade);at(fade+250);
+ expect(crowd.isRespondingToEvent(guard,-1)).toBe(false);
+});
+
 test('the three-second hearing duck expires strictly after the deadline, then fades for 250 ms',()=>{
  const {crowd,guard,at,shot}=encounter(),standing=guard.order;
  shot();

@@ -2917,8 +2917,7 @@ export class ScmMission {
    setBlipEntryExit:(blip,x,y,radius)=>{
     this.runtime.game.radar.setEntryExit(blip>>>0,this.world.nearestEntryExit(x,y,radius)??null);
    },
-   // IS_CHAR_RESPONDING_TO_EVENT. The command's own dispatch is not reversed; what it reads is CPedIntelligence's
-   // event group, which for a browser ped is the one event it is answering and whether it still is.
+   // IS_CHAR_RESPONDING_TO_EVENT reads CEventHandlerHistory, separate from the highest priority event received.
    pedIsRespondingToEvent:(handle,event)=>this.world.scriptPedRespondingTo(this.livePed(handle),event),
    // CStreaming's own answer, which is a model the browser has built a car from.
    randomVehicleModelInMemory:()=>{

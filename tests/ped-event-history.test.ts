@@ -19,14 +19,26 @@ test('a three-second horn reaction suspends the fight and restores its original 
  const {crowd,ped,shot}=encounter();
  crowd.stepGetRunOver(ped,.1);
  expect(ped.event).toMatchObject({type:EVENT.potentialGetRunOver,stored:shot});
+ expect(crowd.isRespondingToEvent(ped,EVENT.shotFired)).toBe(true);
+ expect(crowd.isRespondingToEvent(ped,-1)).toBe(true);
+ expect(crowd.isRespondingToEvent(ped,EVENT.potentialGetRunOver)).toBe(false);
  expect(crowd.takesPriority(ped,EVENT.gunAimedAt)).toBe(false);
  crowd.stepGetRunOver(ped,2.1);
  expect(crowd.currentResponse(ped).type).toBe(EVENT.potentialGetRunOver);
  crowd.stepGetRunOver(ped,1);
  expect(crowd.takesPriority(ped,EVENT.gunAimedAt)).toBe(true);
  expect(ped.event).toBe(shot);
+ expect(crowd.isRespondingToEvent(ped,EVENT.shotFired)).toBe(true);
  expect(crowd.takesPriority(ped,EVENT.shotFired,shot.source)).toBe(false);
  expect(crowd.takesPriority(ped,EVENT.shotFired)).toBe(true);
+});
+test('074F ignores a temporary horn reaction with no stored event',()=>{
+ const {crowd,ped}=encounter();
+ ped.retaliate=0;
+ crowd.stepGetRunOver(ped,.1);
+ expect(ped.event.type).toBe(EVENT.potentialGetRunOver);
+ expect(crowd.isRespondingToEvent(ped,EVENT.potentialGetRunOver)).toBe(false);
+ expect(crowd.isRespondingToEvent(ped,-1)).toBe(false);
 });
 test('an expired fight cannot resume, and a response that replaces both slots stays active',()=>{
  const {crowd,ped}=encounter();

@@ -1400,6 +1400,15 @@ export class WorldPedestrians {
  }
  private answering(p:Pedestrian){return !!p.evade||!!p.carReact||this.persistentResponse(p);}
  private persistentResponse(p:Pedestrian){return !!p.partyCover||p.retaliate>0||p.flee>0||!!p.gunReact||!!p.duckTimer||!!p.gunAimPose||!!p.turnToFace||!!p.investigate||!!p.disturbance;}
+ /** Android 074F (0x439fa8 → 0x4f1984) checks the non-temporary and
+  * stored history slots. A dodge hides the ongoing response from the
+  * current task, but scripts can still query it. -1 matches any type. */
+ isRespondingToEvent(p:Pedestrian,type:number){
+  const event=p.event;
+  if(!event)return false;
+  const response=event.type===EVENT.potentialGetRunOver?event.stored:this.persistentResponse(p)?event:undefined;
+  return !!response&&(type===-1||response.type===type);
+ }
  /** CEventHandlerHistory::TickStoredEvent restores the previous source after
   * the temporary task ends. The native store timer does not expire it. */
  private currentResponse(p:Pedestrian){

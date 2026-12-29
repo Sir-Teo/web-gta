@@ -13158,11 +13158,9 @@ async function boot() {
                  },
                  nearestEntryExit:(x,y,radius)=>entryExits?.findNearest(x,y,radius)?.index,
                  entryExitRadarPosition:(index,point)=>entryExits?.radarPosition(index,point)??point,
-                 // The one event a browser ped answers, and whether it is still answering it.
                  scriptPedRespondingTo:(ped,event)=>{
                   const p=onFoot(ped);
-                  if(!p||p.event?.type!==event)return false;
-                  return p.retaliate>0||p.flee>0||!!p.gunReact;
+                  return !!p&&!!pedestrians?.isRespondingToEvent(p,event);
                  },
                  randomVehicleInMemory:()=>{
                   const model=fleet?.civilianModelInMemory();
