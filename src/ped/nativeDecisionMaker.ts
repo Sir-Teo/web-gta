@@ -13,7 +13,7 @@
 
 /** eEventType values of the events the decision makers answer (data/decision/PedEvent.txt). */
 export const EVENT={objectCollision:5,draggedOutCar:7,knockOffBike:8,damage:9,deadPed:11,potentialGetRunOver:12,potentialWalkIntoPed:13,shotFired:15,
- pedEnteredMyVehicle:17,chatPartner:19,sexyPed:20,sexyVehicle:21,pedToChase:25,pedToFlee:26,attractor:27,vehicleThreat:30,gunAimedAt:31,vehicleDied:35,
+ pedEnteredMyVehicle:17,chatPartner:19,sexyPed:20,sexyVehicle:21,pedToChase:25,pedToFlee:26,attractor:27,vehicleThreat:30,gunAimedAt:31,inAir:33,vehicleDied:35,
  acquaintancePedHate:36,acquaintancePedDislike:37,acquaintancePedLike:38,acquaintancePedRespect:39,vehicleDamageWeapon:41,gotKnockedOverByCar:43,
  potentialWalkIntoObject:44,carUpsideDown:45,potentialWalkIntoFire:46,scriptedAttractor:48,shotFiredWhizzedBy:49,lowAngerAtPlayer:50,highAngerAtPlayer:51,
  leaderEnteredCarAsDriver:54,leaderExitedCarAsDriver:55,potentialWalkIntoVehicle:56,onFire:58,fireNearby:59,
@@ -21,7 +21,7 @@ export const EVENT={objectCollision:5,draggedOutCar:7,knockOffBike:8,damage:9,de
 /** CEvent::GetEventPriority of those events (Events/*.h). */
 export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.objectCollision]:57,[EVENT.knockOffBike]:70,[EVENT.onFire]:66,[EVENT.fireNearby]:17,[EVENT.damage]:65,[EVENT.shotFiredWhizzedBy]:36,
  [EVENT.draggedOutCar]:40,[EVENT.pedEnteredMyVehicle]:39,[EVENT.chatPartner]:5,[EVENT.sexyPed]:4,[EVENT.sexyVehicle]:3,[EVENT.pedToFlee]:2,[EVENT.pedToChase]:1,[EVENT.potentialWalkIntoPed]:28,
- [EVENT.potentialGetRunOver]:51,[EVENT.gunAimedAt]:50,[EVENT.shotFired]:35,
+ [EVENT.potentialGetRunOver]:51,[EVENT.gunAimedAt]:50,[EVENT.inAir]:61,[EVENT.shotFired]:35,
  [EVENT.acquaintancePedHate]:26,[EVENT.acquaintancePedDislike]:24,[EVENT.acquaintancePedRespect]:23,[EVENT.acquaintancePedLike]:22,
  [EVENT.soundQuiet]:8,[EVENT.seenPanickedPed]:13,[EVENT.danger]:20,[EVENT.deadPed]:15,[EVENT.carUpsideDown]:18,[EVENT.vehicleOnFire]:54,[EVENT.vehicleDied]:72,
  [EVENT.vehicleDamageCollision]:49,[EVENT.vehicleDamageWeapon]:49};

@@ -31,6 +31,7 @@ import { CLIMB, NativeClimbTask, initialClimbHeight, testForClimb, type ClimbCli
 const SPAWN = {x:0,y:0,z:0};
 const CAMERA_SHAPE_ROTATION = { x: 0, y: 0, z: 0, w: 1 };
 const CAMERA_SHAPE = new RAPIER.Ball(0.2);
+const FOOT_SUPPORT = new RAPIER.Ball(.15);
 
 /** Native on-foot locomotion speeds (m/s) from ped.ifp root motion in the
  * verified content depot. WALK_player 1.556, RUN_player 5.706,
@@ -664,11 +665,21 @@ export class Simulation {
   playerInAir = false;
   /** CTaskComplexJump's flight (m_bUsingJumpGlide): the airborne pose is JUMP_glide; a drop's is FALL_glide. */
   get jumpLaunched() { return !!this.jumpGlide; }
-  /** CPed::CheckIfInTheAir's probe: ground within 1.54 below the origin, 0.54 below the feet. */
+  /** CPedGeometryAnalyser::IsInAir (Android 0x59d26c–0x59d318).
+   * The vertical line excludes peds. A nearby building can still support
+   * the feet when the line narrowly misses the edge. */
+  groundNearPed(feet:Vec3, collider:RAPIER.Collider, body:RAPIER.RigidBody, allowed?:(c:RAPIER.Collider)=>boolean) {
+    const filter=(c:RAPIER.Collider)=>c.solverGroups()!==PED_SOLVER_GROUPS&&(!allowed||allowed(c));
+    const ray=new RAPIER.Ray({x:feet.x,y:feet.y+1,z:feet.z},{x:0,y:-1,z:0});
+    if(this.world.castRay(ray,1.5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,collider,body,filter))return true;
+    return this.world.intersectionWithShape(feet,{x:0,y:0,z:0,w:1},FOOT_SUPPORT,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS|RAPIER.QueryFilterFlags.ONLY_FIXED,undefined,collider,body,
+      c=>filter(c)&&!this.isObjectCollider?.(c.handle,true))!==null;
+  }
   private groundNearBelow() {
     const p = this.playerBody.translation();
     const filter = this.playerPairs.size ? (c:RAPIER.Collider)=>!this.excludesPlayerCollider(c) : undefined;
-    return !!this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y - this.playerCenterHeight + 1, z: p.z }, { x: 0, y: -1, z: 0 }), 1.54, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.playerCollider, this.playerBody, filter);
+    return this.groundNearPed({x:p.x,y:p.y-this.playerCenterHeight,z:p.z},this.playerCollider,this.playerBody,filter);
   }
   /** A ride ending off the ground: set out beside the vehicle he stands, bailed out above nothing he is in the air
    * from the first step, so the clip chosen for that step does not take the speed the exit handed him. */
@@ -1124,9 +1135,7 @@ export class Simulation {
       { const hurt = landingDamage(this.player.verticalSpeed, { across: this.player.speed, soft: this.landingSoft?.(), fallFall: this.fall.falling }); if (hurt > 0) this.damagePlayer(hurt, true, { weapon: 54 }, {}); }
     }
     if (this.player.grounded) this.fall = { minVz: 0, falling: false };
-    // bIsInTheAir: a jump's launch puts him in the air at once; walking off an edge only when there is no ground within
-    // 1.54 below his origin, 0.54 below his feet (CPed::CheckIfInTheAir, reVC Ped.cpp; SA's
-    // CPedGeometryAnalyser::IsInAir behind CEventInAir is not reversed). A curb is stepped down, not fallen from.
+    // Jump launches immediately. A passive drop waits for the support probe to clear the ledge.
     if (this.player.grounded) this.playerInAir = false;
     else if (launched) this.playerInAir = true;
     else if (!this.playerInAir) this.playerInAir = !this.groundNearBelow();

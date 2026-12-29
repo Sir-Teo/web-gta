@@ -4,7 +4,7 @@ import {Simulation} from '../src/simulation/Simulation';
 
 beforeAll(async()=>{await RAPIER.init();});
 
-// CPed::CheckIfInTheAir: off the ground, the ped is in the air only with no ground within 1.54 below its origin (0.54
+// Android CPedGeometryAnalyser::IsInAir checks for ground within 1.5 below the origin (0.5
 // below the feet). A curb's drop is stepped down; a ledge is fallen from.
 test('a curb drop is not in the air, a ledge drop is',()=>{
   const at=(drop:number)=>{
@@ -33,6 +33,8 @@ test('a ride ending above nothing is in the air at once',()=>{
     }finally{sim.dispose();}
   };
   expect(at(.1)).toBe(false);
+  expect(at(.48)).toBe(false);
+  expect(at(.53)).toBe(true);
   expect(at(40)).toBe(true);
 });
 
@@ -57,4 +59,18 @@ test('terrain enters the query broad phase without advancing a falling body',()=
   }finally{
     sim.dispose();
   }
+});
+
+test('a building beside the feet still supports the ped when the centreline misses',()=>{
+ const sim=new Simulation();
+ try{
+  const curb=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,1).setTranslation(-1,-.5,0));
+  sim.world.step();
+  const supported=(x:number)=>sim.groundNearPed({x,y:.02,z:0},sim.playerCollider,sim.playerBody);
+  expect(supported(.1)).toBe(true);
+  expect(supported(.17)).toBe(false);
+  sim.isObjectCollider=handle=>handle===curb.handle;
+  expect(supported(.1)).toBe(false);
+  expect(supported(-.1)).toBe(true);
+ }finally{sim.dispose();}
 });

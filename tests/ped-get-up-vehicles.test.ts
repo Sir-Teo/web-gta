@@ -845,3 +845,27 @@ test('an immediate clear stops the dragged-out pose of a pinned driver',async()=
  expect(ped.view.reactionName).toBeUndefined();
  expect(stood).not.toHaveBeenCalled();
 });
+
+test.each([.31,.48,.53,4])('a %f m passive drop only enters the air beyond the support line',async height=>{
+ const {sim,crowd,ped,tick,uncover}=await setup(492,.2,'standing');
+ uncover();
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(8,.5,8).setTranslation(1.5,-.5,2));
+ sim.world.step();
+ ped.frozen=false;
+ crowd.placeScriptedPed(ped,{x:0,y:height,z:0});
+ crowd.noteEvent(ped,15);
+ tick();
+ const fall=height>.5;
+ expect(crowd.isPedInAir(ped)).toBe(fall);
+ expect(ped.highestEvent).toEqual(fall?{type:33,priority:61}:{type:15,priority:35});
+ crowd.clearMissionEvents();
+ let landed=false;
+ for(let i=0;i<50;i++){
+  tick();
+  expect(ped.highestEvent?.type).not.toBe(33);
+  if(ped.landing!==undefined)landed=true;
+ }
+ expect(landed).toBe(fall);
+ expect(crowd.isPedInAir(ped)).toBe(false);
+ expect(ped.actor.player.position.y).toBeCloseTo(0,1);
+});

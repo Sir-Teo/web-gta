@@ -7301,10 +7301,7 @@ export class WorldPedestrians {
  /** A passenger climbs out at a door point and rejoins the street. */
  private jumpGroundNear(p:Pedestrian){
   const at=p.actor.player.position,ride=p.jumpVehicle;
-  return !!this.sim.world.castRay(
-   new RAPIER.Ray({...at,y:at.y+PED_ORIGIN_HEIGHT},{x:0,y:-1,z:0}),1.54,true,
-   RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,p.collider,p.body,
-   c=>c.solverGroups()!==PED_SOLVER_GROUPS&&(!ride||c.parent()!==ride.body));
+  return this.sim.groundNearPed(at,p.collider,p.body,ride?c=>c.parent()?.handle!==ride.body.handle:undefined);
  }
  /** 0818 accepts a knocked-off rider in SimpleFall immediately. Voluntary
   * JumpOut uses the ordinary InAir event, even with upward suspension travel. */
@@ -11802,8 +11799,10 @@ export class WorldPedestrians {
     // A scripted landing can replace FALL_FALL during descent. Once its pose
     // takes over, only the actual impact speed can still cause fall damage.
     if(p.air&&scriptPose&&p.view.reactionName===scriptPose.clip)p.air.clip=undefined;
-    if(!p.air&&!grounded&&movement.y<-4.5*dt){
-     // Off the ground with the 5 m/s pull fully spent: the ped is in the air (bIsInTheAir) from this frame's gravity.
+    if(!p.air&&!grounded&&movement.y<-4.5*dt&&!this.jumpGroundNear(p)){
+     // A step down still within reach of the standing line never starts
+     // InAirAndLand. Only the first unsupported frame posts event 33.
+     if(p.collider.isEnabled()&&!swim&&!p.view.inVehiclePose&&p.order?.kind!=='abseil')this.noteEvent(p,EVENT.inAir);
      const vz=-NATIVE_JUMP_GRAVITY*dt;p.air={vz,minVz:vz,seconds:0};
     }else if(p.air&&grounded&&p.air.vz<=0){
      // CTaskComplexInAirAndLand: FALL_fall lands as a collapse (or a knockdown past 0.4 units a frame), a glide as
