@@ -484,6 +484,36 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    });
    break;
   }
+  case 73:{ // ZERO2, Android +685, +2996 and +7327.
+   literal('SET_LVAR_FLOAT',[685],1,169);
+   literal('SET_VAR_INT',[695],1,169);
+   // After giving a courier vehicle its proofs, Android +1614 lets it
+   // settle before mounting the driver. Check again before assigning the wander.
+   rules.set(1565,(t,i)=>{
+    if(i.name!=='SET_CAR_PROOFS')return;
+    SCM_GAME_COMMANDS.get(i.opcode)!(t,i.parameters,i,0);
+    i.name='WAIT';i.opcode=1;i.parameters=[{type:5,value:500}];
+   });
+   for(const [at,index] of [[1584,0],[1728,1]])rules.set(at,(t,i)=>{
+    if(i.name!==(index?'TASK_CAR_DRIVE_WANDER':'CREATE_RANDOM_CHAR_AS_DRIVER'))return;
+    const car=t.readInt(i.parameters[index]);
+    if(!world(t,i,'vehicleExists')(car)||world(t,i,'vehicleIsDeadForScript')(car))i.opcode=0;
+   });
+   // Above speed 1, movement costs ten fuel units each script tick,
+   // independently of the timed throttle drain. Reuse the web percentage
+   // calculation even when the plane is just gliding.
+   for(const [at,recount] of [[2938,2955],[7211,7228]])rules.set(at,(t,i)=>{
+    if(i.name!=='GOTO_IF_FALSE')return;
+    // On the return journey +7193 has already sampled the plane.
+    if(at===2938)t.locals.setFloat32(62*4,world(t,i,'vehicleSpeed')(t.readInt({type:3,value:34})),true);
+    if(!(t.locals.getFloat32(62*4,true)>1))return;
+    t.locals.setFloat32(59*4,t.locals.getFloat32(59*4,true)-10,true);
+    if(!t.condition){t.condition=true;i.end=t.base+recount;}
+   });
+   // Mobile drops the desktop rudder message but keeps the next help timer.
+   rules.set(3134,(_,i)=>{if(i.name==='PRINT_HELP')i.opcode=0;});
+   break;
+  }
   case 79:before(4178,'SET_CAR_HEADING','SET_CAR_HEALTH',125,2000);break;
   case 83:
    // DESERT5 uses one local for both the visible rings and the three

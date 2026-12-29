@@ -1161,3 +1161,47 @@ test('ZERO1 checks Skip after the closing dialogue waits and clears only the two
   clearMissionAudio.mockClear();
  }
 });
+
+test.each([false,true])('ZERO2 charges a separate moving-plane fuel cost only on touch (%s)',touch=>{
+ for(const leg of [2928,7193])for(const speed of [1,1.25])for(const throttle of [false,true]){
+  const vehicleSpeed=vi.fn(()=>speed);
+  const {t,runtime}=fixture(73,{vehicleSpeed},touch);
+  const stop=(at:number)=>runtime.scriptSpace.set([1,0,4,0],t.base+at);
+  const counter=()=>t.readInt({type:2,value:29692});
+  stop(702);t.ip=t.base+685;t.run(10);
+  expect(counter()).toBe(touch?169:100);
+  t.writeInt({type:3,value:34},51);
+  t.locals.setFloat32(59*4,900,true);t.locals.setFloat32(60*4,1000,true);
+  runtime.game.pads.pads[0].cross=throttle?255:0;
+  stop(leg===2928?2989:7262);
+  t.ip=t.base+leg;t.run(20,30,1);
+  const drained=(touch&&speed>1?10:0)+(throttle?20:0);
+  expect(t.locals.getFloat32(59*4,true)).toBe(900-drained);
+  expect(counter()).toBe(drained?(900-drained)/10:touch?169:100);
+  expect(vehicleSpeed).toHaveBeenCalledTimes(touch||leg===7193?1:0);
+ }
+});
+
+test('ZERO2 gives each courier vehicle half a second to settle and checks it twice on touch',()=>{
+ const setVehicleProofs=vi.fn(),createRandomCharInCar=vi.fn(()=>51);
+ let dead=false;
+ const {t,runtime,give}=fixture(73,{setVehicleProofs,createRandomCharInCar,vehicleExists:h=>h===84,vehicleIsDeadForScript:()=>dead},true);
+ const stop=(at:number)=>runtime.scriptSpace.set([1,0,4,0],t.base+at);
+ t.writeInt({type:3,value:129},2);t.writeInt({type:3,value:48},84);
+ stop(1600);stop(1751);
+ t.ip=t.base+1565;t.run(100);
+ expect(setVehicleProofs).toHaveBeenCalledWith(84,{bullet:false,fire:true,explosion:true,collision:false,melee:false});
+ expect(t.ip-t.base).toBe(1584);
+ t.run(599);expect(createRandomCharInCar).not.toHaveBeenCalled();
+ dead=true;t.run(600);expect(createRandomCharInCar).not.toHaveBeenCalled();
+ dead=false;t.ip=t.base+1584;t.run(601);
+ expect(createRandomCharInCar).toHaveBeenCalledWith(84,'driver');
+ dead=true;t.ip=t.base+1728;t.run(602);expect(give).not.toHaveBeenCalled();
+ dead=false;t.ip=t.base+1728;t.run(603);expect(give).toHaveBeenCalledOnce();
+});
+
+test.each([false,true])('ZERO2 skips the desktop-only rudder message on touch (%s)',touch=>{
+ const {run,runtime}=fixture(73,{},touch);
+ run(3134);
+ expect(runtime.game.help.message).toBe(touch?'':'ZER2_2');
+});
