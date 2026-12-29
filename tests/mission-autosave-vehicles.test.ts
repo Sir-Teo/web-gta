@@ -73,6 +73,41 @@ test('the player vehicle restores its stereo flag without importing garage-only 
  expect(mods).toEqual([[row.handle,1086]]);
 });
 
+test('campaign vehicles keep partial proofs and explicit cleared Rhino defaults across save and resave',async()=>{
+ const cleared={bullet:false,fire:false,explosion:false,collision:false,melee:false};
+ const custom={...cleared,fire:true,collision:true};
+ const a=fixture(async model=>({modelId:model,proofs:{...custom}}));
+ a.runtime.world!.vehicleHasDriver=()=>false;
+ a.runtime.world!.vehiclePassengerCount=()=>0;
+ const parked=a.pool.create(596,position),patrol=await a.pool.whenSettled(parked) as {proofs:typeof custom};
+ const tank={modelId:432,proofs:{...cleared}};
+ const saved=captureVehicles(a.runtime,a.pool,{entity:tank});
+ patrol.proofs.fire=false;tank.proofs.explosion=true;
+ expect(saved.rows.map(row=>row.proofs)).toEqual([custom,cleared]);
+ const b=fixture(async model=>({modelId:model,proofs:{...cleared,bullet:true,explosion:true}}));
+ b.runtime.world!.vehicleHasDriver=()=>false;
+ b.runtime.world!.vehiclePassengerCount=()=>0;
+ b.runtime.world!.setVehicleProofs=(id,proofs)=>{(b.pool.entity(id) as {proofs:typeof custom}).proofs=proofs;};
+ prepareVehicles(b.runtime,b.pool,JSON.parse(JSON.stringify(saved)),true)();
+ await Promise.all(saved.rows.map(r=>b.pool.whenSettled(r.handle)));
+ const again=captureVehicles(b.runtime,b.pool,{entity:b.pool.entity(saved.driver!)});
+ expect(again.rows.map(row=>row.proofs)).toEqual([custom,cleared]);
+});
+
+test('campaign proofs reject malformed flags and leave older saves at constructor defaults',async()=>{
+ const a=fixture(),saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:432}});
+ const row=saved.rows[0];
+ expect(row).not.toHaveProperty('proofs');
+ for(const proofs of [null,false,{},[],{bullet:true,fire:false,explosion:false,collision:0,melee:false}]){
+  const bad={...saved,rows:[{...row,proofs}]} as unknown as typeof saved;
+  expect(()=>prepareVehicles(a.runtime,a.pool,bad,true)).toThrow('Invalid campaign vehicle table');
+ }
+ const set=vi.fn();a.runtime.world!.setVehicleProofs=set;
+ prepareVehicles(a.runtime,a.pool,saved,true)();
+ await a.pool.whenSettled(row.handle);
+ expect(set).not.toHaveBeenCalled();
+});
+
 test('timing out a saved driver revokes creation before a late model can clear space around CJ',async()=>{
  const a=fixture();
  const saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:492},slot:18});

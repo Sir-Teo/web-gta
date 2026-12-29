@@ -3,6 +3,7 @@ import {quaternionFromRows} from '../engine/ScmObjects';
 import type {ScmRuntime} from '../engine/ScmRuntime';
 import {reorthogonaliseVehicleBasis} from './nativeVehicleQuaternion';
 import {PLAYER_VEHICLE_HANDLE,type SavedTrainPlacement,type ScmVehiclePool,type ScriptVehiclePlacement} from './ScmVehiclePool';
+import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
 import type {NativeCarDamage} from './nativeCarDamage';
 import {VEHICLE_SLOT_CAPACITY} from './nativeVehicleSlots';
 import type {NativeTrainCarriage} from './nativeTrain';
@@ -25,6 +26,7 @@ interface SavedVehicle {
  upgradedStereo?:true;
  freebies?:boolean;
  pendingClub?:true;
+ proofs?:PhysicalProofs;
  damage?:SavedDamage;
  train?:SavedTrainPlacement;
 }
@@ -101,7 +103,7 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    if(prior)rows.push({...prior});
    continue;
   }
-  const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
+  const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;proofs?:PhysicalProofs;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
    freebies?:boolean;freebieModelRequested?:boolean;train?:boolean;occupied?:boolean;carriage?:NativeTrainCarriage;colourIndices?:readonly number[]}|undefined;
   if(!entity)continue;
   const model=entity.modelId??(synthetic?undefined:pool.modelOf(handle));
@@ -123,6 +125,9 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   const paint=train&&entity.colourIndices;
   const colours=paint?{primary:paint[0],secondary:paint[1],tertiary:paint[2],quaternary:paint[3]}:w.vehicleColours(read);
   rows.push({handle,model,...(slot!==undefined?{slot}:{}),...(damage?{damage}:{}),...(train?{train}:{}),position,heading,
+   // Android CVehicle::Save 0x565e88 copies physicalFlags into the save at +0x70.
+   // Even an all-false SET_CAR_PROOFS must survive a new Rhino's constructor.
+   ...(entity.proofs?{proofs:{...entity.proofs}}:{}),
    // CVehicle::Save (0x565e68) keeps vehicleFlags, including bUpgradedStereo.
    // The fitted parts, remap and nitro in a garage's CStoredCar are separate.
    ...(entity.upgradedStereo?{upgradedStereo:true as const}:{}),
@@ -177,6 +182,8 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   check(row.upgradedStereo===undefined||row.upgradedStereo===true);
   check(row.freebies===undefined||(!row.train&&typeof row.freebies==='boolean'));
   check(row.pendingClub===undefined||(row.pendingClub===true&&model===FREEBIE_MODEL.caddy&&row.freebies!==undefined));
+  const flags=row.proofs;
+  if(flags!==undefined)check(flags&&[flags.bullet,flags.fire,flags.explosion,flags.collision,flags.melee].every(v=>typeof v==='boolean'));
   const d=row.damage;
   if(d!==undefined)check(d&&typeof d.visible==='boolean'&&states(d.doors,6,4)&&states(d.panels,7,3)&&states(d.wheels,4,2)
    &&Array.isArray(d.lights)&&d.lights.length===4&&Array.from(d.lights).every(v=>typeof v==='boolean'));
@@ -203,6 +210,9 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    pool.apply(handle,entity=>{
     pending.delete(handle);
     const w=runtime.world;
+    // CVehicleSaveStructure::Extract 0x56458c restores the flags in full.
+    // A legacy save without this field keeps the model's initial protections.
+    if(row.proofs)w?.setVehicleProofs?.(handle,{...row.proofs});
     if(row.train){w?.setVehicleHealth?.(handle,health);return;}
     // Extract restores vehicleFlags (+0x568) before LoadVehiclePool
     // seats CJ. Older driver saves already include entry rewards in
