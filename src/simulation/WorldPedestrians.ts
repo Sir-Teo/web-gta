@@ -1500,7 +1500,10 @@ export class WorldPedestrians {
   return true;
  }
  private answering(p:Pedestrian){return !!p.evade||!!p.carReact||this.persistentResponse(p);}
- private persistentResponse(p:Pedestrian){return !!p.partyCover||p.retaliate>0||p.flee>0||!!p.gunReact||!!p.duckTimer||!!p.gunAimPose||!!p.turnToFace||!!p.investigate||!!p.disturbance;}
+ private persistentResponse(p:Pedestrian){
+  if(p.event?.type===EVENT.onFire)return p.health>0&&p.onFire>0;
+  return !!p.partyCover||p.retaliate>0||p.flee>0||!!p.gunReact||!!p.duckTimer||!!p.gunAimPose||!!p.turnToFace||!!p.investigate||!!p.disturbance;
+ }
  /** Android 074F (0x439fa8 → 0x4f1984) checks the non-temporary and
   * stored history slots. A dodge hides the ongoing response from the
   * current task, but scripts can still query it. -1 matches any type. */
@@ -2123,11 +2126,11 @@ export class WorldPedestrians {
     const byPlayer=!hit?.noSource&&hit?.byPlayer!==false;
     if(!byPlayer&&!npcDamageReaches(p,{},hit?.weapon??(kind==='explosion'?WEAPON.explosion:WEAPON.pistol),kind==='bullet',piece))return false;
     if(kind==='bullet'&&bulletProofVestStops(p,hit?.weapon,piece))return false;
-    this.noteEvent(p,EVENT.damage);
     const source:Pedestrian['lastDamagedBy']=byPlayer
      ?{player:true,playerHitMs:(hit?.creator??'ped')==='ped'?this.lightClock?.():undefined}
      :!hit?.noSource&&hit?.sourcePed?{ped:hit.sourcePed}:undefined;
     if(kind==='fire')return this.burn(p,damage,byPlayer,source);
+    this.noteEvent(p,EVENT.damage);
     const wasRecruit=playerGroupMember(this,p);
     // FightHitPed reads the attacker's move damage even when the victim's pose is low (iOS 0x1003ab434).
     // CPedDamageResponseCalculator::ComputeWillKillPed: the mega punch cheat makes fists, knuckles and the parachute
@@ -8252,6 +8255,12 @@ export class WorldPedestrians {
    * The current fire alone determines kill credit, regardless of the previous damage source. */
   private burn(p:Pedestrian,damage:number,byPlayer:boolean,starter?:Pedestrian['lastDamagedBy']){
    this.abortCPR(p);
+   // CEventScanner adds OnFire on ignition (Android 0x5b09fc). The active task
+   // rejects another such event at 0x4ec2e4 while its damage ticks continue.
+   if(!(p.onFire>0)){
+    this.noteEvent(p,EVENT.onFire);
+    if(this.takesPriority(p,EVENT.onFire))this.replaceResponse(p,{type:EVENT.onFire});
+   }
    p.health=healthAfter(p.health,damage);p.onFire=.25;
    if(p.order?.kind==='abseil')this.interruptAbseil(p);
    recordPedDamage(p,WEAPON.flamethrower,damage,starter);

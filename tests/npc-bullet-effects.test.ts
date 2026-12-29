@@ -229,6 +229,8 @@ test('a Molotov fire carries the thrower to CJ and a bystander until the source 
   w.tick(1/30);
   expect(w.fires.fireOn('player')).toBeDefined();
   expect(w.fires.fireOn(f.collider.handle)).toBeDefined();
+  expect(ped.highestEvent?.type).toBe(58);
+  expect(crowd.isRespondingToEvent(ped,58)).toBe(true);
   expect(sim.lastWeaponDamage).toBe(37);
   expect(ped.lastWeaponDamage).toBe(37);
   expect(sim.lastDamageSource?.ped).toBe(source);
@@ -326,5 +328,31 @@ test.each(['drive-by','anonymous'] as const)('an accepted %s round outranks a he
   ped.health=0;
   fire();
   expect(ped.highestEvent).toBeUndefined();
+ }finally{f.dispose();}
+});
+
+test('a pedestrian reports ignition once and responds until the fire task ends',()=>{
+ const f=fixture();try{
+  const {crowd,ped,collider,direction}=f;
+  Object.assign(ped,{mission:true,proofs:{fire:true}});
+  const burn=()=>crowd.damageCollider(collider.handle,2,direction,'fire',{weapon:37,byPlayer:true});
+  expect(burn()).toBe(false);
+  expect(ped.highestEvent).toBeUndefined();
+  ped.proofs.fire=false;
+  crowd.noteEvent(ped,9);
+  burn();
+  expect(ped.highestEvent).toEqual({type:58,priority:66});
+  expect(crowd.isRespondingToEvent(ped,58)).toBe(true);
+  expect(crowd.isRespondingToEvent(ped,9)).toBe(false);
+  crowd.clearMissionEvents();
+  burn();
+  expect(ped.health).toBe(96);
+  expect(ped.lastWeaponDamage).toBe(37);
+  expect(ped.highestEvent).toBeUndefined();
+  expect(crowd.isRespondingToEvent(ped,58)).toBe(true);
+  ped.onFire=0;ped.flee=.5;
+  expect(crowd.isRespondingToEvent(ped,58)).toBe(false);
+  burn();
+  expect(ped.highestEvent?.type).toBe(58);
  }finally{f.dispose();}
 });
