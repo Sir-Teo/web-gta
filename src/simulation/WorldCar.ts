@@ -89,7 +89,7 @@ import {carWindscreenFrame,findGlassTriangles,shotCrossesWindscreen} from './nat
 import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor';
 import {NativeBouncingPanel} from './nativeBouncingPanel';
 import {FLYING,FlyingComponents} from './flyingComponents';
-import {applyNativeBuoyancy,nativeBuoyancySplashEdges,nativeSplashParticles,type NativeBuoyancyBody,type NativeVec} from './nativeBuoyancy';
+import {saveVehicleWater,restoreVehicleWater,type SavedVehicleWater,applyNativeBuoyancy,nativeBuoyancySplashEdges,nativeSplashParticles,type NativeBuoyancyBody,type NativeVec} from './nativeBuoyancy';
 import {nativeDoorAnimRatio,type DoorAnimKind,type VehicleAnimGroupData} from '../assets/vehicleAnimGroups';
 import {BOMB,activateBomb,bombDriverEntered,carBombEvents,stepBombTimer} from '../vehicle/nativeCarBomb';
 export interface TrafficControls {throttle:number;brake:number;steering:number;handbrake:boolean;
@@ -1613,6 +1613,10 @@ export class WorldCar extends DrivableVehicle {
    if(!(this.gasPedal===0||this.wrecked)||Math.abs(v.x)>=still||Math.abs(v.y)>=still||Math.abs(v.z)>=still)return;
    if(this.damageIntensity>0||this.inWater||!this.wheelTouchedGround||this.modelId===MODEL_VORTEX)return;
    const w=this.car.body.angvel();this.car.body.setLinvel({x:0,y:0,z:0},true);this.car.body.setAngvel({x:w.x,y:0,z:w.z},true);
+  }
+  saveWater(){return saveVehicleWater(this.water,this.assets.handling.buoyancy,this.heavy);}
+  restoreWater(saved:SavedVehicleWater){
+   this.inWater=restoreVehicleWater(this.water,saved,this.assets.handling.buoyancy,this.mass,this.heavy);
   }
   /** CAutomobile::ProcessBuoyancy for cars over WATER.DAT surfaces. A car falls at native gravity (ApplyGravity's 0.008
    * a step, NativeVehicleForces), so the buoyancy is native too: scaled for 9.81 it held a car at half its lift and

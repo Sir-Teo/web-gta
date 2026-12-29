@@ -23,6 +23,25 @@ export interface NativeBuoyancyBody {
 }
 const MODEL_LEVIATHAN=417,MODEL_SKIMMER=460,MODEL_SEASPARROW=447,MODEL_VORTEX=539;
 const f=Math.fround;
+export interface SavedVehicleWater {touching:boolean;scale:number}
+interface VehicleWater {touching:boolean;buoyancy:number}
+
+/** Save the per-body +0xc4 constant and physicalFlags bit 27. An ordinary
+ * dry chassis needs no row. A heavy chassis reverts to stock buoyancy on
+ * its first dry frame (0x6a6e38), even while its extra mass persists. */
+export function saveVehicleWater(water:VehicleWater,base:number,heavy:boolean):SavedVehicleWater|undefined{
+ if(!water.touching&&(!heavy||water.buoyancy===2*base))return;
+ return {touching:water.touching,scale:water.buoyancy/base};
+}
+export function restoreVehicleWater(water:VehicleWater,saved:SavedVehicleWater,base:number,mass:number,heavy:boolean){
+ // 0x6a7214–40 decrements only above the threshold and can finish one
+ // step below it. A heavy model's dry default can be lower still.
+ const minimum=Math.min(base,mass*(8-.01)/1250);
+ water.buoyancy=f(Math.max(minimum,Math.min(base*(heavy?2:1),base*saved.scale)));
+ water.touching=saved.touching;
+ return saved.touching;
+}
+
 const transform=(b:Pick<NativeBuoyancyBody,'right'|'forward'|'up'>,p:NativeVec):NativeVec=>[0,1,2].map(i=>b.right[i]*p[0]+b.forward[i]*p[1]+b.up[i]*p[2]) as NativeVec;
 const cross=(a:NativeVec,c:NativeVec):NativeVec=>[a[1]*c[2]-a[2]*c[1],a[2]*c[0]-a[0]*c[2],a[0]*c[1]-a[1]*c[0]];
 /** CWaterLevel::GetWaterLevel without waves: false beyond 3 units below the surface unless already touching water. */

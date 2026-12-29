@@ -8,6 +8,7 @@ import type {NativeCarDamage} from './nativeCarDamage';
 import {VEHICLE_SLOT_CAPACITY} from './nativeVehicleSlots';
 import type {NativeTrainCarriage} from './nativeTrain';
 import {FREEBIE_MODEL,setDriverFreebie,type FreebieVehicle} from '../vehicle/nativeFreebies';
+import type {SavedVehicleWater} from './nativeBuoyancy';
 import {TRAIN_TRACK_FILES} from './nativeTrainTracks';
 
 interface SavedDamage extends NativeCarDamage {visible:boolean}
@@ -32,6 +33,7 @@ interface SavedVehicle {
  takeLessDamage?:true;
  tyresDontBurst?:true;
  heavy?:true;
+ water?:SavedVehicleWater;
  damage?:SavedDamage;
  train?:SavedTrainPlacement;
 }
@@ -109,7 +111,7 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    continue;
   }
   const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;proofs?:PhysicalProofs;onlyDamagedByPlayer?:boolean;canBeDamaged?:boolean;
-   takeLessDamage?:boolean;tyresDontBurst?:boolean;heavy?:boolean;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
+   saveWater?:()=>SavedVehicleWater|undefined;takeLessDamage?:boolean;tyresDontBurst?:boolean;heavy?:boolean;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
    freebies?:boolean;freebieModelRequested?:boolean;train?:boolean;occupied?:boolean;carriage?:NativeTrainCarriage;colourIndices?:readonly number[]}|undefined;
   if(!entity)continue;
   const model=entity.modelId??(synthetic?undefined:pool.modelOf(handle));
@@ -126,6 +128,7 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   const d=entity.damageState;
   const damage=d&&(entity.visiblyDamaged||d.panels.some(Boolean)||d.doors.some(Boolean)||d.wheels.some(Boolean)||d.lights.some(Boolean))
    ?{panels:d.panels.slice(),doors:d.doors.slice(),wheels:d.wheels.slice(),lights:d.lights.slice(),visible:!!entity.visiblyDamaged}:undefined;
+  const water=entity.saveWater?.();
   const slot=synthetic?driver?.slot:pool.slotOf(handle);
   if(slot!==undefined)liveSlots.add(slot);
   const paint=train&&entity.colourIndices;
@@ -144,6 +147,7 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    ...(entity.tyresDontBurst?{tyresDontBurst:true as const}:{}),
    // Extract restores the heavy flag and mass pair (0x56458c–0x5645a0).
    ...(entity.heavy?{heavy:true as const}:{}),
+   ...(water?{water}:{}),
    // CVehicle::Save (0x565e68) keeps vehicleFlags, including bUpgradedStereo.
    // The fitted parts, remap and nitro in a garage's CStoredCar are separate.
    ...(entity.upgradedStereo?{upgradedStereo:true as const}:{}),
@@ -203,6 +207,11 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   check(row.takeLessDamage===undefined||row.takeLessDamage===true);
   check(row.tyresDontBurst===undefined||row.tyresDontBurst===true);
   check(row.heavy===undefined||row.heavy===true);
+  if(row.water!==undefined){
+   const s=row.water;
+   check(!row.train&&s&&typeof s.touching==='boolean'&&finite(s.scale)&&s.scale>0&&s.scale<=(row.heavy?2:1));
+   check(s.touching||row.heavy===true&&s.scale===1);
+  }
   const flags=row.proofs;
   if(flags!==undefined)check(flags&&[flags.bullet,flags.fire,flags.explosion,flags.collision,flags.melee].every(v=>typeof v==='boolean'));
   const d=row.damage;
@@ -239,6 +248,7 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
     if(row.takeLessDamage)w?.setVehicleStrong?.(handle,true);
     if(row.tyresDontBurst)w?.setVehicleCanBurstTyres?.(handle,false);
     if(row.heavy)w?.setVehicleHeavy?.(handle,true);
+    if(row.water)(entity as {restoreWater?:(water:SavedVehicleWater)=>void}).restoreWater?.(row.water);
     if(row.train){w?.setVehicleHealth?.(handle,health);return;}
     // Extract restores vehicleFlags (+0x568) before LoadVehiclePool
     // seats CJ. Older driver saves already include entry rewards in

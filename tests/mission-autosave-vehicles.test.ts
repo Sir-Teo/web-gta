@@ -374,3 +374,20 @@ test('campaign restores strong vehicles and unburstable tyres independently of c
  expect(strong.mock.calls).toEqual([[parked,true]]);
  expect(burst.mock.calls).toEqual([[driver,false]]);
 });
+
+test('a heavy chassis can be wet at stock buoyancy after a dry frame',async()=>{
+ const a=fixture();
+ const saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:406,heavy:true,saveWater:()=>({touching:true,scale:1})}});
+ expect(saved.rows[0]).toMatchObject({heavy:true,water:{touching:true,scale:1}});
+ const seen:unknown[]=[],b=fixture(async()=>({modelId:406,restoreWater:(value:unknown)=>seen.push(value)}));
+ b.runtime.world!.setVehicleHeavy=(_,value)=>seen.push(value);
+ const invalid=[null,{touching:1,scale:1},{touching:true,scale:0},{touching:true,scale:Infinity},
+  {touching:true,scale:2.01},{touching:false,scale:1.5}];
+ for(const water of invalid){
+  const next={...saved,rows:[{...saved.rows[0],water}]} as unknown as typeof saved;
+  expect(()=>prepareVehicles(b.runtime,b.pool,next,true)).toThrow('Invalid campaign vehicle table');
+ }
+ prepareVehicles(b.runtime,b.pool,JSON.parse(JSON.stringify(saved)),true)();
+ await b.pool.whenSettled(saved.rows[0].handle);
+ expect(seen).toEqual([true,{touching:true,scale:1}]);
+});
