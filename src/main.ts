@@ -15187,22 +15187,24 @@ async function boot() {
                    destroyVehicle:handle=>{owner.vehicles.delete(handle);},
                   };
                  }
+                 const hideoutVehicle=()=>playerVehicle()??fleet?.occupiedPlane;
+                 const hideoutVehicles=()=>[...allVehicles(),...(fleet?.planes??[])];
                  game.garages.hideouts={
-                  playerCentre:()=>{const v=playerVehicle(),p=v?bodyOf(v).translation():sim.player.position;return [p.x,-p.z,p.y];},
-                  playerVehicle:()=>{const v=playerVehicle();return !v?undefined:BMX_MODELS.has(v.modelId)?'bmx':'vehicle';},
+                  playerCentre:()=>{const v=hideoutVehicle(),p=v?bodyOf(v).translation():sim.player.position;return [p.x,-p.z,p.y];},
+                  playerVehicle:()=>{const v=hideoutVehicle();return !v?undefined:BMX_MODELS.has(v.modelId)?'bmx':'vehicle';},
                   playerOutside:(garage,margin)=>{
-                   const v=playerVehicle();if(v)return !spheresOf(v).some(s=>ScmGarages.sphereTouching(garage,s.p,s.r+margin));
+                   const v=hideoutVehicle();if(v)return !spheresOf(v).some(s=>ScmGarages.sphereTouching(garage,s.p,s.r+margin));
                    const p=sim.player.position;return !ScmGarages.sphereTouching(garage,[p.x,-p.z,p.y],.5+margin);
                   },
-                  carsInside:garage=>{const own=playerVehicle();return allVehicles().filter(car=>{if(car===own)return false;const t=bodyOf(car).translation();return ScmGarages.pointInside(garage,[t.x,-t.z,t.y]);}).length;},
-                  carBlockingDoor:blockingDoor,
-                  // StoreAndRemoveCarsForThisHideOut: the vehicle pool from its end (here the fleet's cars and bikes, newest
-                  // first); each one not a mission's with its middle in the box goes, and the first `max` with no sphere
+                  carsInside:garage=>{const own=hideoutVehicle();return hideoutVehicles().filter(car=>{if(car===own)return false;const t=bodyOf(car).translation();return ScmGarages.pointInside(garage,[t.x,-t.z,t.y]);}).length;},
+                  carBlockingDoor:garage=>hideoutVehicles().some(v=>ScmGarages.blocksDoor(garage,spheresOf(v))),
+                  // Android StoreAndRemoveCarsForThisHideOut (0x3f5e14) scans the vehicle pool in reverse.
+                  // Remove non-mission vehicles centered inside and keep the first `max` with no sphere
                   // a unit clear of the box (EntityHasASphereWayOutsideGarage, iOS 0x1001b767c) are kept (StoreCar).
                   planCarStorage:(garage,max,reserved)=>{
                    const kept:StoredCar[]=[],liveFleet=fleet;
                    if(!liveFleet)return {kept,remove(){}};
-                   const vehicles=[...liveFleet.cars,...liveFleet.bikes].reverse(),removals:typeof vehicles=[];
+                   const vehicles=[...liveFleet.cars,...liveFleet.bikes,...liveFleet.planes].sort((a,b)=>(liveFleet.vehicleSlot(b)??-1)-(liveFleet.vehicleSlot(a)??-1)),removals:typeof vehicles=[];
                    const removable=(v:typeof vehicles[number])=>!v.disposed&&!v.missionCar&&!v.occupied&&!reserved?.has(v);
                    const queueRemoval=(v:typeof vehicles[number])=>{removals.push(v);reserved?.add(v);};
                    for(const v of vehicles){
@@ -15222,7 +15224,8 @@ async function boot() {
                   },
                   get nowMs(){return Math.trunc(gameTimeExact);},
                   playerNearDoor:(garage,distance)=>{
-                   const v=playerVehicle(),p=v?bodyOf(v).translation():sim.player.position;
+                   if(fleet?.occupiedPlane)return false;
+                   const v=hideoutVehicle(),p=v?bodyOf(v).translation():sim.player.position;
                    return owner.garageDoorsSnapshot().some(door=>door.garage===garage.name&&!!door.position&&Math.hypot(door.position.x-p.x,door.position.y+p.z)<distance);
                   },
                   help:key=>hud.help(gxtHudText(gxtText(key,key==='GA_21'?'You cannot store any more cars in this garage.':''))),

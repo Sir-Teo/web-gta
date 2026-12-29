@@ -92,7 +92,7 @@ export function advancePlaneEntry(entry:PlaneEntry,dt:number){
   entry.time-=duration;entry.index++;
  }
 }
-type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
+type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>&{colourIndices?:readonly number[]};
 // CHeli::ProcessFlyingCarStuff (0x6c8cec): 0x3c75c290, one float above .015.
 const BLADE_CONTACT_SPEED=Math.fround(HELI_ROTOR_FLY*Math.fround(.1));
 export type AircraftWheelLight=(hit:RAPIER.RayColliderIntersection,wheel:number)=>number|undefined;

@@ -1028,16 +1028,16 @@ export class WorldFleet {
    }else this.clearScriptSpawnSpace(bike,ground.deferred,offset,placeOnRoad,reservation);
    this.bikes.add(bike);return bike;
   }
-  const colours=rotatedColours(catalog,assets.vehicle.model);
   if(PLAYABLE_BOATS[modelId]){
+   const colours=rotatedColours(catalog,assets.vehicle.model);
    const offset=-bounds.min[2];
    const boat=new WorldBoat(this.sim,this.scene,assets as ConstructorParameters<typeof WorldBoat>[2],{...position,y:ground.height+offset},heading,colours);
    boat.waterLevel=this.waterLevel;boat.missionCar=true;
    this.clearScriptSpawnSpace(boat,ground.deferred,offset,false,reservation);this.boats.add(boat);return boat;
   }
   const offset=aircraftBaseOffset(assets.model.frames,bounds.min[2],assets.handling.values.suspensionLowerLimit,assets.vehicle.frontWheelSize,assets.vehicle.type==='plane');
-  const plane=new WorldPlane(this.sim,this.scene,assets as ConstructorParameters<typeof WorldPlane>[2],{...position,y:ground.height+offset},heading,colours);
-  plane.waterLevel=this.waterLevel;plane.missionCar=true;
+  const plane=this.makePlane(catalog,assets as ConstructorParameters<typeof WorldPlane>[2],{...position,y:ground.height+offset},heading);
+  plane.missionCar=true;
   // CreateCarForScript (3cca04, 3cca24) starts a fixed-wing aircraft
   // abandoned and unpowered. A throttle setting alone cannot start it.
   if(!plane.helicopter){plane.scriptStatus=4;plane.engineRunning=false;}
@@ -1062,14 +1062,27 @@ export class WorldFleet {
   car.assets.colors=chosen.colors;car.assets.colourIndices=chosen.indices;car.assets.colourVariation=variation;car.car.setColors(chosen.colors);
   return true;
  }
- /** CStoredCar::RestoreCar (iOS 0x1001b7f20): a hideout's kept car or bike made again where it stood, at its stored
+ /** CStoredCar::RestoreCar (iOS 0x1001b7f20): a hideout's kept vehicle made again where it stood, at its stored
   * place and turn, with no ClearSpaceForMissionEntity (it is not a script's), RANDOM_VEHICLE and abandoned, its paint
-  * back. Undefined once the fleet is gone or for a boat or aircraft (no hideout keeps one). */
+  * back. Undefined once the fleet is gone or for an unsupported model. */
  async restoreStoredVehicle(stored:Pick<StoredCar,'model'|'colours'|'components'|'mods'|'paintjob'>,at:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number},placeOnRoad=false){
   const {model:modelId,colours,components}=stored;
   const catalog=await this.catalogReady;
   const definition=catalog.definitions.find(v=>v.id===modelId);
-  if(!definition||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId])return undefined;
+  if(!definition||PLAYABLE_BOATS[modelId])return undefined;
+  if(PLAYABLE_PLANES[modelId]){
+   // Android CStoredCar::RestoreCar constructs both planes and helicopters
+   // (0x3f78c0, 0x3f7940) at the saved transform, even under a hangar roof.
+   const assets=await catalog.load(modelId);
+   if(this.disposed)return undefined;
+   if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
+   if(!assets.collision)throw new Error('Missing plane collision.');
+   this.installCustomPlate(assets);
+   const plane=this.makePlane(catalog,assets,at,0,colours);
+   plane.body.setRotation(rotation,true);
+   this.planes.add(plane);
+   return plane;
+  }
   let vehicle:WorldCar|WorldBike;
   if(PLAYABLE_BIKES[modelId]){
    const paint=colours[0]>=0&&colours[1]>=0&&catalog.colors.palette[colours[0]]&&catalog.colors.palette[colours[1]];
@@ -1560,8 +1573,13 @@ export class WorldFleet {
   if(airborneY!==undefined){plane.grounded=false;plane.startsInAir();}
   this.planes.add(plane);return plane;
  }
- private makePlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,position:RAPIER.Vector,heading:number){
-  const plane=new WorldPlane(this.sim,this.scene,assets,position,heading,rotatedColours(catalog,assets.vehicle.model));
+ private makePlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,position:RAPIER.Vector,heading:number,saved?:readonly number[]){
+  const paint=rotatedPaint(catalog,assets.vehicle.model),colourIndices=[...paint.indices],colors:[...typeof paint.colors]=[...paint.colors];
+  for(let i=0;saved&&i<4;i++){
+   const rgb=carPaintRgb(catalog.colors.palette,saved[i]);
+   if(rgb){colourIndices[i]=saved[i];colors[i]=[...rgb];}
+  }
+  const plane=new WorldPlane(this.sim,this.scene,{...assets,colourIndices},position,heading,colors);
   plane.waterLevel=this.waterLevel;
   return plane;
  }
