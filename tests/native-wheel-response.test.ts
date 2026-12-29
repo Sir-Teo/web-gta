@@ -32,10 +32,17 @@ test('anti-dive modifies turning response without changing linear braking or dri
   const brake=nativeWheelResponse({...base,thrust:0,brake:.2,forwardSpeed:.4,antiDive:.6});expect(brake.forward).toBeCloseTo(-.1,7);expect(brake.turnForward).toBeCloseTo(-.04,7);
   const coast=nativeWheelResponse({...base,thrust:0,throttle:0,forwardSpeed:1,antiDive:.6});expect(coast.turnForward).toBe(coast.forward);
 });
-test('coast resistance preserves bike/plane/RC branches and high-brake precedence',()=>{
+test('coast resistance preserves bike/plane/RC branches and light-vehicle precedence',()=>{
   expect(nativeCoastBrake(600,1000,'car')).toBeCloseTo(.6,7);expect(nativeCoastBrake(600,1000,'bike')).toBeCloseTo(.3,7);
   expect(nativeCoastBrake(600,1000,'rcBandit')).toBeCloseTo(.12,7);expect(nativeCoastBrake(600,1000,'plane')).toBe(0);
-  expect(nativeCoastBrake(600000,1000,'rcBandit')).toBeCloseTo(60,6);
+  expect(nativeCoastBrake(600000,1000,'rcBandit')).toBeCloseTo(120,6);
+  // The 100 kg RC Bandit takes the same light-vehicle branch as the RC Tiger.
+  expect(nativeCoastBrake(.9,100,'rcBandit')).toBeCloseTo(.0009,8);
+  expect(nativeCoastBrake(.9,100,'car')).toBeCloseTo(.0009,8);
+  expect(nativeCoastBrake(.9,300,'car')).toBeCloseTo(.0003,8);
+  expect(nativeCoastBrake(.9,400,'car')).toBeCloseTo(.000225,8);
+  expect(nativeCoastBrake(.9,500,'car')).toBeCloseTo(.0018,8);
+  expect(nativeCoastBrake(.9,500,'rcBandit')).toBeCloseTo(.00036,8);
 });
 test('invalid contact domains and nonfinite calculations reject without mutating caller input',()=>{
   const before=structuredClone(base);

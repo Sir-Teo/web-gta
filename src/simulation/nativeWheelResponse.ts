@@ -8,9 +8,10 @@ export function nativeCoastBrake(friction:number,mass:number,kind:'car'|'bike'|'
   requireAsset(['car','bike','plane','rcBandit'].includes(kind),'Invalid coast-brake vehicle kind.');
   if(kind==='plane')return 0;
   if(kind==='bike')return f(f(f(friction)*f(.6))/f(f(mass)+200));
-  let brake=f(f(friction)/f(mass));
-  if(brake>500)brake=f(brake*f(.1));else if(kind==='rcBandit')brake=f(brake*f(.2));
-  return brake;
+  // CVehicle::ProcessWheel (0x6da75c–7ac) tests handling mass before
+  // checking the Bandit model, then divides the scaled friction by mass.
+  const scale=f(mass)<500?.1:kind==='rcBandit'?.2:1;
+  return f(f(f(friction)*f(scale))/f(mass));
 }
 export interface NativeWheelInput {
   wheel:CarWheel;previousState:NativeWheelState;
