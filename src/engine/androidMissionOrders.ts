@@ -754,7 +754,12 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    literal('PRINT_WITH_NUMBER_BIG',[5633],3,1);
    literal('PRINT_WITH_NUMBER_BIG',[14222],3,4);
    cancelDelay(19098);break;
-  case 126:cancelDelay(2145,'GOTO',2773);break; // After clearing the freight HUD
+  case 126:
+   cancelDelay(2145,'GOTO',2773); // After clearing the freight HUD
+   // FREIGHT +2558 on Android goes straight to resetting the timer.
+   // The next leg still gets the bonus, without the extra seconds banner.
+   rules.set(2564,(_,i)=>{if(i.name==='PRINT_WITH_NUMBER_BIG')i.opcode=0;});
+   break;
   case 127:cancelDelay(37316,'GET_CONTROLLER_MODE',37455);break; // Replaces the desktop release loop
   case 129:literal('SET_VAR_INT',[137],1,360000);break; // Kickstart
   case 133: // Stunt challenge, intro deadline, both start paths and checkpoint bonus

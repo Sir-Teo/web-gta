@@ -1177,6 +1177,20 @@ test.each([[122,8311,8318,8325],[122,11157,11164,11171],[123,6138,6145,6152],[12
   }
  });
 
+test.each([false,true])('Freight carries the station bonus into the timer and shows the right banners (touch %s)',touch=>{
+ const {runtime,run,t}=fixture(126,{},touch);
+ t.writeInt({type:2,value:652},2); // Level 2
+ t.locals.setInt32(127*4,12000,true);
+ t.locals.setInt32(34*4,60000,true);
+ const cash=runtime.game.money;
+ for(const at of [2458,2466,2473,2481,2500])run(at);
+ expect(runtime.game.money-cash).toBe(240);
+ expect(runtime.game.messages.big[0][0]?.key).toBe('FREI_07');
+ for(const at of [2548,2556,2564,2583,2608,2620])run(at);
+ expect(t.readInt({type:2,value:32952})).toBe(72000);
+ expect(runtime.game.messages.big[5][0]?.key).toBe(touch?undefined:'FREI_05');
+});
+
 test.each([[126,2145,2773],[127,37316,37455]])('job %i resumes its touch cancellation after 100 ms',(id,at,next)=>{
  const {t}=fixture(id,{},true);
  t.ip=t.base+at;t.run(500,1);
