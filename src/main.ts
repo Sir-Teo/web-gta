@@ -574,7 +574,7 @@ import {inArea} from './engine/areaCode';
 import {RequestedSceneCollision} from './simulation/RequestedSceneCollision';
 import {readSurfaceMovementFlags,steepSlopeRefusesJump,surfaceBlocksSprint} from './simulation/nativeSurfaceMovement';
 import {rapierClimbWorld} from './simulation/climbProbe';
-import {WEAPON_FLAG,nativeWeaponInfo,nativeWeaponReloadMs,weaponUsedWithoutAmmo} from './weapons/weaponData';
+import {WEAPON_FLAG,nativeWeaponInfo,nativeWeaponReloadMs} from './weapons/weaponData';
 import {ACQUAINTANCE_HATE,NATIVE_PED_TYPES,nativePedType,pedTypeInfo,pedTypeName,policeDontCareAboutPedType,sameNonCivilianPedType,type Acquainted,type NativeAcquaintance} from './ped/nativeAcquaintance';
 import {TOTAL_PED_GROUP_MEMBERS,type NativePedGroup} from './ped/nativePedGroup';
 import {MISSION_SENSE_RANGE,GroupDriveByTimer,groupDriveByTargets,ACQUAINTANCE_RAISED_SECONDS,ACQUAINTANCE_SCAN_SECONDS,ACQUAINTANCE_SIGHT_RANGE,THREAT_DRIVE_BY_FREQUENCY,allowsScriptThreatScan,inTurretArc,turretHeading,hateDriveByResponse,firstCachedHated,acquaintanceInFront,senseRange,threatDriveByRange,type PedThreatScanSettings} from './simulation/nativeRiderThreat';
@@ -14708,15 +14708,11 @@ async function boot() {
                    health:sim.player.health,dead:sim.player.health<=0,
                    heading:playerAttached?.matrix?attachmentHeading(playerAttached.matrix):((((sim.player.heading-Math.PI)*180/Math.PI)%360)+360)%360,
                    areaCode:playerAreaCode,
-                   // The inventory holds one of each weapon the player has picked up, and the catalog says
-                   // which of them are melee. A weapon with no ammo counts while he holds it if it is used without
-                   // any (CWeapon::HasWeaponAmmoToBeUsed: the fists' and the melee slots', and the parachute, which
-                   // MAIN starts player_parachute for).
-                   // Read only by the weapon commands: worked out when one asks, not each of the dozens of times a
-                   // frame the scripts ask where the player is (two copies of the ammo table a time, a phone's
-                   // garbage collector's busiest caller).
+                   // Build the ammunition table lazily. Most script queries only need CJ's position.
                    get weapons(){return {
-                    carried:[...weapons.inventory.ammo].filter(([id,ammo])=>id===0||ammo.clip>0||ammo.reserve>0||weapons.inventory.owned.has(id)&&weaponUsedWithoutAmmo(id)).map(([id])=>id),
+                    // HAS_CHAR_GOT_WEAPON tests ownership. CRASH1 checks for
+                    // the extinguisher before refilling an empty one.
+                    carried:[...weapons.inventory.owned],
                     active:{type:weapons.inventory.selected,melee:weapons.inventory.weapon.kind==='melee'},
                     ammo:Object.fromEntries([...weapons.inventory.ammo].map(([id,a])=>[id,a.clip+a.reserve])),
                    };},
