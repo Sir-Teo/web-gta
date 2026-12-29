@@ -10,6 +10,15 @@ export function mobileDrawFov(lens:number,aspect:number){
   return f(f(lens)+f(f(f(f(aspect)-f(4/3))*11)/f(.44444)));
 }
 
+// CCamera::Process (Android 0x471c1c–94) stores this separately from
+// draw distance. Its input is CDraw::ms_fFOV, including the aspect correction.
+export function cameraGenerationMultiplier(drawFov:number){
+  const f=Math.fround;
+  // A narrow portrait viewport can take the adjusted value below
+  // the camera's 3 degree zoom stop. Keep a positive denominator.
+  return f(.875*f(70/f(Math.max(3,drawFov))));
+}
+
 /** CDraw::CalculateAspectRatio uses 5:4 for the original letterboxed camera.
  * Keep that shot's height on wider displays by showing more to either side. */
 export function letterboxedCameraFov(sourceFov:number,aspect:number){

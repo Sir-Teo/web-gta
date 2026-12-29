@@ -54,7 +54,7 @@ import {TRAIN_TYPES,TRAIN_TRACK_FILES,readTrainTrack,stationDistances,type Train
 import {type TrainControls,createAmbientTrain,createMissionTrain,nextStation,setTrainCruiseSpeed,setTrainSpeed,skipTrainToAllowedStation,trainStationControl,NativeTrainCarriage,type TrainLighting} from './nativeTrain';
 import {nativeMatrixOf} from './recordingBody';
 import {NativeTrainPopulation,type AmbientTrainPlan} from './nativeTrainPopulation';
-import {AmbientAircraft,ambientAircraftBeyondRange,type AircraftConditions} from './ambientAircraft';
+import {AmbientAircraft,ambientAircraftBeyondRange,beyondVehicleRange,type AircraftConditions} from './ambientAircraft';
 import {ambientAircraftPosition} from './ambientAircraftPosition';
 import type {AmbientHeliFollow} from './ambientAircraftTarget';
 import type {NativeVec} from './nativeFlyingControl';
@@ -120,12 +120,12 @@ export function pickRandomCar(pool:readonly number[],info:(modelId:number)=>Pick
  }
  return undefined;
 }
-// Allow five metres of movement while a model loads and keep its body
-// throughout that same range. The generator measures horizontal distance
+// Allow five metres of movement while a model loads.
+// The generator measures horizontal distance
 // independently of elevation, including on hills and raised roads.
-function inGeneratorRange(focus:{x:number;y:number;z:number},x:number,y:number,z:number,visibleBoat=false){
+function inGeneratorRange(focus:{x:number;y:number;z:number},x:number,y:number,z:number,multiplier:number,visibleBoat=false){
  const radius=visibleBoat?GENERATOR_BOAT_VISIBLE_RANGE:GENERATOR_RANGE;
- return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<radius+5;
+ return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<radius*multiplier+5;
 }
 
 /** CCarGenerator::DoInternalProcessing uses the surface below the recorded
@@ -1600,7 +1600,7 @@ export class WorldFleet {
   const boat=!!PLAYABLE_BOATS[record.modelId],assets=boat?await catalog.load(record.modelId):await loadFixedWorldBike(catalog,record);
   if(!this.canPublishGenerator(record,now))return;
   const [x,nativeY,nativeZ]=record.position,z=-nativeY;
-  if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,this.visibleBoat(record)))return;
+  if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,this.generationMultiplier(),this.visibleBoat(record)))return;
   const bounds=assets.collision?.bounds;if(!bounds)throw new Error('Generated vehicle has no collision bounds.');
   if(this.blocked(record.position,bounds)){this.deferGenerator(record.id,4);return;}
   const angle=Math.trunc(record.angle*256/(Math.PI*2))*Math.PI*2/256;
@@ -1652,6 +1652,9 @@ export class WorldFleet {
   snapshot(){return {lastClear:this.lastClear??null,gangCars:this.gangCars?.loaded??[],planes:[...this.planes].map(p=>p.snapshot()),boats:[...this.boats].map(b=>b.snapshot()),bikes:[...this.bikes].map(b=>b.snapshot()),zone:this.currentZone??null,records:this.records.length,pending:this.busy,failures:[...this.failures].map(([id,message])=>({id,message})),closeCounter:this.closeCounter,parkedLimit:parkedCarLimit(Math.floor(this.sim.timeMinutes/60)%24),cars:[...this.cars].map(car=>({handle:car.car.body.handle,plate:car.assets.plate??null,alarm:+car.alarm.toFixed(2),alarmArmed:car.alarmArmed,id:this.generated.get(car)??(car.trafficOrigin?`traffic:${car.car.body.handle}`:'starter'),modelId:car.modelId,name:car.name,health:car.health,wrecked:car.wrecked,locked:car.locked,onFire:car.onFire,damage:{panels:[...car.damageState.panels],doors:[...car.damageState.doors]},autopilot:!!car.autopilot,occupied:car.occupied,position:{...car.car.body.translation()},heading:+(q=>Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.z*q.z)))(car.car.body.rotation()).toFixed(3)}))};}
  /** CGame::CanSeeOutSideFromCurrArea: nothing generates inside an interior. */
  outside:()=>boolean=()=>true;
+ /** Standalone scenes without a camera use unscaled generator ranges. */
+ generationMultiplier:()=>number=()=>1;
+ cameraFrontZ?:()=>number;
  /** TheCamera.IsSphereVisible for a boat generator's origin (browser coordinates), for the 240-unit visible range. */
  sphereVisible?:(x:number,y:number,z:number)=>boolean;
  occlusion?:Pick<NativeOcclusion,'positionOccluded'>;
@@ -1673,6 +1676,7 @@ export class WorldFleet {
    const at=car.car.body.translation();
    if(distanceToFocus(car)>140&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6)){this.carParkCars.delete(car);this.removeVehicle(car);}
   }
+  const generation=this.generationMultiplier(),frontZ=this.cameraFrontZ?.()??0;
   for(const [car,id] of this.generated){
    // CCarGenerator::Process: the player took the car, so the generator waits a minute and until he is far away.
    if(car.occupied||car.disposed){
@@ -1682,7 +1686,7 @@ export class WorldFleet {
    }
    if(!(car instanceof WorldCar))continue;
    const at=car.car.body.translation();
-   if(!inGeneratorRange(focus,at.x,at.y,at.z)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
+   if(beyondVehicleRange(at.x-focus.x,at.z-focus.z,0,frontZ,generation)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
   }
   for(const car of this.cars)if(car.occupied&&!car.missionCar&&!car.trafficOrigin&&!this.generated.has(car))this.driven.set(car,now);
   for(const [car,last] of this.driven){
@@ -1712,9 +1716,12 @@ export class WorldFleet {
   // CCarGenerator::Process: generators under 950 work while the player is outside, those at 950 or higher (the
   // interiors) while he is inside.
   const outside=this.outside();
-  const p=this.sim.worldFocus,catalog=this.catalog;
-  // FindPlayerSpeed: the occupied car's velocity, or the on-foot displacement (only its direction matters).
-  const occ=this.occupied,vel=occ&&!occ.disposed?occ.car.body.linvel():{x:p.x-this.sim.player.previous.x,z:p.z-this.sim.player.previous.z};
+  const p=this.sim.worldFocus,catalog=this.catalog,multiplier=this.generationMultiplier();
+  // FindPlayerSpeed reads any occupied vehicle's velocity, even on the
+  // first frame in a new seat. An RC can set the focus but not this speed.
+  const occ=this.occupied??this.occupiedBike??this.occupiedBoat??this.occupiedPlane;
+  const body=this.sim.playerVehicleBody?.()??(occ&&!occ.disposed?occ.car.body:undefined);
+  const vel=body?.linvel()??this.sim.playerVelocity();
   const live=new Set(this.generated.values()),speed={x:vel.x,y:-vel.z};
   // CCarCtrl::NumParkedCars counts every vehicle a generator made, bikes, boats and aircraft too, and the spawns
   // still loading stand for the cars they will be.
@@ -1730,7 +1737,7 @@ export class WorldFleet {
    const flags=generatorFlags(record.flags);
    // A boat generator the camera sees is in range out to 240 units (CheckIfWithinRangeOfAnyPlayers' bVisible).
    const boatVisible=this.visibleBoat(record);
-   const range=generatorInRange({x:p.x-record.position[0],y:-p.z-record.position[1]},p.y-record.position[2],speed,state?.waitUntilFarFromPlayer??false,flags.forceSpawn,this.closeCounter,1,boatVisible);
+   const range=generatorInRange({x:p.x-record.position[0],y:-p.z-record.position[1]},p.y-record.position[2],speed,state?.waitUntilFarFromPlayer??false,flags.forceSpawn,this.closeCounter,multiplier,boatVisible);
    if(state)state.waitUntilFarFromPlayer=range.waitFar;
    return range.eligible;
   }).sort((a,b)=>Math.hypot(a.position[0]-p.x,-a.position[1]-p.z)-Math.hypot(b.position[0]-p.x,-b.position[1]-p.z));
@@ -1780,7 +1787,7 @@ export class WorldFleet {
   try{
    if(PLAYABLE_PLANES[model]){
     const assets=await catalog.load(model);
-    if(!this.canPublishGenerator(chosen,now)||!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z))return;
+    if(!this.canPublishGenerator(chosen,now)||!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,this.generationMultiplier()))return;
     // Streaming may have replaced the collision window while the model loaded.
     const base=aircraftGeneratorBase(chosen,groundAt);if(base===undefined)return;
     const plane=this.installPlane(catalog,assets,x,z,chosen.angle,chosen.plateText?.(),base);
@@ -1797,7 +1804,7 @@ export class WorldFleet {
     if(random&&!random.colours){const b=assets.collision.bounds;if(b.max[1]-b.min[1]>8){this.randomModels.delete(chosen.id);return;}}
     const hit=groundAt(chosen);if(!hit)return;
     const y=top-hit.timeOfImpact-assets.collision.bounds.min[2];
-    if(!inGeneratorRange(this.sim.worldFocus,x,y,z))return;
+    if(!inGeneratorRange(this.sim.worldFocus,x,y,z,this.generationMultiplier()))return;
     // Something stands where the car would go: try again 4 ms on, once the player has been far away.
     if(this.blocked(chosen.position,assets.collision.bounds)){this.deferGenerator(chosen.id,4);return;}
     const angle=Math.trunc(chosen.angle*256/(Math.PI*2))*Math.PI*2/256;

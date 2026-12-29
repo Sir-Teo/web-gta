@@ -45,13 +45,14 @@ for(const legacy of [false,true])test('Body Harvest keeps eight combines after a
  await page.reload();await play(page);
  console.log('combines restored',JSON.stringify(await read()));
  await expect.poll(read).toEqual(before);
- // Stage the player in the normal 140–160 m approach band. Let the fleet
+ // Stage the player midway through the camera-scaled approach band. Let the fleet
  // stream the harvester, perform the ground check and create its body.
  const slot=before.rows[3].slot;
  await page.evaluate(slot=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   const [x,y,z]=r.game.carGenerators.at(slot).position;
-  r.world.setPedCoordinates(1,x,y-148,z);
+  const distance=160*g.fleet().generationMultiplier()-10;
+  r.world.setPedCoordinates(1,x,y-distance,z);
  },slot);
  const parked=()=>page.evaluate(slot=>{
   const g=(window as any).__game,f=g.fleet(),id='script:'+slot;

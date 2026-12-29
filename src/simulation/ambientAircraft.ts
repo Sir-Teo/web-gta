@@ -1,3 +1,4 @@
+import {cameraGenerationMultiplier} from '../render/cameraProjection';
 import type {NativeVec} from './nativeFlyingControl';
 import {noBigPlaneZone,noPlaneZone} from './ambientAircraftPosition';
 import {WEATHER_REGION} from '../world/weatherRegion';
@@ -51,8 +52,13 @@ export class AmbientAircraft {
  * its full removal range off screen, even at a high altitude. */
 export function ambientAircraftBeyondRange(x:number,y:number,range:number,mission:number|undefined,frontZ:number,fov:number){
  if(mission===MISSION_PLANE_ATTACK_PLAYER_POLICE)return false;
+ return beyondVehicleRange(x,y,range,frontZ,cameraGenerationMultiplier(fov));
+}
+
+/** Parked vehicles (created by 3) also skip the short 45-unit traffic
+ * branch in PossiblyRemoveVehicle at 0x3cd2dc. Only planar distance counts. */
+export function beyondVehicleRange(x:number,y:number,range:number,frontZ:number,generation:number){
  const f=Math.fround;
- const generation=f(.875*f(70/f(fov))); // CCamera::Process 0x471c1c–94
  const normal=frontZ<f(-.9)?70:f(170*generation);
  return f(Math.sqrt(f(x*x+f(y*y))))>f(normal*f(Math.max(170,range)/170));
 }

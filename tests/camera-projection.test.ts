@@ -1,6 +1,15 @@
 import {expect,test} from 'vitest';
 import {PerspectiveCamera,Vector3} from 'three';
-import {applyWindowedCameraProjection,letterboxedCameraFov,windowedCameraProjection} from '../src/render/cameraProjection';
+import {applyWindowedCameraProjection,cameraGenerationMultiplier,mobileDrawFov,letterboxedCameraFov,windowedCameraProjection} from '../src/render/cameraProjection';
+
+test('the vehicle generation range follows the mobile draw lens',()=>{
+  expect(cameraGenerationMultiplier(mobileDrawFov(70,4/3))).toBe(.875);
+  expect(cameraGenerationMultiplier(mobileDrawFov(35,4/3))).toBe(1.75);
+  expect(cameraGenerationMultiplier(mobileDrawFov(60,4/3))*160).toBeCloseTo(163.333,3);
+  expect(cameraGenerationMultiplier(mobileDrawFov(3,9/16))).toBe(cameraGenerationMultiplier(3));
+  expect(cameraGenerationMultiplier(mobileDrawFov(70,16/9))*160).toBeCloseTo(120.9875,3);
+  expect(cameraGenerationMultiplier(mobileDrawFov(70,844/390))*160).toBeCloseTo(108.22,1);
+});
 
 test('letterboxed script shots preserve vertical coverage through zoom and rotation',()=>{
   for(const fov of [35,70,100]){
