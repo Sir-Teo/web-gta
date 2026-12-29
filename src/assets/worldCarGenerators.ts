@@ -40,8 +40,8 @@ export function rollDoorLock(doorLockChance:number,random:()=>number=Math.random
 
 /** CFileCarGenerator flags: bit 0 force spawn (bHighPriority), bit 1 ignore the parked population limit. */
 export function generatorFlags(flags:number){return {forceSpawn:(flags&1)!==0,ignorePopulationLimit:(flags&2)!==0};}
-/** CCarGenerator::DoInternalProcessing: at most 5 parked cars by day and 10 between 21:00 and 7:00 (CClock::ClockHoursInRange(21, 7)). */
-export function parkedCarLimit(hour:number){return hour>=21||hour<7?10:5;}
+/** CCarGenerator::DoInternalProcessing: at most 5 parked cars by day and 10 from 22:00 to 06:59 (Android 0x6c3310). */
+export function parkedCarLimit(hour:number){return hour>=22||hour<7?10:5;}
 export const GENERATOR_RANGE=160,GENERATOR_NEAR_BAND=20,GENERATOR_HEIGHT=50,GENERATE_EVEN_IF_CLOSE_FRAMES=20,GENERATOR_TAKEN_WAIT_MS=60000;
 /** A boat generator on camera (IsSphereVisible and not occluded) counts as in range out to 240 units. */
 export const GENERATOR_BOAT_VISIBLE_RANGE=240;

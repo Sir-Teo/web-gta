@@ -26,7 +26,7 @@ test('a generator record arms an alarm by its alarmChance percentage',()=>{
 
 test('car generator flags, parked limits and the approach band follow CCarGenerator',()=>{
  expect(generatorFlags(0)).toEqual({forceSpawn:false,ignorePopulationLimit:false});expect(generatorFlags(3)).toEqual({forceSpawn:true,ignorePopulationLimit:true});
- expect(parkedCarLimit(12)).toBe(5);expect(parkedCarLimit(21)).toBe(10);expect(parkedCarLimit(6)).toBe(10);expect(parkedCarLimit(7)).toBe(5);
+ for(let hour=0;hour<24;hour++)expect(parkedCarLimit(hour)).toBe(hour>=7&&hour<=21?5:10);
  const still={x:0,y:0};
  // Too high, or out of range (which also clears the wait flag).
  expect(generatorInRange({x:10,y:0},60,still,false,false,0)).toEqual({eligible:false,waitFar:false});

@@ -683,16 +683,21 @@ multiplier of 2.5. Android groups the windscreen with the wings and uses 2.8 bef
 
 ## Parked car generators
 
-Every generator record spawned once per session, within 75 units, and never again. CCarGenerator::Process
-regenerates whenever its car is gone and the player is in range (CheckIfWithinRangeOfAnyPlayers: within 160 units
-and 50 high; during the start window, GenerateEvenIfPlayerIsCloseCounter, at any distance; otherwise only in the
-140 to 160 approach band, or at any distance for a force-spawn record, while the player heads toward it, and not
-while the generator waits for the player to get far away after a blockage or after he took the car), keeps at
-most 5 parked cars by day and 10 between 21:00 and 7:00 unless the record ignores the limit, and after the player
-drives the car off it waits a minute (m_nNextGenTime + 60000) and until he is out of range. The fleet now keeps
-that state per record (`generatorInRange`, `parkedCarLimit`, `generatorFlags` in `worldCarGenerators.ts`), so
-neighbourhoods refill as the player returns and the parked count follows the clock; the dev state's fleet shows
-`closeCounter` and `parkedLimit`.
+A parked vehicle can respawn after its previous owner drives away. The generator
+waits at least a minute and requires the player to leave its range. A blocked
+space also requires the player to move away before another attempt.
+
+Most generators check for an approaching player between 140 and 160 units
+away, with a maximum height difference of 50. A visible boat can spawn out to
+240 units. The initial nearby window and
+force-spawn flag allow closer placements. Boarding a train pauses parked
+vehicle generation and preserves the remaining nearby window, including in
+passenger coaches (Android 0x6c4348). Other traffic continues.
+
+The limit is five parked vehicles from 07:00 through 21:59 and ten overnight
+(Android 0x6c3310). A record can explicitly bypass this limit. Existing cars
+stay when the limit drops. The fleet exposes `closeCounter` and `parkedLimit`
+in the development build.
 
 ## Car alarms
 
