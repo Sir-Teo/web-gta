@@ -7203,9 +7203,10 @@ export class WorldPedestrians {
   }
   const o=p.order;
   if(o?.kind==='goToPoint')return {point:{x:o.x,y:-o.z,z:o.y??p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
-  // FollowPointRoute and FollowPatrolRoute issue a go-to for each leg.
-  // ComputeBuildingCollisionResponse reads the active point (Android 0x4f5194).
-  if(o?.kind==='followRoute'){
+  // Point and patrol legs, and intermediate path nodes (Android 0x66baa0,
+  // 0x66bb24), issue a go-to. The collision handler reads its active point
+  // (0x4f5194). Keep the local pathfinder's own detour steps separate.
+  if(o?.kind==='followRoute'||o?.kind==='followNodeRoute'&&o.nodes[o.at]){
    const point=o.points[o.at];if(!point)return;
    return {point:{x:point.x,y:-point.z,z:point.y>MAP_Z_LOW_LIMIT?point.y:p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
   }

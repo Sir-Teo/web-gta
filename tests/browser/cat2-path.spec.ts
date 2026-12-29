@@ -57,6 +57,10 @@ test('CAT2 keeps standing officers solid and steps over a fallen officer on the 
   const g=(window as any).__game,{peds,runtime}=g.missionForProfiling(),w=runtime.world;
   w.freezePedPosition(officer,true);
   w.setPedAnimGroup(walker,'WOMAN');
+  // Exercise capsule contact with the officer. Without this the walker
+  // responds to event 13 and safely passes him before the bodies touch.
+  const dm=runtime.game.decisionMakers.load(1,false);
+  w.clearPedDecisionMakerEventResponse(dm,13);w.setPedDecisionMaker(walker,dm);
   const controller=peds.entity(walker).controller,other=peds.entity(officer).collider;
   const move=controller.computeColliderMovement.bind(controller);
   // Read the actual contacts. A sidestep can eventually reach the goal even if
