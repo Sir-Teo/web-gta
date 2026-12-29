@@ -901,8 +901,8 @@ test('R3 offers widget 70 only during the fourteen start and release reads',()=>
  expect(runtime.game.pads.sideMission).toBeUndefined();
 });
 
-test.each([[121,964],[122,8305],[122,11151],[123,6132],[123,8500],[124,19074],[125,7980],[126,2128],[127,4132]])(
- 'widget 72 follows the cancel read in job %i at +%i',(id,at)=>{
+test.each([[118,1565],[118,1681],[121,964],[122,8305],[122,11151],[123,6132],[123,8500],[124,19074],[125,7980],[126,2128],[127,4132],[131,2923]])(
+ 'Cancel follows the right-stick read in job %i at +%i',(id,at)=>{
   for(const touch of [false,true]){
    const {runtime,run,t}=fixture(id,{},touch);
    const op=decodeScmInstruction(runtime.scriptSpace,t.base+at);

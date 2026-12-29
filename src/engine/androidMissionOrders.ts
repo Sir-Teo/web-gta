@@ -26,9 +26,9 @@ const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
  [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
- [95,462338663],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[120,1718407992],
+ [95,462338663],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
- [129,2965774416],[133,2464303366]
+ [129,2965774416],[131,548913537],[133,2464303366]
 ]);
 
 function fingerprint(block:Uint8Array){
@@ -254,10 +254,11 @@ export function androidSideMissionLauncher(space:Uint8Array,entry:number):Missio
  return rules;
 }
 
-// Widget 72 replaces the positive cancel checks only. Leave the subsequent
-// pad release waits alone, including PIMP's separate wait subroutine.
+// Widget 72 replaces the positive cancel checks only. BCOUR reads R3
+// directly. QUARRY's timed replay polls its cancel widget on both
+// press and release. Keep it on screen while the finger is held.
 const cancelChecks=new Map([
- [121,[964]],[122,[8305,11151]],[123,[6132,8500]],[124,[19074]],[125,[7980]],[126,[2128]],[127,[4132]]
+ [118,[1565,1681]],[121,[964]],[122,[8305,11151]],[123,[6132,8500]],[124,[19074]],[125,[7980]],[126,[2128]],[127,[4132]],[131,[2923]]
 ]);
 
 // Positive Cross queries whose Android 08D0 branch skips a scripted scene.

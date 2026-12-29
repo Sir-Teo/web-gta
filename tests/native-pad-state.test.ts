@@ -81,8 +81,8 @@ test('Grab presses only the script shoulder button in both package collection mo
 
 test('on-foot Cancel is a separate action from Look back while a touch job is active',()=>{
  const pads=new ScmPads();
- const press=(code:string)=>{
-  updateScriptPad(pads,{scriptDown:key=>key===code,scriptMouseMovement:{x:0,y:0},stick:undefined,tilt:undefined,bicycleLean:0,loaderAxis:undefined},
+ const press=(code:string,gamepad=false)=>{
+  updateScriptPad(pads,{scriptDown:key=>key===code,heldBy:key=>gamepad&&key===code,scriptMouseMovement:{x:0,y:0},stick:undefined,tilt:undefined,bicycleLean:0,loaderAxis:undefined},
    'thirdPerson',false,false,false);
   return pads.pads[0].rightShock;
  };
@@ -90,6 +90,7 @@ test('on-foot Cancel is a separate action from Look back while a touch job is ac
  expect(press('MouseMiddle')).toBe(255);
  pads.sideMission='cancel';
  expect(press('MouseMiddle')).toBe(0);
+ expect(press('MouseMiddle',true)).toBe(255);
  expect(press('Digit2')).toBe(255);
  pads.sideMission=undefined;
  expect(press('MouseMiddle')).toBe(255);

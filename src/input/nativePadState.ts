@@ -119,7 +119,7 @@ export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAct
  * to the next pass only, even when several passes share a redraw. */
 export function updateScriptPad(
  pads:import('../engine/ScmPads').ScmPads,
- input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'|'loaderAxis'>&{stickFromPad?:boolean},
+ input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'|'loaderAxis'>&{stickFromPad?:boolean;heldBy?:(code:string,source:'gamepad')=>boolean},
  controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,remoteAction?:'cancel'|'magnet',
 ){
  const {x,y}=input.scriptMouseMovement;
@@ -130,9 +130,10 @@ export function updateScriptPad(
  pads.moveTouched=!!stick&&!input.stickFromPad;
  padStateFromActions(heldPadActions(code=>input.scriptDown(code),cycling),controls,false,pad);
  // While a mobile job offers Cancel on foot, the shared pad button
- // belongs to that widget. Looking behind must not abandon the job.
+ // belongs to that widget. Keep physical R3 on controllers, which maps
+ // to MouseMiddle on foot, separate from an ordinary look behind.
  if(controls!=='driving'&&pads.sideMission==='cancel')
-  pad.rightShock=input.scriptDown('Digit2')||input.scriptDown('NumpadAdd')?255:0;
+  pad.rightShock=input.scriptDown('Digit2')||input.scriptDown('NumpadAdd')||input.heldBy?.('MouseMiddle','gamepad')?255:0;
  // A keyboard direction takes precedence on its own axis.
  // Match Input.axes: while driving, phone tilt takes over when the
  // analog stick is at rest. It never supplies acceleration or rider lean.

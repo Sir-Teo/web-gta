@@ -298,3 +298,13 @@ test('the Dumper tip names the actual Tipper drag and the two physical direction
  setControlNaming({keys:true});expect(help()).toMatch(/NUM 2.*NUM 8/);
  setControlNaming({keys:false,pad:'xbox'});expect(help()).toMatch(/RIGHT STICK DOWN.*RIGHT STICK UP/);
 });
+
+test('the quarry timed replay names Cancel on touch and R3 for a paired controller',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('QUAR_H2'));
+ text.loadMissionText('QUARRY');setTouchText(TOUCH_GXT_TEXT);
+ expect(help()).toContain('MIDDLE MOUSE');
+ setControlNaming({vehicle:true});expect(help()).toContain('Press 2');
+ useTouchControlNames(true);expect(help()).toContain('Tap CANCEL');
+ setControlNaming({vehicle:false,keys:true});expect(help()).toContain('Press 2');
+ setControlNaming({keys:false,pad:'playstation'});expect(help()).toContain('Press R3');
+});
