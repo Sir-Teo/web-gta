@@ -41,7 +41,7 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
 }
 
 test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop (touch %s)',touch=>{
- for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[74,1],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
+ for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[67,1],[74,1],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
   const {start,end}=header.missions[id];
   const sites=decodeScmInstructions(file,start,end).filter(i=>i.opcode===0xe1&&i.parameters[1].value===16)
    .map(i=>i.offset-start).filter(at=>{
@@ -76,6 +76,34 @@ test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop
    pad.cross=255;run(7037);expect(t.condition).toBe(true);
   }
  }
+});
+
+test.each([false,true])('Zeroing In adjusts the Uranus cruise speed when CJ catches up or drops back (touch %s)',touch=>{
+ const {runtime,run,t}=fixture(67,{},touch);
+ const globals=new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset);
+ run(679);
+ expect(globals.getFloat32(29620,true)).toBe(touch?30:35);
+ runtime.scriptSpace.set([1,0,4,0],t.base+4312);
+ for(const [at,limit,delta] of [[4243,touch?30:45,1],[4281,touch?24:30,-1]]){
+  for(const steps of [0,1]){
+   const speed=limit-delta*steps;
+   globals.setFloat32(29620,speed,true);
+   t.ip=t.base+at;t.run(0,6);
+   expect(globals.getFloat32(29620,true)).toBeCloseTo(speed+delta*steps*.1,5);
+  }
+ }
+});
+
+test.each([false,true])('Zeroing In sets the garage return heading before the mobile fade delay (touch %s)',touch=>{
+ const setCharHeading=vi.fn();
+ const {runtime,t}=fixture(67,{setCharHeading},touch);
+ t.writeInt({type:2,value:12},1);
+ t.locals.setFloat32(462*4,91,true);
+ runtime.scriptSpace.set([1,0,4,0],t.base+7209);
+ t.ip=t.base+7201;t.run(100,2);
+ expect(setCharHeading.mock.calls).toEqual([[1,91]]);
+ expect(t.wakeTime).toBe(touch?600:100);
+ expect(t.ip-t.base).toBe(touch?7209:7213);
 });
 
 test.each([false,true])('HEIST1 lets CJ retry the clerk after the mobile delay or desktop shoulder press (touch %s)',touch=>{
