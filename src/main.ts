@@ -24,6 +24,7 @@ import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
 import {HYDRAULICS_MODEL,HYDRAULICS_SLOT,nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
 import {hearsMountedGun} from './ped/mountedGunListener';
 import {canSeeGunshot} from './ped/nativeGunshotSense';
+import {gunAimedAtAffects} from './ped/nativeGunAimedAt';
 import {playerFootstepSoundLevel} from './ped/nativeSoundEvents';
 import {GlobalSoundEvents} from './ped/globalSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
@@ -3311,6 +3312,27 @@ async function boot() {
   const scriptOwnsDriverPose=(car:ScriptCar)=>!!scriptRiderInSeat(car,'driver')||carEntry.isAnimatingSeatExit(car,0);
   const scriptVehicleDriverSeated=(car:ScriptCar)=>!car.occupied&&!car.driverOut&&
    (carEntry.driverSeated?.(car)??(driveby?.covers(car)||traffic?.hasDriver(car)||false));
+  const passengerWithDriver=(rider:ScriptRider)=>{
+   const car=rider.car,vehicle:unknown=car;
+   return !rider.offset&&rider.seat!=='driver'&&(car.occupied||!!scriptRiderInSeat(car,'driver')||
+    (isScriptBike(vehicle)?vehicle.hasDriver:isScriptCar(vehicle)&&scriptVehicleDriverSeated(vehicle)));
+  };
+  // The crosshair ray stops on the car. The touch lock identifies the ped by its live pool slot.
+  const recordRiderAim=(slot:number,aimer:{x:number;y:number;z:number})=>{
+   const owner=mission;if(!owner)return;
+   for(const handle of owner.peds.handles){
+    const rider=asRider(owner.peds.entity(handle));
+    if(!rider||pedSlotOf(rider)!==slot)continue;
+    const frame=riderPedMatrix(rider);if(!frame||!riderPresent(rider))return;
+    const {position:p,forward:f}=frame;
+    if(!gunAimedAtAffects({ped:{x:p.x,y:p.z,z:-p.y},forward:{x:f.x,z:-f.y},aimer,alive:rider.health>0,reacting:false,
+     sameGroup:npcInPlayerGroup(rider),passengerOfDrivenVehicle:passengerWithDriver(rider),
+     seeingRange:senseRange(nativePedType(pedTypeName(rider)),rider.ranges?.sense)}))return;
+    owner.recordSeatedPedEvent(handle,EVENT.gunAimedAt,EVENT_PRIORITY[EVENT.gunAimedAt]);
+    if(pedTypeInfo(rider).officer)law.crime(CRIME.aimGun,`script-ped:${handle}`);
+    return;
+   }
+  };
   const reseatScriptOccupant=(ped:unknown,seat:ScriptRider['seat'])=>{
    const rider=asRider(ped);
    if(!rider||!scriptRiders.has(rider)||!isScriptCar(rider.car))return undefined;
@@ -8296,6 +8318,8 @@ async function boot() {
              neck,ducking:sim.player.crouched,isShootThrough:hit=>worldFx.isShootThrough(hit),
              isDummy:handle=>importedScene?.sources.get(handle)?.entityKind==='dummy',
             }));
+          if(onFoot&&info.fire==='instant'&&target?.pedSlot!==undefined&&(target.seated||target.attached))
+           recordRiderAim(target.pedSlot,player);
           aimAssistHandle=target?.handle;render.aimAssist=target?.position;}
          else{aimAssistWeapon=aimAssistHandle=undefined;render.aimAssist=undefined;}}
         // CTaskSimplePlayerOnFoot raises CEventGunAimedAt on a locked ped. With the mouse there is no lock; the ped under
@@ -11124,9 +11148,7 @@ async function boot() {
             // Only hearing checks the shooter. A near miss uses the ray even for group members.
             if(shot?.source&&crowd.sameScriptGroup?.(shot.source,rider))continue;
             if(shot&&(!shot.source||npcInPlayerGroup(shot.source))&&npcInPlayerGroup(rider))continue;
-            const passenger=audible&&!rider.offset&&rider.seat!=='driver';
-            const driven=passenger&&(car.occupied||!!scriptRiderInSeat(car,'driver')||
-             (isScriptBike(vehicle)?vehicle.hasDriver:isScriptCar(vehicle)&&scriptVehicleDriverSeated(vehicle)));
+            const driven=audible&&passengerWithDriver(rider);
             const policeDuty=audible&&(!shot||!!shot.source)&&!!law.level&&pedTypeInfo(rider).officer&&
              (!!rider.populationSeat&&police?.driverSeated(car)===true||
               !m.hasActiveScriptTask(handle)&&crowd.canJoinPursuitAt({x:at.x,y:at.z,z:-at.y}));
