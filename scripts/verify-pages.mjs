@@ -141,8 +141,11 @@ async function verifySafehouseSlots(){
   }))).toMatchObject({source:before,destination:{money:456,savedLocation:{area:3,intro:{tutorial:3,passes:1}}}});
  }finally{await touch.close();}
 }
+const errors=[],failures=[],network=[],warnings=[];
 try{
- page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[],failures=[];
+ page=await browser.newPage({viewport:{width:1440,height:900}});
+ page.on('requestfailed',r=>network.push([r.url(),r.failure()?.errorText]));
+ page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')warnings.push(m.text().slice(0,240));});
  // Resume a valid checkpoint with an owned pistol to exercise input and inventory through the player UI.
  await page.addInitScript(()=>{
   if(!sessionStorage.getItem('verified-save-seed')){
@@ -191,7 +194,21 @@ try{
  await expect(page.locator('.menu-backdrop')).not.toBeVisible({timeout:120000});
  await page.waitForFunction(()=>window.__productionOpeningReady,undefined,{timeout:120000});
  await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:30000});
+ // Observe public HUD changes only. Transient animation errors can disappear before a timeout.
+ await page.evaluate(()=>{
+  const hud=document.querySelector('.game-ui'),prompt=hud.querySelector('.prompt'),events=window.__driveEvents=[];
+  const note=key=>{
+   if(events.length===30)events.shift();
+   events.push({ms:Math.round(performance.now()),key,hud:hud.className,prompt:prompt.textContent,
+    clock:hud.querySelector('.game-time')?.textContent,focus:document.activeElement?.tagName});
+  };
+  const observer=new MutationObserver(()=>note('HUD'));
+  observer.observe(hud,{attributeFilter:['class']});
+  observer.observe(prompt,{childList:true,characterData:true,subtree:true});
+  window.addEventListener('keydown',e=>{if(!e.repeat)note(e.code);},true);
+ });
  await page.keyboard.press('KeyM');await expect(page.locator('.world-map-panel')).toBeVisible();await expect(page.locator('.map-status')).toContainText('North is up');await page.locator('.world-map-panel canvas').click({position:{x:100,y:100}});await expect(page.locator('.map-status')).toContainText('Waypoint');await page.keyboard.press('KeyM');
+ await expect(page.locator('.world-map-panel')).toBeHidden();
  const before=await page.screenshot();await page.keyboard.down('KeyW');await page.waitForTimeout(800);await page.keyboard.up('KeyW');
  const after=await page.screenshot();expect(before.equals(after)).toBe(false);
  // Stay inside the native ten-unit search around the Greenwood at (2491, -1680); its task walks to the door.
@@ -219,6 +236,8 @@ try{
  if(!remote)await verifyOfflineShell();
  console.log(JSON.stringify({url,loaded:true,saveResume:true,walkingFramesChanged:true,nativeCarEntered:true,nativeMapWaypoint:true,pauseResume:true,cleanCampaignStart:true,eightSaveSlots:true,weaponAim:true,offlineShell:remote?undefined:true,errors,failedRequests:failures}));
 }catch(error){
+ if(page)console.error('Gameplay verification failure',JSON.stringify({url,errors,failures,
+  network:network.slice(-10),warnings:warnings.slice(-8),events:await page.evaluate(()=>window.__driveEvents).catch(()=>undefined)}));
  if(page){await mkdir('artifacts',{recursive:true});await page.screenshot({path:`artifacts/pages-${remote?'live':'production'}-failure.png`}).catch(()=>{});}
  throw error;
 }finally{await browser.close();await server?.close();}
