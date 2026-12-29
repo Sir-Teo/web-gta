@@ -271,6 +271,8 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // VEHICLE_SHOOT_LEFT and _RIGHT widgets above the steering arrows. On foot, looking behind.
  {action:'VEHICLE_LOOKLEFT',label:'◀ Look',code:'KeyQ',widget:{className:'look-left',icon:'shootLeft',art:'leftshoot'}},
  {action:'VEHICLE_LOOKRIGHT',label:'Look ▶',code:'KeyE',widget:{className:'look-right',icon:'shootRight',art:'shoot'}},
+ {action:'THROW_LEFT',label:'◀ Throw',code:'ThrowLeft',widget:{className:'look-left',icon:'shootLeft',art:'leftshoot'}},
+ {action:'THROW_RIGHT',label:'Throw ▶',code:'ThrowRight',widget:{className:'look-right',icon:'shootRight',art:'shoot'}},
  {action:'PED_LOOKBEHIND',label:'Look back',code:'MouseMiddle'},
  // Flying: the landing gear of a plane that retracts it, once in the air, and the Hydra's vertical lift (the PC's G and T).
  {action:'AIRCRAFT_GEAR',label:'Gear',code:'KeyG'},{action:'AIRCRAFT_VTOL',label:'VTOL',code:'KeyT'},

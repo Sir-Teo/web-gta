@@ -151,6 +151,12 @@ export function updateScriptPad(
   if(remoteAction==='cancel')pad.circle=action?255:0;
   else if(action)pad.circle=255;
  }
+ // BCOUR reads a shoulder and Circle together, then waits for release.
+ // Keep the tap on the script pad so it cannot charge a BMX hop.
+ if(controls==='driving'){
+  if(input.scriptDown('ThrowLeft'))pad.leftShoulder2=pad.circle=255;
+  if(input.scriptDown('ThrowRight'))pad.rightShoulder2=pad.circle=255;
+ }
  // A package grab has no gun, aim or drive-by side effect.
  if(input.scriptDown('Grab'))pad.leftShoulder1=255;
  if(input.scriptDown('MenuUp'))pad.dpadUp=255;

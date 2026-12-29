@@ -7553,6 +7553,14 @@ async function boot() {
      if(flying){for(let i=asked.length-1;i>=0;i--)if(asked[i]==='VEHICLE_LOOKLEFT'||asked[i]==='VEHICLE_LOOKRIGHT')asked.splice(i,1);}
      else if(inVehicle&&!held&&(playerPassenger?.driveBy||mission?.runtime.game.playerInfo.canDoDriveBy!==false&&(playerPassenger||inv.inSlot(inv.slotOf(28))!==undefined)))asked.push('VEHICLE_LOOKLEFT','VEHICLE_LOOKRIGHT');
     }
+    // BCOUR on Android polls widgets 16/17 to throw directly. Keep the
+    // driver's Hop or Fire separate from the courier's delivery controls.
+    if(!held&&fleet?.occupiedBike&&mission?.missionText==='BCOU'&&mission.runtime.hasNamedThread('BCOUR')){
+     for(let i=0;i<asked.length;i++){
+      if(asked[i]==='VEHICLE_LOOKLEFT')asked[i]='THROW_LEFT';
+      if(asked[i]==='VEHICLE_LOOKRIGHT')asked[i]='THROW_RIGHT';
+     }
+    }
     touch.setVisible(!paused&&!loadingCheckpoint()&&!navigation?.open&&!arsenal.open&&!(gamepad.lastUsed>lastTouchAt));
     const activity=!out&&!scene&&inVehicle&&worldCar?.hydraulics
      ?mission?.runtime.hasNamedThread('LOWGAME')?'lowrider':held&&game?.help.message==='S6_37'?'wager':undefined

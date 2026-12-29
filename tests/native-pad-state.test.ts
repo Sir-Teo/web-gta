@@ -113,3 +113,15 @@ test('the RC Baron keeps the gun separate from Circle while the RC Goblin retain
   expect(circle(key)).toBe(0);
  }
 });
+
+test('the courier widgets use the driving pad shoulders and Circle without the hop input',()=>{
+ const pads=new ScmPads();
+ for(const mode of ['driving','thirdPerson'] as const){
+  for(const key of ['ThrowLeft','ThrowRight','']){
+   updateScriptPad(pads,{scriptDown:code=>code===key,scriptMouseMovement:{x:0,y:0},tilt:undefined,stick:undefined,bicycleLean:0},mode,true,false,false);
+   const throwing=mode==='driving'&&!!key;
+   expect(pads.pads[0]).toMatchObject({leftShoulder1:0,circle:throwing?255:0,
+    leftShoulder2:throwing&&key==='ThrowLeft'?255:0,rightShoulder2:throwing&&key==='ThrowRight'?255:0});
+  }
+ }
+});

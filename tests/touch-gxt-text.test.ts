@@ -266,3 +266,21 @@ test('flight school keeps the two bank directions and uses aircraft controls on 
  setControlNaming({keys:false,flying:false});
  expect(gxtHudText('~k~~VEHICLE_STEERLEFT~ / ~k~~VEHICLE_BRAKE~')).toBe('TILT LEFT / BRAKE');
 });
+
+test('courier help names the two throw widgets on touch and the existing physical controls otherwise',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('BCOU_84'));
+ text.loadMissionText('BCOU');setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ setControlNaming({vehicle:true,bicycle:true});
+ expect(help()).toMatch(/◀ THROW.*THROW ▶.*reclaim/);
+ setControlNaming({keys:true});expect(help()).toMatch(/Q or E.*LEFT MOUSE/);
+ setControlNaming({keys:false,pad:'xbox'});expect(help()).toMatch(/LT or RT.*press B/);
+});
+
+test('the Dumper tip names the actual Tipper drag and the two physical directions',()=>{
+ const text=new NativeText(pc),help=()=>gxtHudText(text.get('QUAR_H1'));
+ text.loadMissionText('QUARRY');setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ setControlNaming({vehicle:true,loader:true});
+ expect(help()).toMatch(/TIPPER down to raise.*up to lower/);
+ setControlNaming({keys:true});expect(help()).toMatch(/NUM 2.*NUM 8/);
+ setControlNaming({keys:false,pad:'xbox'});expect(help()).toMatch(/RIGHT STICK DOWN.*RIGHT STICK UP/);
+});

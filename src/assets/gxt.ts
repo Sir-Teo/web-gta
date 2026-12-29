@@ -146,6 +146,8 @@ export class NativeText {
     return gear+(key==='MAN2_72'?' to lower the landing gear.':' to raise or lower the landing gear.');
    }
   }
+  if(touch&&this.mission?.name==='BCOU'&&key==='BCOU_84')return 'Tap ◀ THROW or THROW ▶ to launch an item. Ride over a missed item to reclaim it.';
+  if(touch&&this.mission?.name==='QUARRY'&&key==='QUAR_H1')return "Drag TIPPER down to raise the Dumper's loader or up to lower it.";
   // The browser forklift uses vertical travel on the Lift widget.
   // Its pad axis is positive down, which raises the forks.
   if(this.mission?.name==='HEIST9'&&key==='HM9_53')return touch?'Drag LIFT down to lift the door.':'Hold ~k~~VEHICLE_TURRETUP~ to lift the door.';
