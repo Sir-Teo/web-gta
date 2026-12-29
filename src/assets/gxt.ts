@@ -148,6 +148,8 @@ export class NativeText {
   }
   if(touch&&this.mission?.name==='BCOU'&&key==='BCOU_84')return 'Tap ◀ THROW or THROW ▶ to launch an item. Ride over a missed item to reclaim it.';
   if(touch&&this.mission?.name==='QUARRY'&&key==='QUAR_H1')return "Drag TIPPER down to raise the Dumper's loader or up to lower it.";
+  // HEIST1 chooses the retry timer at mission start, even if a keyboard or pad takes over.
+  if(naming.touch&&this.mission?.name==='HEIST1'&&key==='HEIH9')return 'Stay near the receptionist for a moment to restart the conversation.';
   // The browser forklift uses vertical travel on the Lift widget.
   // Its pad axis is positive down, which raises the forks.
   if(this.mission?.name==='HEIST9'&&key==='HM9_53')return touch?'Drag LIFT down to lift the door.':'Hold ~k~~VEHICLE_TURRETUP~ to lift the door.';

@@ -132,6 +132,20 @@ test('WINCH_V names the gestures and buttons that actually wind and release the 
  expect(gxtHudText('~k~~PED_FIREWEAPON~')).toBe('ROCKET');
 });
 
+test('HEIST1 explains the timed receptionist retry even with a keyboard or pad on a touch screen',()=>{
+ const text=new NativeText(pc),help=()=>text.get('HEIH9');
+ text.loadMissionText('HEIST1');setTouchText(TOUCH_GXT_TEXT);
+ const original=help();
+ expect(original).toContain('~k~~PED_ANSWER_PHONE~');
+ useTouchControlNames(true);
+ const timed=help();
+ expect(timed).toContain('Stay near the receptionist');
+ expect(timed).not.toContain('~k~');
+ setControlNaming({keys:true});expect(help()).toBe(timed);
+ setControlNaming({keys:false,pad:'xbox'});expect(help()).toBe(timed);
+ useTouchControlNames(false);setControlNaming({pad:'xbox'});expect(help()).toBe(original);
+});
+
 test('the roller door names the positive forklift axis on each input device',()=>{
  const text=new NativeText(pc),help=()=>gxtHudText(text.get('HM9_53'));
  text.loadMissionText('HEIST9');
