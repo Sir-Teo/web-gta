@@ -338,6 +338,20 @@ test('N.O.E. waits for the Rustler, then sets health before the original heading
  expect(events).toEqual([[1234,2000],[1234,180]]);
 });
 
+test.each([false,true])('school previews fade in and hand control to the course at the right speed (touch %s)',touch=>{
+ for(const [id,preview,exits] of [[71,1713,[3304,3661]],[119,1441,[2136]],[120,734,[1639]]] as const){
+  const fade=vi.fn();
+  const {run}=fixture(id,{fade},touch);
+  run(preview);
+  expect(fade).toHaveBeenCalledWith(touch?1000:500,1,0);
+  for(const exit of exits){
+   fade.mockClear();
+   run(exit);
+   expect(fade).toHaveBeenCalledWith(touch?150:500,0,0);
+  }
+ }
+});
+
 test.each([false,true])('The 180 places all five cones on the correct turn radius (touch %s)',touch=>{
  const {t,runtime,run}=fixture(71,{},touch);
  const cones=Array.from({length:5},(_,index)=>{

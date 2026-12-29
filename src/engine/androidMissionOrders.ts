@@ -462,6 +462,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    break;
   }
   case 71:{ // DSKOOL
+   literal('DO_FADE',[1713],0,1000);
+   literal('DO_FADE',[3304,3661],0,150);
    // Android +30887 starts the lesson above speed 1, including a rolling car
    // with neither pedal held. +5068 compares velocity samples for the 360.
    rules.set(31258,(t,i)=>{i.opcode=0;i.end=t.base+31281;});
@@ -667,6 +669,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    });
    break;
   case 119: // BOAT +2954, +4537, +7353, +11715, +13698
+   literal('DO_FADE',[1441],0,1000);
+   literal('DO_FADE',[2136],0,150);
    // +3091 gives reverse help as soon as the first clock starts.
    // Do not bring the hint back 4.5 seconds later after a tap.
    before(2964,'SET_LVAR_INT','PRINT_HELP',{type:9,value:'BOAT_A5'});
@@ -680,6 +684,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    });
    break;
   case 120:{ // BSKOOL
+   literal('DO_FADE',[734],0,1000);
+   literal('DO_FADE',[1639],0,150);
    // Android graduates after 360, 180, Wheelie and Jump & Stop.
    // Keep the six-test path for saves that already unlocked the stoppies.
    const fourTests=(t:ScmThread)=>t.readInt({type:2,value:8648})<=4;
