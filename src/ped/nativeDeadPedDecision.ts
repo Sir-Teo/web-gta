@@ -1,4 +1,4 @@
-import {TASK,makeDecision,type DecisionChoice,type DecisionMaker,type Relationship} from './nativeDecisionMaker';
+import {TASK,type DecisionChoice,type DecisionMaker} from './nativeDecisionMaker';
 /* CEventDeadPed (event 11) as the default decision makers answer it on foot, from data/decision/allowed (GangMbr,
  * Cop, R_Norm, R_Tough, R_Weak.ped; CDecisionMakerTypesFileLoader::LoadDecisionMaker's layout). Chances are by the
  * dead ped's relationship to the observer: friend, threat, player, neutral. */
@@ -13,7 +13,7 @@ export const DEAD_PED_DECISION_ROWS:readonly (readonly DecisionChoice[])[]=[
  [row(TASK.none,[10,10,10,10]),row(TASK.investigateDeadPed,[10,30,60,50]),row(TASK.smartFleeEntity,[80,60,30,40])],
 ];
 const makers:DecisionMaker[]=DEAD_PED_DECISION_ROWS.map(choices=>new Map([[DEAD_PED_EVENT,choices]]));
-/** The drawn task (CDecision::MakeDecision; LOOK_AT_ENTITY_OR_COORD is an avoided task, so gang members do nothing). */
-export function deadPedDecisionTask(decisionMaker:number|undefined,relationship:Relationship,random:()=>number){
- return makeDecision(makers[decisionMaker??2]??makers[2],DEAD_PED_EVENT,relationship,false,random);
+/** Fallback when decision files are unavailable. The separate LOOK_AT request still uses this row. */
+export function deadPedDecisionMaker(decisionMaker:number|undefined){
+ return makers[decisionMaker??2]??makers[2];
 }

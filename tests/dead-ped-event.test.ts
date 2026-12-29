@@ -1,10 +1,12 @@
 import {expect,test} from 'vitest';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
-import {TASK} from '../src/ped/nativeDecisionMaker';
+import {EVENT,TASK} from '../src/ped/nativeDecisionMaker';
 
 const ped=(x:number,y:number,z:number,heading:number,extra:object={})=>({actor:{player:{position:{x,y,z},heading}},health:100,down:0,decisionMaker:2,...extra} as any);
-const event=(dead:any,people:any[],decide:(p:any)=>number|undefined=()=>TASK.investigateDeadPed)=>
- Object.assign(Object.create(WorldPedestrians.prototype),{people,decide,relationshipTo:()=>3,deadPedRandom:()=>.5,takesPriority:(o:any)=>!o.busy,playerView:()=>undefined}).deadPedEvent(dead);
+const event=(dead:any,people:any[],task?:number)=>
+ Object.assign(Object.create(WorldPedestrians.prototype),{people,
+  scriptDecisionMaker:()=>task===undefined?undefined:new Map([[EVENT.deadPed,[{task,chances:[100,100,100,100],onFoot:true,inVehicle:false}]]]),
+  relationshipTo:()=>3,deadPedRandom:()=>.5,takesPriority:(o:any)=>!o.busy,playerView:()=>undefined}).deadPedEvent(dead);
 
 test('CEventDeadPed reaches a ped within 8 units in 3D with the body ahead, cops too, but not a body under water',()=>{
  const body=ped(0,0,0,0),level=ped(0,0,-5,0),above=ped(0,7,-5,0),cop=ped(0,0,5,Math.PI,{officer:true});
@@ -15,7 +17,7 @@ test('CEventDeadPed reaches a ped within 8 units in 3D with the body ahead, cops
  // A cop hears the event; without a script decision maker the Cop one answers nothing.
  expect(cop.investigate?.phase).toBe('stand');
  const plainCop=ped(0,0,5,Math.PI,{officer:true,decisionMaker:1});
- event(body,[body,plainCop],()=>undefined);
+ event(body,[body,plainCop]);
  expect(plainCop.investigate).toBeUndefined();
  const drowned=ped(0,0,0,0,{drowned:true}),near=ped(0,0,-3,0);
  event(drowned,[drowned,near]);
@@ -37,7 +39,7 @@ test('a witness already looking at the body does not start another response',()=
 
 test('a decision maker can choose a timed standalone duck rather than investigate or flee',()=>{
  const body=ped(0,0,0,0),witness=ped(0,0,-5,0);
- event(body,[body,witness],()=>TASK.duckForever);
+ event(body,[body,witness],TASK.duckForever);
  expect(witness).toMatchObject({duckTimer:65.535,actor:{player:{crouched:true}}});
  expect(witness.investigate).toBeUndefined();
 });
@@ -60,4 +62,34 @@ test('the player only starts a corpse glance when nearby, facing it and free to 
  expect(crowd.playerLookTarget).toBeUndefined();
  crowd.clearPlayerLookAt();crowd.deadPedEvent(body);
  expect(crowd.playerLookTarget).toBe(body);
+});
+
+test('a gang witness tracks a fallen neutral for two seconds without starting a primary response',()=>{
+ const head={x:0,y:.3,z:0};
+ const body=ped(0,0,0,0,{health:0,view:{headPosition:()=>head}});
+ const gang=ped(0,0,-4,0,{decisionMaker:0}),busy=ped(0,0,-5,0,{decisionMaker:0,look:{endTime:9000}});
+ const seated=ped(0,0,-6,0,{decisionMaker:0,view:{inVehiclePose:true}});
+ const passenger=ped(0,0,-3,0,{view:{inVehiclePose:true}});
+ const people=[body,gang,busy,seated,passenger];
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{people,clock:3,relationshipTo:()=>3,deadPedRandom:()=>.1,playerView:()=>undefined});
+ crowd.deadPedEvent(body);
+ expect(gang.look?.endTime).toBe(5000);
+ expect(gang.trackedLook.position()).toBe(head);
+ expect(gang.highestEvent).toEqual({type:11,priority:15});
+ expect(gang.event).toBeUndefined();
+ expect(gang.investigate).toBeUndefined();
+ expect(busy.look.endTime).toBe(9000);
+ expect(seated.look).toBeUndefined();
+ expect(passenger.investigate).toBeUndefined();
+ people.shift();
+ expect(gang.trackedLook.position()).toBeUndefined();
+});
+
+test('an empty script table records a visible body without inheriting a gang glance',()=>{
+ const body=ped(0,0,0,0,{health:0}),guard=ped(0,0,-4,0,{decisionMaker:0});
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{people:[body,guard],relationshipTo:()=>3,scriptDecisionMaker:()=>new Map(),playerView:()=>undefined});
+ crowd.deadPedEvent(body);
+ expect(guard.highestEvent?.type).toBe(11);
+ expect(guard.look).toBeUndefined();
+ expect(guard.event).toBeUndefined();
 });

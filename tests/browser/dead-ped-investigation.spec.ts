@@ -1,4 +1,55 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
+
+test('COPCAR witnesses record a stealth death even when only one glances at the body',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);await stageGroveStreet(page);
+ const handles=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  // Both witnesses face west toward the civilian, four and seven metres away.
+  return [2,6,9].map((x,i)=>m.peds.create(i?24:4,i?100:7,{x:p.x+x,y:-p.z,z:p.y}));
+ });
+ await page.waitForFunction(ids=>ids.every(h=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(h);
+  return p?.view&&!p.collisionWait&&p.actor.player.grounded;
+ }),handles);
+ const result=await page.evaluate(async ids=>{
+  const {readScmHeader}=await import('/src/assets/scm.ts' as string);
+  const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world,crowd=g.pedestrians();
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  const {start}=readScmHeader(bytes).missions[124];
+  // COPCAR copies the mission default, clears event 41 and makes its criminals hostile
+  // to civilians. Give each witness its own copy and clear event 11 only on the second.
+  const setup=new Uint8Array([...bytes.subarray(start+1263,start+1277),...bytes.subarray(start+18090,start+18254),0x4e,0]);
+  const witnesses=ids.slice(1);
+  for(const [i,h] of witnesses.entries()){
+   const {thread}=m.runtime.start(0,[],{space:setup,mission:true});
+   thread.usesMissionCleanup=false;
+   thread.locals.setInt32(50*4,h,true);
+   thread.run(g.gameTimeMs(),100,1);
+   if(i===1)world.clearPedDecisionMakerEventResponse(thread.locals.getInt32(267*4,true),11);
+   world.setCharHeading(h,90);
+   crowd.clearLookAt(m.peds.entity(h));
+  }
+  // Complete the wound in this tick so the mission loop cannot clear the received events first.
+  const victim=m.peds.entity(ids[0]);
+  crowd.clearMissionEvents();
+  crowd.stealthKill(victim.id,g.sim.player.position);
+  crowd.stepStealthVictim(victim,victim.stealth.remaining+.01);
+  return {health:victim.health,witnesses:witnesses.map(h=>{
+   const ped=m.peds.entity(h);
+   return {highest:world.getCharHighestPriorityEvent(h),responding:world.pedIsRespondingToEvent(h,11),
+    investigating:!!ped.investigate,looking:!!ped.look,atBody:ped.lookTarget===victim};
+  })};
+ },handles);
+ expect(result.health).toBe(0);
+ expect(result.witnesses).toEqual([
+  {highest:11,responding:false,investigating:false,looking:true,atBody:true},
+  {highest:11,responding:false,investigating:false,looking:false,atBody:false},
+ ]);
+});
 
 test('a stealth kill sends a ped who saw it to investigate the body: stand, run to 2 m, face, look, gesture, walk back; a weak one flees',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');const result=await page.evaluate(async()=>{
@@ -47,7 +98,12 @@ test('a stealth kill sends a ped who saw it to investigate the body: stand, run 
    const {TASK}=await import('/src/ped/nativeDecisionMaker.ts' as string);
    stand(watcher,o.x,o.z+5,Math.PI);
    watcher.pedType='GANG1';
-   crowd.decide=(p:any)=>p===watcher?TASK.investigateDeadPed:TASK.none;
+   // Supply a single enabled row so the main response and look use the same table.
+   const forceResponse=(actor:any,task:number)=>{
+    actor.decisionMaker=99;
+    crowd.scriptDecisionMaker=(slot:number)=>new Map([[11,slot===99?[{task,chances:[100,100,100,100],onFoot:true,inVehicle:false}]:[]]]);
+   };
+   forceResponse(watcher,TASK.investigateDeadPed);
    crowd.onScreen=()=>true;
    crowd.deadPedEvent(victim);
    const gangClips:string[]=[];
@@ -60,17 +116,20 @@ test('a stealth kill sends a ped who saw it to investigate the body: stand, run 
    stand(watcher,o.x,o.z+5,Math.PI);
    watcher.investigate=undefined;
    crowd.clearLookAt(watcher);
+   forceResponse(watcher,TASK.investigateDeadPed);
    crowd.populationStreamingBusy=()=>true;
    crowd.deadPedEvent(victim);
    const busyPhases=new Set<string>();
    for(let i=0;i<600&&watcher.investigate;i++){tick();busyPhases.add(watcher.investigate?.phase??'done');}
    delete crowd.populationStreamingBusy;
    stand(behind,o.x+2,o.z+4,Math.PI);
-   crowd.decide=(p:any)=>p===behind?TASK.duckForever:TASK.none;
+   watcher.decisionMaker=2;
+   forceResponse(behind,TASK.duckForever);
    crowd.deadPedEvent(victim);
    for(let i=0;i<210;i++)tick();
    const duck={crouched:behind.actor.player.crouched,remaining:behind.duckTimer};
    stand(behind,o.x+2,o.z+4,Math.PI);
+   forceResponse(behind,TASK.duckForever);
    behind.event=undefined;behind.duckTimer=0;
    crowd.waterLevel=()=>victim.actor.player.position.y+3;
    crowd.deadPedEvent(victim);

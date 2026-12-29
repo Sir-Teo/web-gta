@@ -49,7 +49,7 @@ import {nativeJumpStatLaunch} from './nativePlayerJump';
 import {NATIVE_JUMP_GRAVITY,NATIVE_PED_AIR_RESISTANCE,turnToward} from './nativePlayerLocomotion';
 import {CLIMB,NativeClimbTask,initialClimbHeight,testForClimb,type ClimbEntity,type ClimbPedState} from '../ped/nativeClimb';
 import {landingDamage} from './health';
-import {deadPedDecisionTask} from '../ped/nativeDeadPedDecision';
+import {deadPedDecisionMaker} from '../ped/nativeDeadPedDecision';
 import {gangMemberArmed,randomGangWeapon} from './nativeGangWeapons';
 import {draggedOutDecisionTask} from '../ped/nativeJackedDecision';
 /** The attractor types the street uses: ATMs, seats, bus stops, pizza counters, shop windows (LOOK_AT) and steps. */
@@ -2742,11 +2742,16 @@ export class WorldPedestrians {
     if(o===dead||o.health<=0||o.down>0||o.investigate||o.follow||o.look&&o.lookTarget===dead)continue;
     const q=o.actor.player.position,dx=b.x-q.x,dy=b.y-q.y,dz=b.z-q.z;
     if(dx*dx+dy*dy+dz*dz>64||dx*Math.sin(o.actor.player.heading)+dz*Math.cos(o.actor.player.heading)<0)continue;
-    const relationship=this.relationshipTo(o,dead);
-    const task=this.decide(o,EVENT.deadPed,relationship,this.deadPedRandom)??deadPedDecisionTask(o.decisionMaker,relationship,this.deadPedRandom);
-    if(task===TASK.none)continue;
+    const relationship=this.relationshipTo(o,dead),inVehicle=!!o.view?.inVehiclePose;
+    const dm=this.scriptDecisionMaker?.(o.decisionMaker)??this.catalog?.decisionMakers?.[o.decisionMaker]??deadPedDecisionMaker(o.decisionMaker);
+    // CEventGroup::Add triggers the glance and records the sighting even without a primary task.
+    // CEventDeadPed::GetSourceEntity (Android 0x4ef134) returns the body.
+    if(!o.look&&hasResponseTask(dm,EVENT.deadPed,relationship,inVehicle,TASK.lookAt)){
+     this.startTrackedLook(o,2000,()=>this.people.includes(dead)?dead.view.headPosition():undefined,dead);
+    }
     this.noteEvent(o,EVENT.deadPed);
-    if(!this.takesPriority(o,EVENT.deadPed,dead))continue;
+    const task=makeDecision(dm,EVENT.deadPed,relationship,inVehicle,this.deadPedRandom);
+    if(task===TASK.none||!this.takesPriority(o,EVENT.deadPed,dead))continue;
     if(task===TASK.investigateDeadPed){
      o.event={type:EVENT.deadPed,source:dead};
      o.investigate={phase:'stand',time:1,body:dead,start:{x:q.x,z:q.z},lookMs:5000+Math.floor(this.deadPedRandom()*2000)};o.loiter=false;
