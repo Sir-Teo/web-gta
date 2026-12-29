@@ -7,6 +7,9 @@ test('HEIST4 accepts four distinct police motorcycles on the moving Packer',asyn
  test.skip(process.env.SWEEP_VERIFY_HEIST4!=='1','Cop Wheels');
  test.setTimeout(370000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{
+  if(m.type()==='warning'&&m.text().includes('Terrain window installed without support confirmation'))errors.push(m.text());
+ });
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await endStoryMission(page);
  await recordScenario(page,99,'City access, travel to each original bike, F to board, line up 11 m behind the moving truck at its speed plus 8, W to ride the ramps. F to dismount. Script handles loading, departure and award.');
@@ -45,8 +48,11 @@ test('HEIST4 accepts four distinct police motorcycles on the moving Packer',asyn
     if(v&&!mount&&bikes.some(k=>k.handle===v&&k.phase===2)){
      if(ms-(mem.exit??-5000)>1800){mem.exit=ms;act='leave';}
     }else if(!v&&!mount&&!mem['go'+index]){
-     w.setPedCoordinates(1,f(246+index)+1.7,f(250+index),f(254+index));mem['go'+index]=ms;act='go'+index;
-    }else if(!v&&!mount&&bike&&ms-mem['go'+index]>650&&ms-(mem.board??-5000)>1800){
+     // The hospital officer rides away as soon as he reaches the bike.
+     // Stage CJ beside its seat so F does not start a chase after the officer.
+     w.setPedCoordinates(1,f(246+index)+(index===3?.95:1.7),f(250+index),f(254+index));mem['go'+index]=ms;act='go'+index;
+    }else if(!v&&!mount&&bike&&ms-mem['go'+index]>(index===3?150:650)&&ms-(mem.board??-5000)>1800){
+     if(Math.hypot(p.x-bike.pos.x,p.y-bike.pos.y)>4)throw Error('Assigned police bike left the pickup '+index);
      mem.board=ms;act='board'+index;
     }else if(bike&&v===bike.h&&target.phase===1&&ms-mem.board>800&&ms-(mem.approach??-5000)>2400){
      // Start on the road, outside both PC 2352846 loading zones. The

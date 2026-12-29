@@ -184,6 +184,8 @@ export class WorldBike extends DrivableVehicle {
  get isBike(){return !this.quad;}
  /** Motor-driven controls, including the quad. */
  get motorbike(){return !BMX_MODELS.has(this.modelId);}
+ /** Current suspension hits only. Wheel contact timers can outlast a ramp. */
+ get onVehicleDeck(){return !!this.bikeContactFrame?.vehicleSupport;}
  /** No ground under the wheels. */
  get airborne(){return this.bikeContactFrame?this.bikeContactFrame.ratios.every(ratio=>ratio===1):!this.wheelsDown();}
  /** Whether the front and rear wheels have remaining ground contact time. */
@@ -491,7 +493,7 @@ export class WorldBike extends DrivableVehicle {
  alwaysSkidMarks=false;
  private readonly tarmacAdhesion:number;
  wetRoads=0;
- private bikeContactFrame?:{ratios:BikeSuspensionLines;front:number;rear:number};
+ private bikeContactFrame?:{ratios:BikeSuspensionLines;front:number;rear:number;vehicleSupport:boolean};
  private readonly collisionLighting=new Uint8Array(4).fill(DEFAULT_COLLISION_LIGHT);
  collisionLightForWheel(wheel:number){return this.collisionLighting[wheel];}
  contactBrightness(night:number){
@@ -1458,6 +1460,7 @@ export class WorldBike extends DrivableVehicle {
  /** Use the same four line results for suspension, wheel contact time and per-line compression. */
  private sampleSuspension(p:WorldPoint,q:RAPIER.Rotation,down:WorldPoint,dt:number,sources?:ReadonlyMap<number,InstalledCollisionSource>){
   const {body,sim}=this,{world,playerCollider}=sim;
+  let vehicleSupport=false;
   const contacts=this.suspensionLines.map((line,index):MotorcycleContact|undefined=>{
    const o=rotate(q,{x:line.x,y:line.z,z:-line.y}),origin={x:p.x+o.x,y:p.y+o.y,z:p.z+o.z};
    // Native wheel lines intersect the model's surface. A line beginning inside a box can cross its exit face.
@@ -1468,6 +1471,7 @@ export class WorldBike extends DrivableVehicle {
    if(compression>=1)return;
    const source=sources?.get(hit.collider.handle)?.source;
    const surface=source&&nativeCollisionSurface(source,hit);
+   if(hit.normal.y>.25&&isVehicleCollisionPart(hit.collider))vehicleSupport=true;
    const material=this.lineMaterials[index]=surface?.material??0;
    if(surface)this.collisionLighting[index]=surface.light;
    const d=hit.timeOfImpact,point={x:o.x+down.x*d,y:o.y+down.y*d,z:o.z+down.z*d};
@@ -1476,7 +1480,7 @@ export class WorldBike extends DrivableVehicle {
   });
   const ratios:BikeSuspensionLines=[contacts[0]?.compression??1,contacts[1]?.compression??1,contacts[2]?.compression??1,contacts[3]?.compression??1];
   const {front,rear}=stepNativeBikeContactTimers(this.suspensionTimers,ratios,dt*50);
-  this.bikeContactFrame={ratios,front,rear};
+  this.bikeContactFrame={ratios,front,rear,vehicleSupport};
   // A missed line retains its last surface while the contact timer is still active.
   this.tyreContacts[0]=front?contacts[ratios[0]<ratios[1]?0:1]??this.tyreContacts[0]:undefined;
   this.tyreContacts[1]=rear?contacts[ratios[2]<ratios[3]?2:3]??this.tyreContacts[1]:undefined;

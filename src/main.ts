@@ -10679,7 +10679,9 @@ async function boot() {
           // A jump can outlast all four terrain retries (the CAT2 bridge).
           // Check hull clearance in flight, then resume wheel checks on contact.
           const jumping=exteriorFollow&&bike.isBike&&bike.body.isDynamic()&&bike.airborne;
-          if(!scriptArrival&&!jumping)return bike.assertTerrainSupport(handles);
+          // HEIST4 rides the truck ramp before the script clamps the bike to its deck.
+          const carried=exteriorFollow&&(attachedVehicles.has(bike)||bike.onVehicleDeck);
+          if(!scriptArrival&&!jumping&&!carried)return bike.assertTerrainSupport(handles);
           assertInstalledVehicleClearance(sim.world,handles,bike.body,bike.assets.collision.bounds);
           return {...p};
         }
@@ -10688,7 +10690,9 @@ async function boot() {
           assertInstalledBoatClearance(sim.world,handles,boat.body,boat.assets.collision!.bounds);
           return {...p};
         }
-        if(checkPedClearance)return assertInstalledPedClearance(sim.world,handles,sim.playerBody.translation(),sim.player.crouched,sim.pendingPedPlacement);
+        // The deck of a moving vehicle can support the player during a dismount.
+        const support=exteriorFollow&&!checkPedClearance?sim.standingOnBody():undefined;
+        if(checkPedClearance||support&&isVehicleCollisionPart(support.hit.collider))return assertInstalledPedClearance(sim.world,handles,sim.playerBody.translation(),sim.player.crouched,sim.pendingPedPlacement);
         const center=sim.playerBody.translation();
         const foot=assertInstalledSceneSupport(sim.world,handles,center,sim.player.crouched,retainedSupport);
         if(committing&&retainedSupport?.allowRaisedFloor&&foot.y+sim.playerCenterHeight>center.y+.001)raisedFloor=foot.y;
