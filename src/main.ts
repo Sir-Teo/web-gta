@@ -675,7 +675,6 @@ import {extraPlayerShadows,pedShadowPool} from './render/nativePedShadows';
 import {fxQuality,playerRealTimeShadow,setFxQuality,setRealTimeShadows} from './simulation/fx/fxQuality';
 import {DRAW_DISTANCE_DEFAULT,lodDistMultiplier,setDrawDistance,setViewDistance} from './render/lodDistance';
 import {CAR_REFLECTIONS} from './assets/nativeCarEnvMap';
-import {stickSteering} from './input/stickSteering';
 import {touchHaptic} from './input/haptics';
 import {roadShake,thunderShake} from './engine/nativePadShakes';
 import {TouchQuality,QUALITY_PRESETS,devicePreset,type QualityContext} from './core/autoQuality';
@@ -8790,12 +8789,13 @@ async function boot() {
           upDown:(Number(input.down('Numpad2'))-Number(input.down('Numpad8')))*128||input.loaderAxis||0,
          };
          // GetHydraulicJump reads ShockButtonR, TOGGLE_SUBMISSIONS in a car: the '2' key and numpad plus.
-         const hovercraftStick=fleet?.occupied?.modelId===539?input.activeStick:undefined;
-         const steerUpDown=Number(input.down('ArrowDown'))-Number(input.down('ArrowUp'));
+         // CAutomobile::ProcessAI reads both axes in the air and tests
+         // the accelerator separately for pitch (Android 0x6ac2f4, 0x6ac450).
+         const steerUpDown=input.vehiclePitch();
          carPad={carGun:input.down('ControlLeft')||input.down('ControlRight')||input.down('MouseFire'),carGunPressed:mouse||key,looking,hornJustDown:horn&&!hornHeldLast,stick,hydraulicJump:input.down('Digit2')||input.down('NumpadAdd'),
           // VEHICLE_STEERUP / STEERDOWN are the arrow keys on the PC; GetAccelerate is W (the port's arrows also drive).
           steerUpDown,accelerate:input.down('KeyW'),hovercraft:fleet?.occupied?.modelId===539?{
-           pitch:hovercraftStick?-(input.stickFromPad?hovercraftStick.y:stickSteering(hovercraftStick.y)):steerUpDown,
+           pitch:steerUpDown,
            gas:input.down('KeyW')?255:0,brake:input.down('KeyS')?255:0}:undefined};hornHeldLast=horn;}
         {const pressed=carPad.carGun&&!playerControlsDisabled(),fresh=pressed&&!remoteGunWasDown;remoteGunWasDown=pressed;
          // The remote detonation check runs before TankControl. Android's car

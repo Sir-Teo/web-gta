@@ -332,3 +332,20 @@ test('Burn and Lap instructions and lap numbers match the touch course',()=>{
  setControlNaming({keys:true});
  expect(read()).toEqual(desktop);
 });
+
+test('Alley Oop only advertises pitch with the two-axis stick',()=>{
+ const text=new NativeText(pc);
+ text.loadMissionText('DS');
+ const hint=()=>gxtHudText(text.get('DS1_33')),original=text.get('DS1_33');
+ setTouchText(TOUCH_GXT_TEXT);
+ useTouchControlNames(true,'stick');
+ expect(hint()).toContain('Release GAS');
+ expect(hint()).toContain('STICK up or down');
+ for(const steering of ['arrows','tilt'] as const){
+  useTouchControlNames(true,steering);
+  expect(hint()).toContain(steering==='arrows'?'ARROWS':'TILT');
+  expect(hint()).not.toMatch(/STICK|pitch/);
+ }
+ setControlNaming({keys:true});expect(text.get('DS1_33')).toBe(original);
+ setControlNaming({keys:false,pad:'xbox'});expect(text.get('DS1_33')).toBe(original);
+});

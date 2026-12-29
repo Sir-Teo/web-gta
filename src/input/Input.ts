@@ -310,10 +310,14 @@ export class Input {
     return {lean:this.bicycleLean,pedals:this.vehiclePedals()};
   }
   bicycleLean=0;
-  /** Forward pushes the nose down. Only touch uses the nonlinear steering curve. */
-  aircraftControls(brake:boolean){
+  /** CPad::GetSteeringUpDown (Android 0x49ca4c). Forward pitches the
+   * nose down. The touch stick uses the same curve as lateral steering. */
+  vehiclePitch(){
     const stick=this.activeStick;
-    const pitch=stick?-(this.stickFromPad?stick.y:stickSteering(stick.y)):Number(this.down('ArrowDown'))-Number(this.down('ArrowUp'));
+    return stick?-(this.stickFromPad?stick.y:stickSteering(stick.y)):Number(this.down('ArrowDown'))-Number(this.down('ArrowUp'));
+  }
+  aircraftControls(brake:boolean){
+    const stick=this.activeStick,pitch=this.vehiclePitch();
     const roll=stick?(this.stickFromPad?stick.x:stickSteering(stick.x)):Number(this.down('KeyD'))-Number(this.down('KeyA'));
     return {pitch,roll,brake,throttle:Number(this.down('KeyW'))-Number(this.down('KeyS')),rudder:Number(this.down('KeyE'))-Number(this.down('KeyQ'))};
   }

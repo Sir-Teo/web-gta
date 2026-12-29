@@ -39,3 +39,20 @@ test('aircraft use the touch curve, raw gamepad axes and keyboard fallback insid
  input.stickFromPad=true;
  expect(input.aircraftControls(false)).toEqual({throttle:1,pitch:-.25,roll:-.5,rudder:-1,brake:false});
 });
+
+test('car pitch uses a separate stick axis with keyboard fallback and no bike lean',()=>{
+ const target={addEventListener(){}};(globalThis as any).window??=target;
+ const input=new Input(target as unknown as HTMLCanvasElement,()=>{});
+ input.bicycleLean=.8;input.hold('KeyW');
+ expect(input.vehiclePitch()).toBe(0);
+ input.hold('ArrowUp');expect(input.vehiclePitch()).toBe(-1);
+ input.clear();input.hold('ArrowDown');input.stick={x:.02,y:-.08};
+ expect(input.vehiclePitch()).toBe(1);
+ input.clear();input.stick={x:-.35,y:.5};
+ expect(input.vehiclePitch()).toBe(-stickSteering(.5));
+ expect(input.vehicleSteering()).toBe(stickSteering(-.35));
+ input.stickFromPad=true;expect(input.vehiclePitch()).toBe(-.5);
+ input.stick.y=-.35;expect(input.vehiclePitch()).toBe(.35);
+ input.stick=undefined;input.tilt=.9;
+ expect(input.vehiclePitch()).toBe(0);
+});

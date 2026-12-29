@@ -100,6 +100,11 @@ export class NativeText {
   // The script font has no triangle glyphs for the touch menu's left and right arrows.
   if(touch&&this.mission){
    const table=this.mission.name;
+   if(table==='DS'&&key==='DS1_33'){
+    const control=naming.steering==='stick'?'Move the STICK up or down to adjust pitch.':
+     naming.steering==='arrows'?'Use the ARROWS to control the roll.':'Use TILT to control the roll.';
+    return 'Do a barrel roll and land upright. Release GAS in the air. '+control;
+   }
    if(table==='DS'&&(key==='DS1_29'||key==='DS1_73'))
     return (this.mission.table.get(hash)??'').replace(/\b5\b/,'3');
    if(table==='BURGLAR'&&key==='BURG23')return 'Move close to the item to pick it up.';
