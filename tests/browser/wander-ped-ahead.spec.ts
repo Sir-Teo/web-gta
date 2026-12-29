@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {scmOpcode} from '../../src/engine/scmOpcodes';
 import {endStoryMission,stageGroveStreet} from './freeRoam';
 
-const cases={pace:'another walker keeping pace',enabled:'a standing pedestrian ahead',disabled:'a non-colliding pedestrian ahead',
+const cases={disabledPlayer:'CJ in the path with collision off',pace:'another walker keeping pace',enabled:'a standing pedestrian ahead',disabled:'a non-colliding pedestrian ahead',
  walker:'collision disabled on the walker',aside:'a pedestrian beside the route',above:'a pedestrian above the route'};
 for(const setup of Object.keys(cases) as (keyof typeof cases)[])test(`TASK_WANDER_STANDARD with ${cases[setup]}`,async({page})=>{
  test.setTimeout(70000);
@@ -13,7 +13,7 @@ for(const setup of Object.keys(cases) as (keyof typeof cases)[])test(`TASK_WANDE
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
   const x=2506,y=-1681,z=g.groundAt(x,-y,18);
   w.clearExcitingStuffFromArea({x,y,z},20,true,true);
-  const h=m.peds.create(4,7,{x:x-3,y,z:z+1}),other=m.peds.create(4,7,{x:setup==='pace'?x-1.25:x,y:y+(setup==='aside'?1.2:0),z:z+1});
+  const h=m.peds.create(4,7,{x:x-3,y,z:z+1}),other=m.peds.create(4,7,{x:setup==='disabledPlayer'?x+10:setup==='pace'?x-1.25:x,y:y+(setup==='aside'?1.2:0),z:z+1});
   while(!m.peds.entity(h)?.actor||!m.peds.entity(other)?.actor)await new Promise(requestAnimationFrame);
   const entity=m.peds.entity(h),blocker=m.peds.entity(other),dm=r.game.decisionMakers.load(1,false);
   while(!entity.groundContactDue||!blocker.groundContactDue||!entity.pedScanner?.entities.includes(blocker))await new Promise(requestAnimationFrame);
@@ -24,6 +24,10 @@ for(const setup of Object.keys(cases) as (keyof typeof cases)[])test(`TASK_WANDE
    blocker.standardScanAt=Infinity;blocker.attractScan=Infinity;
    while(w.pedPosition(other).x<x-1)await new Promise(requestAnimationFrame);
   }else w.freezePedPosition(other,true);
+  if(setup==='disabledPlayer'){
+   w.setPedCoordinatesNoOffset(1,x,y,z+1);
+   w.setPedCollision(1,false);
+  }
   if(setup==='disabled')w.setPedCollision(other,false);
   if(setup==='walker')w.setPedCollision(h,false);
   if(setup==='above')w.setPedCoordinatesNoOffset(other,x,y,z+3);
@@ -48,8 +52,9 @@ for(const setup of Object.keys(cases) as (keyof typeof cases)[])test(`TASK_WANDE
    await new Promise(requestAnimationFrame);
   }
   const events=Array.from({length:180},(_,i)=>reader.locals.getInt32((513+i)*4,true)).filter(Boolean);
-  return {events,route,side,other:w.pedPosition(other),final:w.pedPosition(h),wandering:entity.scriptWanders};
+  return {events,route,side,cj:w.pedPosition(1),other:w.pedPosition(other),final:w.pedPosition(h),wandering:entity.scriptWanders};
  },{setup,opcode:scmOpcode('TASK_WANDER_STANDARD')});
+ if(setup==='disabledPlayer')expect(result.cj.x).toBeCloseTo(2506,1);
  if(setup==='pace')expect(result.other.x-result.final.x).toBeGreaterThan(1);
  expect(result.wandering).toBe(true);
  if(setup==='enabled'){

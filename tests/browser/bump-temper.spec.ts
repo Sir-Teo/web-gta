@@ -27,7 +27,7 @@ test('pedestrians react to incoming contact and discard separated or interrupted
     sim.lastMove={hits:[],velocity:{x:0,z}};
     if(o.sweep){
      sim.world.step();
-     sim.step(1/60,{x:0,y:0,jump:false,sprint:false,cameraYaw:0,animationMotion:{x:0,z:z/60},animationMotionSpace:'world'});
+     sim.step(1/60,{x:0,y:0,jump:false,sprint:false,cameraYaw:0,animationMotion:{x:0,z:z/60},animationMotionSpace:'world',pedBodies:crowd.bodyHandles});
     }
    };
    const bump=(o:Parameters<typeof stage>[0])=>{stage(o);crowd.beforeStep(1/60,[]);return ped.retaliate;};
@@ -63,6 +63,19 @@ test('pedestrians react to incoming contact and discard separated or interrupted
     stopped:bump(sweep),
     sweepHit:sim.lastMove.hits.includes(ped.collider.handle),
     appliedSpeed:sim.player.speed,
+    collisionOff:(()=>{
+     sim.setPlayerUsesCollision(false);
+     const pass=afterSweep(()=>{}),speed=sim.player.speed;
+     const overlap=bump({follow:false,pedSpeed:2,playerSpeed:5});
+     sim.setPlayerUsesCollision(true);
+     return {pass,speed,overlap,restored:bump(sweep)};
+    })(),
+    disabledAfterSweep:(()=>{
+     const result=afterSweep(()=>sim.setPlayerUsesCollision(false));
+     sim.setPlayerUsesCollision(true);
+     return result;
+    })(),
+    collisionInterrupted:afterSweep(()=>{sim.setPlayerUsesCollision(false);sim.setPlayerUsesCollision(true);}),
     playerTeleported:afterSweep(()=>{sim.flushPlayerTasks();placePlayer(1680.8,0);}),
     pedestrianTeleported:afterSweep(()=>crowd.placeScriptedPed(ped,{x:2490,y:12.55,z:1679.825,groundPending:false})),
     worldOnly:afterSweep(worldOnly),
@@ -91,6 +104,12 @@ test('pedestrians react to incoming contact and discard separated or interrupted
  expect(result.sweepHit).toBe(true);
  expect(result.appliedSpeed).toBeLessThan(.5);
  expect(result.stopped).toBeGreaterThan(0);
+ expect(result.collisionOff.pass).toEqual({hit:false,cooldown:0,retaliation:0});
+ expect(result.collisionOff.speed).toBeGreaterThan(4);
+ expect(result.collisionOff.overlap).toBe(0);
+ expect(result.collisionOff.restored).toBeGreaterThan(0);
+ expect(result.disabledAfterSweep).toEqual({hit:true,cooldown:0,retaliation:0});
+ expect(result.collisionInterrupted).toEqual({hit:true,cooldown:0,retaliation:0});
  expect(result.playerTeleported).toEqual({hit:true,cooldown:0,retaliation:0});
  expect(result.pedestrianTeleported).toEqual({hit:true,cooldown:0,retaliation:0});
  expect(result.worldOnly).toEqual({hit:true,cooldown:0,retaliation:0});

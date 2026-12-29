@@ -859,6 +859,7 @@ export class Simulation {
   setPlayerUsesCollision(uses:boolean){
     if(this.playerUsesCollision===uses)return;
     this.playerUsesCollision=uses;
+    if(!uses)this.clearPlayerSweep();
     this.playerCollider.setCollisionGroups(uses?0xffffffff:0);this.playerCollider.setSolverGroups(uses?PED_SOLVER_GROUPS:0);
   }
   vehicleOccupantDied(){
@@ -1063,7 +1064,7 @@ export class Simulation {
       const parent = collider.parent();
       if (!parent) return true;
       if (pushing.has(parent.handle) || this.playerPairs.has(parent)) return false;
-      return !pedestrians?.has(parent.handle) || (!stationary && collider.shape.type !== RAPIER.ShapeType.Ball);
+      return !pedestrians?.has(parent.handle) || (this.playerUsesCollision && !stationary && collider.shape.type !== RAPIER.ShapeType.Ball);
     } : undefined;
     const resolved = characterMovement(this.character, this.playerCollider,
       { x: requested.x, y: this.player.verticalSpeed * dt + carryY, z: requested.z }, filter, true,

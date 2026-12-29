@@ -10279,6 +10279,9 @@ export class WorldPedestrians {
    const canSeparate=(p:Pedestrian)=>!p.outsideArea&&p.health>0&&p.down===0&&p.body.isEnabled()&&p.collider.isEnabled();
    const bodies=this.people.filter(canSeparate).map(p=>p.actor.player.position);
    let pedColliders:Set<number>|undefined;
+   // SET_CHAR_COLLISION leaves CJ's capsule enabled so he stays on foot.
+   // Explicit contact tests and character sweeps bypass its collision groups.
+   const ignorePlayer=this.sim.playerUsesCollision===false?this.sim.playerCollider.handle:undefined;
    this.stepSwatRopes(dt);
    const attractorClockMs=Math.round(this.clock*1000);
    for(let index=0;index<this.people.length;index++){
@@ -11173,7 +11176,7 @@ export class WorldPedestrians {
    }
    // A sweep can stop CJ with zero applied speed. For contact within the controller's skin alone, check the
    // approach along the normal as CPhysical::ApplyCollision does, so separating capsules don't count as a bump.
-   if(!p.officer&&p.health>0&&p.down===0&&p.bumpCooldown<=0&&p.collider.isEnabled()&&this.sim.player.health>0&&this.sim.playerCollider.isEnabled()){
+   if(!p.officer&&p.health>0&&p.down===0&&p.bumpCooldown<=0&&p.collider.isEnabled()&&this.sim.player.health>0&&ignorePlayer===undefined&&this.sim.playerCollider.isEnabled()){
     const pp=this.sim.player.position,px=pp.x-state.position.x,pz=pp.z-state.position.z,lastMove=this.sim.lastMove;
     const mobile=!this.sim.playerFrozen&&!this.sim.playerHeld;
     const swept=mobile&&lastMove.hits.includes(p.collider.handle);
@@ -11870,7 +11873,8 @@ export class WorldPedestrians {
    const leanBody=p.gangLean&&!leanApproach&&p.gangLean.phase!=='face'?p.gangLean.car.car.body.handle:undefined;
    const contactFilter=p.down>0?notCarCollider:held?undefined:walkingFilter;
    const ignoredBody=leanBody??(order?.kind==='enterCar'?order.seatOverlap:undefined);
-   const filter=p.ignoredColliders||p.jumpVehicle||ignoredVehicle||ignorePeds||ignoredBody!==undefined?(c:RAPIER.Collider)=>!p.ignoredColliders?.has(c.handle)
+   const filter=p.ignoredColliders||p.jumpVehicle||ignoredVehicle||ignorePeds||ignorePlayer!==undefined||ignoredBody!==undefined?(c:RAPIER.Collider)=>
+    c.handle!==ignorePlayer&&!p.ignoredColliders?.has(c.handle)
     &&(ignoredBody===undefined||c.parent()?.handle!==ignoredBody)
     &&(!p.jumpVehicle||c.parent()!==p.jumpVehicle.body)
     &&!ignoredVehicle?.colliders.has(c.handle)&&!ignorePeds?.has(c.handle)
