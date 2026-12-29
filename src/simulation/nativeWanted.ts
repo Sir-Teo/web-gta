@@ -131,11 +131,14 @@ export class NativeWanted {
  setWantedLevel(level:number){if(CHEATS.isActive('neverWanted'))return;this.crimes.fill(undefined);this.chaos=WANTED_CHAOS[Math.max(0,Math.min(this.maximumWantedLevel,Math.floor(level)))];this.updateWantedLevel();}
  /** CWanted::SetWantedLevelNoDrop. */
  setWantedLevelNoDrop(level:number){if(this.level<this.levelBeforeParole)this.setWantedLevel(this.levelBeforeParole);if(level>this.level)this.setWantedLevel(level);}
- /** CWanted::AddCrimeToQ with the GTA III/VC return value: true when the crime is new or not yet reported. */
+ /** Invert CWanted::AddCrimeToQ's "already reported" result for the
+  * immediate callers. Delayed reports use only the queue itself. */
  private addCrimeToQ(type:number,id:string,reported:boolean,dontCare:boolean){
   const existing=this.crimes.find(c=>c&&c.type===type&&c.id===id);
   if(existing){if(existing.reported)return false;existing.reported=reported;return true;}
-  const free=this.crimes.findIndex(c=>!c);if(free<0)return false;
+  // Android 0x4c6060 returns unreported on overflow. A witness can
+  // still report the crime now without displacing a pending victim.
+  const free=this.crimes.findIndex(c=>!c);if(free<0)return true;
   const point=this.crimePosition?.();
   this.crimes[free]={type,id,start:this.now,reported,dontCare,position:point&&{...point}};return true;
  }

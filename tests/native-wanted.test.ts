@@ -26,6 +26,19 @@ test('a full pursuit skips the speed gate for a cop that cannot displace anyone'
  expect(displaced).toEqual(['near']);
  expect([...roster]).toEqual(['close']);
 });
+test('a full crime queue keeps its pending victims and still reports witnessed crimes',()=>{
+ const w=new NativeWanted();w.setWantedLevel(1);
+ for(let i=0;i<16;i++)w.registerCrime(CRIME.damagedPed,'ped:'+i);
+ w.registerCrime(CRIME.destroyHeli,'overflow'); // no slot for another delayed crime
+ w.reportCrime(CRIME.damageCar,'witnessed',cops);
+ w.registerCrimeImmediately(CRIME.speeding,'officer');
+ expect([w.snapshot().queued,w.chaos]).toEqual([16,105]);
+ // An existing pending event can still be promoted, but only once.
+ for(let i=0;i<2;i++)w.registerCrimeImmediately(CRIME.damagedPed,'ped:0');
+ expect(w.chaos).toBe(110);
+ w.update(1.1,true);
+ expect([w.chaos,w.level]).toEqual([185,2]); // the other 15 events, five each
+});
 test('queued crimes report after 500 ms and add CWanted::ReportCrimeNow chaos',()=>{
  const w=new NativeWanted();w.reportCrime(CRIME.damageCar,'ped1',none);expect(w.chaos).toBe(0);
  w.update(.3,true);expect(w.chaos).toBe(0);w.update(.9,true);expect(w.chaos).toBe(30);expect(w.level).toBe(0);
