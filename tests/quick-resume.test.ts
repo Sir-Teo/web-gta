@@ -32,7 +32,7 @@ test('the reserved resume slot carries a full campaign without manual save effec
   const before=records.get(manual);
   const stats=r.game.stats;
   stats.set(136,3);stats.set(STAT_KILLS_SINCE_LAST_CHECKPOINT,2);stats.set(STAT_TOTAL_LEGITIMATE_KILLS,18);
-  inv.give(22,45);inv.select(22);sim.money=443;
+  inv.give(22,45);inv.select(22);sim.money=443;sim.displayMoney=319;
   expect(p.saveQuickResume(checkpoint,quick)).toBe(true);
   expect(p.hasQuickResume).toBe(true);
   expect(p.savedLocation).toBeUndefined();
@@ -44,13 +44,13 @@ test('the reserved resume slot carries a full campaign without manual save effec
   expect(records.get(manual)).toBe(before);
   const record=records.get(key)!;
   expect(JSON.parse(record)).toMatchObject({quick,visits:{safehouse:3},killStats:{pending:2,career:18}});
-  sim.money=0;
+  sim.money=sim.displayMoney=0;
   const restored=new WeaponInventory(),loaded=new Progression(restored,sim,storage,false,true,'resume');
   expect(loaded.resumed).toEqual(quick);
   expect(loaded.savedLocation).toEqual(expect.objectContaining(location));
   expect(loaded.savedLocation?.campaign).toEqual(checkpoint.location.campaign);
   expect(restored.selected).toBe(22);
-  expect(sim.money).toBe(443);
+  expect(sim.money).toBe(443);expect(sim.displayMoney).toBe(319);
   expect(loaded.save()).toBe(false);
   expect(loaded.save({location},loaded.checkpointSlots()![0])).toBe(true);
   expect(records.get(key)).toBe(record);

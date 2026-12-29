@@ -185,6 +185,19 @@ export class Simulation {
   clockRate() { return CHEATS.isActive('alwaysMidnight') || CHEATS.isActive('orangeSky') ? 0 : CHEATS.isActive('fasterClock') ? 30 : GAME_MINUTES_PER_SECOND; }
   /** CPlayerInfo::m_nMoney starts at 0: the new game's $350 is INTRO's ADD_SCORE. */
   money = 0;
+  displayMoney = 0;
+  /** CPlayerInfo::Process (Android 0x4ad59c–6c4, 0x4addc0–d4) moves
+   * the displayed total one step per game frame. Purchases and score
+   * commands always read the actual balance. */
+  stepMoneyDisplay(){
+    const difference=this.money-this.displayMoney,gap=Math.abs(difference);
+    if(gap){
+      const step=gap>100000?12345:gap>10000?1234:gap>1000?123:gap>50?42:1;
+      this.displayMoney+=Math.sign(difference)*step;
+    }
+    this.money=Math.min(this.money,999999999);
+    this.displayMoney=Math.min(this.displayMoney,999999999);
+  }
   busFaresCollected = 0;
   respawn = { ...SPAWN };
   /** CColStore::HasCollisionLoaded for a renderer point: whether the installed terrain window's collision covers it.

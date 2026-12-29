@@ -1151,3 +1151,39 @@ test('Paramedic remembers its level and patients after a background save and awa
   expect(load().record()).toEqual([0,0,0,569]);
  }finally{sim.dispose();}
 });
+
+test('cash display rolls in both directions at the Android thresholds without spending money',()=>{
+ const sim=new Simulation();
+ try{
+  for(const [gap,step] of [[0,0],[1,1],[50,1],[51,42],[1000,42],[1001,123],[10000,123],[10001,1234],[100000,1234],[100001,12345]]){
+   for(const sign of [1,-1]){
+    sim.money=sign*gap;sim.displayMoney=0;
+    sim.stepMoneyDisplay();
+    expect(sim.money).toBe(sign*gap);
+    expect(sim.displayMoney).toBe(gap?sign*step:0);
+   }
+  }
+  sim.money=1000000100;sim.displayMoney=999999998;
+  sim.stepMoneyDisplay();
+  expect(sim.money).toBe(999999999);
+  expect(sim.displayMoney).toBe(999999999);
+ }finally{sim.dispose();}
+});
+
+test('an older balance loads immediately and a halfway display survives a new manual save',()=>{
+ const sim=new Simulation();let raw=JSON.stringify({version:1,money:1000});
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ try{
+  const p=new Progression(new WeaponInventory(),sim,storage);
+  expect(sim.displayMoney).toBe(1000);
+  sim.money=0;sim.stepMoneyDisplay();
+  expect(p.save()).toBe(true);
+  expect(JSON.parse(raw)).toMatchObject({money:0,displayMoney:958});
+  sim.displayMoney=sim.money=111;
+  new Progression(new WeaponInventory(),sim,storage);
+  expect(sim.displayMoney).toBe(958);expect(sim.money).toBe(0);
+  raw=JSON.stringify({version:1,money:-5,displayMoney:1.2});
+  new Progression(new WeaponInventory(),sim,storage);
+  expect(sim.displayMoney).toBe(-5);
+ }finally{sim.dispose();}
+});

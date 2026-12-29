@@ -39,3 +39,9 @@ test('swimming and submerged vehicles start the bar, then recovery keeps it acti
  expect(showBreathBar(false,1149,1150,9500,9000)).toBe(false);
  expect(showBreathBar(false,1150,4000,9501,0)).toBe(false);
 });
+
+test('mobile money prints the signed display value without leading zeroes',()=>{
+ expect(hudMoney(0,true)).toEqual({text:'$0',negative:false});
+ expect(hudMoney(350,true)).toEqual({text:'$350',negative:false});
+ expect(hudMoney(-34,true)).toEqual({text:'$-34',negative:true});
+});

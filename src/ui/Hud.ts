@@ -620,7 +620,7 @@ export class Hud {
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
   private els?:{help:HTMLElement;stat:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
-  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;flashArmour:boolean;gameTimeMs:number;submerged:boolean}) {
+  update(sim: Simulation, bars:{mobile:boolean;maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;flashArmour:boolean;gameTimeMs:number;submerged:boolean}) {
     const {flashOff,gameTimeMs}=bars;
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
@@ -658,7 +658,7 @@ export class Hud {
     this.put('breath.fill',`${barFill(sim.player.breath,capacity)}%`,v=>{e.breathFill.style.width=v;});
     const minutes = Math.floor(sim.timeMinutes);
     this.put('clock',`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`,v=>{this.clock.textContent=v;});
-    const money=hudMoney(sim.money);
+    const money=hudMoney(bars.mobile?sim.displayMoney:sim.money,bars.mobile);
     this.put('money',money.text,v=>{this.money.textContent=v;});this.put('money.negative',String(money.negative),v=>this.money.classList.toggle('negative',v==='true'));
   }
 }

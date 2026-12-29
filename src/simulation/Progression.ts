@@ -262,8 +262,12 @@ export class Progression {
    this.preserveCheckpoint=fresh&&manualSavesOnly&&data?.reset!==true&&validCheckpointLocation(data?.savedLocation);
    if(!data||fresh||data.reset===true)return;
    this.hadSave=true;
-   // CPlayerInfo::m_nMoney is signed: the HUD draws a debt as -$%07d.
-   if(validMoney(data.money))sim.money=data.money;
+   // Android CPlayerInfo::Save/Load stores the signed balance and its
+   // rolling display independently (+0 and +0xc). Older slots have only cash.
+   if(validMoney(data.money)){
+    sim.money=data.money;
+    sim.displayMoney=validMoney(data.displayMoney)?data.displayMoney:data.money;
+   }
    // Stat 160 is int32. Older browser distance awards stored fractions in the natural 0–1000 range.
    const driving=data.drivingSkill;
    if(typeof driving==='number'&&Number.isFinite(driving)&&driving>=-2147483648&&driving<=2147483647&&(Number.isInteger(driving)||driving>=0&&driving<=1000))this.drivingSkill=Math.trunc(driving);
@@ -556,7 +560,7 @@ export class Progression {
    const byType=this.killsByPedType.some(count=>count!==0)?[...this.killsByPedType]:undefined;
    const state=JSON.stringify({
     version:1,quick:mobile?.kind==='mission'?undefined:mobile,auto:mobile?.kind==='mission'?mobile:undefined,
-    savedAt:mobile?Date.now():undefined,money:this.sim.money,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,meleeMoveMask:true,
+    savedAt:mobile?Date.now():undefined,money:this.sim.money,displayMoney:this.sim.displayMoney,selected:this.inventory.selected,fightingStyle:this.inventory.fightingStyle,allowedAttackMoves:this.inventory.allowedAttackMoves,meleeMoveMask:true,
     ammo:this.inventory.ammoRows(),owned:[...this.inventory.owned],practice:[...this.inventory.practice],pickups:[...this.pickups],
     ownedProperties:this.ownedProperties.size?[...this.ownedProperties]:undefined,
     propertyOffers:this.propertyOffers.size?[...this.propertyOffers]:undefined,

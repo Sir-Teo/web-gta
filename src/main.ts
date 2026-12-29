@@ -9026,7 +9026,7 @@ async function boot() {
            }
           }
         }
-        if(gameFrameDue)vehicleTravel.finishFrame();
+        if(gameFrameDue){vehicleTravel.finishFrame();sim.stepMoneyDisplay();}
         frameProfile.stepPlayer+=performance.now()-tPlayer;
         if(render.nativeCharacter?.duckRollDone)duck.rollFinished();
         kickSweptProps();releaseSortedOutCollisions();
@@ -9702,7 +9702,7 @@ async function boot() {
     const hudRide=nonTrainRide();
     hud.update(sim,{
       healthStat:hudGame?.stats.get(STAT_MAX_HEALTH)??569,maxHealth:hudGame?.playerInfo.maxHealth??100,maxArmour:hudGame?.playerInfo.maxArmour??100,
-      flashOff,flashArmour:hudGame?.hudItemToFlash===HUD_ITEM.armour,gameTimeMs,
+      mobile:touchScreen,flashOff,flashArmour:hudGame?.hudItemToFlash===HUD_ITEM.armour,gameTimeMs,
       submerged:!!hudRide&&(hudRide instanceof WorldBoat?hudRide.occupantsUnderwater:hudRide.inWater&&hudRide.drowning),
     });
     // CGarages::PrintMessages, drawn by CHud::Draw each frame while its time runs.
