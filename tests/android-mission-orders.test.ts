@@ -1205,3 +1205,37 @@ test.each([false,true])('ZERO2 skips the desktop-only rudder message on touch (%
  run(3134);
  expect(runtime.game.help.message).toBe(touch?'':'ZER2_2');
 });
+
+test('touch Driving School starts timing on motion above one without either pedal',()=>{
+ for(const [touch,speed,expected] of [[true,1,31533],[true,1.01,31302],[false,2,31533]] as const){
+  const {t,runtime}=fixture(71,{},touch);
+  for(const at of [31302,31533])runtime.scriptSpace.set([1,0,4,0],t.base+at);
+  new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset).setFloat32(1000,speed,true);
+  t.ip=t.base+31258;t.run(0);
+  expect(t.ip-t.base).toBe(expected+4);
+ }
+});
+
+test('the touch Driving School 360 waits for stable velocity after pedal release, or timeout',()=>{
+ const velocity={x:1,y:0,z:0};
+ const getCarSpeedVector=vi.fn(()=>velocity);
+ const {t,runtime}=fixture(71,{getCarSpeedVector},true);
+ const g=new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset);
+ g.setInt32(792,42,true);
+ for(const at of [4863,5384])runtime.scriptSpace.set([1,0,4,0],t.base+at);
+ function pass(remaining=1000){
+  g.setInt32(1012,remaining,true);
+  t.ip=t.base+4833;t.run(100);
+  return t.ip-t.base-4;
+ }
+ expect(pass()).toBe(5384);
+ expect(getCarSpeedVector).toHaveBeenCalledWith(42);
+ velocity.y=.25;
+ expect(pass()).toBe(5384);
+ velocity.z=.5;
+ expect(pass()).toBe(5384);
+ expect(pass()).toBe(4863);
+ velocity.x=2;
+ expect(pass(0)).toBe(4863);
+ expect(fixture(71).t.missionOrders?.has(4833)).toBeFalsy();
+});

@@ -43,3 +43,41 @@ for(const side of ['left','right'])test('Bike School completes a touch 360 steer
  await expect.poll(read,{timeout:9000}).toMatchObject({unlocked:2,faults:[]});
  expect((await read()).score).toBeGreaterThanOrEqual(70);
 });
+
+test('Driving School scores the touch 360 when the car settles and unlocks the 180',async({page})=>{
+ test.setTimeout(85000);
+ await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'arrows',steeringChosen:true})));
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(city=>{
+  const r=(window as any).__game.missionForProfiling().runtime;
+  r.game.stats.set(city,3);
+  r.globals.setInt32(5187*4,1,true);r.globals.setInt32(53*4,1,true);
+  r.game.currentArea=3;r.world.setPedAreaVisible(1,3);
+  r.world.setPedCoordinates(1,-2031.7,-116.4,1034.2);
+ },STAT_CITY_UNLOCKED);
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.sim.player.grounded&&!g.state().terrainHold;});
+ await page.evaluate(()=>{(window as any).__game.missionForProfiling().runtime.loadAndLaunchMission(71);});
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+  const at=(n:number)=>r.globals.getInt32(n*4,true);
+  return {lesson:at(247),turn:at(274),grade:at(271),unlocked:at(53),control:m.playerControl,faults:g.state().subsystemFaults};
+ });
+ await page.locator('[data-code=MenuSelect]').tap({timeout:24000});
+ await expect.poll(read,{timeout:22000}).toMatchObject({lesson:1,control:true,unlocked:1});
+ const fingers=await Promise.all(['Gas','Brake','Steer right'].map(async(name,index)=>{
+  const box=(await page.getByRole('button',{name,exact:true}).boundingBox({timeout:6500}))!;
+  return {id:index+1,x:box.x+box.width/2,y:box.y+box.height/2};
+ }));
+ const session=await page.context().newCDPSession(page);
+ try{
+  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:fingers});
+  await expect.poll(async()=>(await read()).turn,{timeout:19000,intervals:[50]}).toBe(4);
+ }finally{
+  await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await session.detach();
+ }
+ await expect.poll(read,{timeout:9000}).toMatchObject({unlocked:2,control:false,faults:[]});
+ expect((await read()).grade).toBeGreaterThanOrEqual(70);
+});

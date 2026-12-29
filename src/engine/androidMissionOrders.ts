@@ -239,6 +239,20 @@ export function androidStreamedOrders(bytes:Uint8Array):MissionOrderRules|undefi
 // Android R3 reads widget 70 at the start and release checks. Let the
 // original script decide eligibility (vehicle, unlocks and mission flags).
 function offerStart(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='start';}
+// Both mobile schools compare consecutive float32 speed vectors. Suppress
+// the small residual motion of a parked vehicle in the physics solver.
+function schoolVelocityChanged(t:ScmThread,i:ScmInstruction,handle:number,first:number){
+ const v=world(t,i,'getCarSpeedVector')(handle);
+ const stopped=Math.hypot(v.x,v.y,v.z)<.01;
+ let changed=false;
+ for(const [n,value] of [v.x,v.y,v.z].entries()){
+  const at=(first+n)*4,current=stopped?0:Math.fround(value);
+  if(t.locals.getFloat32(at,true)!==current)changed=true;
+  t.locals.setFloat32(at,current,true);
+ }
+ return changed;
+}
+
 function offerCancel(t:ScmThread){if(t.host?.game)t.host.game.pads.sideMission='cancel';}
 /** Touch-only changes to threads in MAIN. The entry can also be a saved instruction pointer. */
 export function androidMainOrders(space:Uint8Array,entry:number):MissionOrderRules|undefined{
@@ -446,7 +460,16 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    });
    break;
   }
-  case 71:{
+  case 71:{ // DSKOOL
+   // Android +30887 starts the lesson above speed 1, including a rolling car
+   // with neither pedal held. +5068 compares velocity samples for the 360.
+   rules.set(31258,(t,i)=>{i.opcode=0;i.end=t.base+31281;});
+   literal('IS_FLOAT_VAR_GREATER_THAN_NUMBER',[31285],1,1);
+   rules.set(4833,(t,i)=>{
+    if(schoolVelocityChanged(t,i,t.readInt({type:2,value:792}),69)){
+     i.parameters[0].value=0;i.end=t.base+4849; // Keep the timer check.
+    }else{i.opcode=0;i.end=t.base+4863;}
+   });
    // On Android lesson 11 unlocks 14. Browse the same sequence in both
    // directions. A desktop save currently on 13 can still finish it.
    const mobileLessons=(t:ScmThread)=>t.readInt({type:2,value:212})!==13;
@@ -624,14 +647,7 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    // retaining the existing exit and timeout checks. The web block leaves
    // the mobile velocity slots 79..81 unused. Ignore resting solver jitter.
    rules.set(2725,(t,i)=>{
-    const v=world(t,i,'getCarSpeedVector')(t.locals.getInt32(38*4,true));
-    const stopped=Math.hypot(v.x,v.y,v.z)<.01;
-    let changed=false;
-    for(const [n,value] of [v.x,v.y,v.z].entries()){
-     const at=(79+n)*4,current=stopped?0:Math.fround(value);
-     if(t.locals.getFloat32(at,true)!==current)changed=true;
-     t.locals.setFloat32(at,current,true);
-    }
+    const changed=schoolVelocityChanged(t,i,t.locals.getInt32(38*4,true),79);
     if(changed){i.parameters[0].value=21;i.end=t.base+2741;}
     else{i.opcode=0;i.end=t.base+2763;}
    });
