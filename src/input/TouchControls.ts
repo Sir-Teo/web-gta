@@ -334,6 +334,8 @@ export class TouchControls {
  private stickTravel=56;
  private stickKnob=document.createElement('div');
  private stickPointer?:number;private stickOrigin={x:0,y:0};
+ private skydiving=false;
+ private chuteTap?:{id:number;at:number;x:number;y:number;released:boolean};
  private lookPointer?:number;private lookLast={x:0,y:0};
  /** Through a scope, the two fingers on the look side pinching the zoom, and how far apart they were last. */
  private pinch?:{a:number;b:number;spread:number};private lookFingers=new Map<number,{x:number;y:number}>();
@@ -537,17 +539,34 @@ export class TouchControls {
   const spread=(a:number,b:number)=>{const p=this.lookFingers.get(a),q=this.lookFingers.get(b);return p&&q?Math.hypot(p.x-q.x,p.y-q.y):0;};
   look.addEventListener('pointerdown',e=>{
    if(e.pointerType==='mouse'&&mouseSurface())return;
+   // Android PLAYER_PARACHUTE +2212 and PARACHUTE +2440 read a
+   // double tap in the look region as another way to open the canopy.
+   if(this.skydiving&&this.mode==='foot'&&e.pointerType==='touch'&&this.lookPointer===undefined){
+    const first=this.chuteTap;
+    if(first?.released&&e.timeStamp-first.at<=330){
+     this.chuteTap=undefined;
+     if(!input.heldBy('ControlLeft','touch')){input.hold('ControlLeft');input.releaseAfterFrame('ControlLeft','touch',look);}
+    }else this.chuteTap={id:e.pointerId,at:e.timeStamp,x:e.clientX,y:e.clientY,released:false};
+   }
    if(this.lookPointer===undefined){e.preventDefault();capture(look,e.pointerId);this.lookPointer=e.pointerId;this.lookLast={x:e.clientX,y:e.clientY};this.lookFingers.set(e.pointerId,{x:e.clientX,y:e.clientY});}
    else if(this.mode==='scope'&&!this.pinch&&e.pointerId!==this.lookPointer){e.preventDefault();capture(look,e.pointerId);this.lookFingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     this.pinch={a:this.lookPointer,b:e.pointerId,spread:spread(this.lookPointer,e.pointerId)};}},options);
   look.addEventListener('pointermove',e=>{if(!this.lookFingers.has(e.pointerId))return;this.lookFingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+   const tap=this.chuteTap;
+   if(tap&&!tap.released&&tap.id===e.pointerId&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12)this.chuteTap=undefined;
    const pinch=this.pinch;
    // Out of the scope mid-pinch, the first finger looks on from where it is.
    if(pinch&&this.mode!=='scope'){this.pinch=undefined;const at=this.lookFingers.get(pinch.a);if(at)this.lookLast={...at};return;}
    if(pinch){if(e.pointerId!==pinch.a&&e.pointerId!==pinch.b)return;const now=spread(pinch.a,pinch.b);
     if(now>0&&pinch.spread>0){input.pinch*=now/pinch.spread;input.touches++;}pinch.spread=now;return;}
    if(e.pointerId!==this.lookPointer)return;input.lookX+=(e.clientX-this.lookLast.x)*LOOK_GAIN*this.settings.lookSpeed;input.lookY+=(e.clientY-this.lookLast.y)*LOOK_GAIN*this.settings.lookSpeed;this.lookLast={x:e.clientX,y:e.clientY};input.touches++;},options);
-  const lookUp=(e:PointerEvent)=>{this.lookFingers.delete(e.pointerId);const pinch=this.pinch;
+  const lookUp=(e:PointerEvent)=>{
+   const tap=this.chuteTap;
+   if(tap?.id===e.pointerId&&!tap.released){
+    if(e.type==='pointerup')tap.released=true;
+    else this.chuteTap=undefined;
+   }
+   this.lookFingers.delete(e.pointerId);const pinch=this.pinch;
    if(pinch&&(e.pointerId===pinch.a||e.pointerId===pinch.b)){this.pinch=undefined;const other=e.pointerId===pinch.a?pinch.b:pinch.a,at=this.lookFingers.get(other);
     this.lookPointer=at?other:undefined;if(at)this.lookLast={...at};}
    else if(e.pointerId===this.lookPointer)this.lookPointer=undefined;};
@@ -622,6 +641,10 @@ export class TouchControls {
  }
  /** On foot, through a scope, swimming, at the wheel, flying or watching a scene: the other modes' buttons are hidden,
   * and a latched aim is let go anywhere it cannot aim. */
+ setSkydiving(active:boolean){
+  this.skydiving=active;
+  if(!active)this.chuteTap=undefined;
+ }
  setMode(mode:TouchMode){
   // Adjusting the layout, the game's mode waits until Done.
   if(this.editing){this.editing.mode=mode;return;}
@@ -845,7 +868,7 @@ export class TouchControls {
   this.steer();
   if(!visible){this.releaseButtonsAndStick();this.releaseLook();}
  }
- private releaseLook(){this.lookPointer=this.pinch=undefined;this.lookFingers.clear();}
+ private releaseLook(){this.chuteTap=undefined;this.lookPointer=this.pinch=undefined;this.lookFingers.clear();}
  private releaseStick(){
   this.input.bicycleLean=0;this.stickPointer=undefined;this.stickBase.hidden=true;this.stickKnob.style.transform='';
   if(!this.input.stickFromPad)this.input.stick=undefined;

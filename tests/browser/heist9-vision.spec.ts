@@ -12,17 +12,17 @@ test.beforeEach(async({page})=>{
 });
 
 test('HEIST9 gives touch players nine seconds to dismiss the night vision help without blocking dialogue',async({page})=>{
- const show=()=>page.evaluate(()=>{
+ const show=(at=11126)=>page.evaluate(at=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   r.world.loadMissionText('HEIST9');
-  // Run just the real command at +11126 with the same dispatch rules as the full mission.
+  // Run just the real goggles or parachute command with the same dispatch rules as the full mission.
   r.loadAndLaunchMission(101);
   const t=r.active.find((e:any)=>e.thread.base>0).thread;
-  t.ip=t.base+11126;t.name='HEIST9';t.usesMissionCleanup=false;
+  t.ip=t.base+at;t.name='HEIST9';t.usesMissionCleanup=false;
   t.scriptSpace.set([0x4e,0],t.ip+16);
   r.game.messages.addMessageJump('HM9_51',7000,1,true,g.gameTimeMs());
   return g.gameTimeMs();
- });
+ },at);
  const box=page.locator('.help-box'),prompt=page.locator('.prompt');
  const tapHelp=async()=>{
   const b=(await box.boundingBox())!;
@@ -42,6 +42,10 @@ test('HEIST9 gives touch players nine seconds to dismiss the night vision help w
  await expect(box).toBeVisible();
  await page.waitForFunction(begin=>(window as any).__game.gameTimeMs()-begin>9300,start);
  await expect(box).toBeHidden();
+ await show(40420);
+ await expect(box).toBeVisible();
+ await expect(box).toContainText('Double tap the center');
+ await expect(prompt).toContainText('lift this door');
 });
 
 test('tapping ordinary timed help hides it without changing a permanent interaction prompt',async({page})=>{

@@ -525,8 +525,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    break;
   case 99:waitAfterAssignment(3850,1000);break; // HEIST4 +3857 after the introduction
   case 100:waitAfterAssignment(6786,100);break; // HEIST5 +6846 after mounting the gun
-  case 101: // HEIST9 +11068 uses 0A6D HM9_49 0. Help leaves the dialogue channel free.
-   rules.set(11126,(_,i)=>{
+  case 101: // HEIST9 +11068 (goggles) and +40371 (parachute) use timed help, leaving dialogue free.
+   for(const at of [11126,40420])rules.set(at,(_,i)=>{
     if(i.name!=='PRINT_NOW')return;
     i.name='PRINT_HELP';i.opcode=scmOpcode(i.name);i.parameters.length=1;
    });

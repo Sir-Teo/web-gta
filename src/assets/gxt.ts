@@ -164,6 +164,7 @@ export class NativeText {
   }
   // The browser forklift uses vertical travel on the Lift widget.
   // Its pad axis is positive down, which raises the forks.
+  if(touch&&this.mission?.name==='HEIST9'&&key==='HM9_24')return 'Double tap the center of the screen when falling to open the parachute.';
   if(this.mission?.name==='HEIST9'&&key==='HM9_53')return touch?'Drag LIFT down to lift the door.':'Hold ~k~~VEHICLE_TURRETUP~ to lift the door.';
   if(touch&&this.mission?.name==='RYDER2'&&key==='RY2_68')return 'Drag LIFT down to raise the forks or up to lower them.';
   return touch?.MAIN?.[hash]??this.gxt.main.get(hash)??(this.mission&&touch?.[this.mission.name]?.[hash])??this.mission?.table.get(hash)??'';

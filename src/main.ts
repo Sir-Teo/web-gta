@@ -7590,6 +7590,7 @@ async function boot() {
     if(fleet)fleet.trafficScale=touchPopulation();
     const skippable=!!game&&(game.cutscene.running||game.widescreenOn&&mission!.runtime.offersSceneSkip)
      &&!iosCutsceneSkipBlocked(mission!.runtime.headName);
+    touch.setSkydiving(weapons.inventory.selected===WEAPON_PARACHUTE&&render.nativeCharacter?.reactionName==='fall_skydive');
     touch.setMode(scene||out?'cutscene':fleet?.controlledPlane?'aircraft':inVehicle?'vehicle':scopeControls()?'scope':sim.player.swimming?'swim':'foot');
     // Keep the selected vehicle's art through the approach. Resume the
     // on-foot search immediately on cancellation or dismount. A scripted
@@ -9836,7 +9837,7 @@ async function boot() {
        if(!game.help.statId){
         const [key,number]=(blackjackResult?'BJ_H4':help).split('#');
         // CWidgetHelpText::AddMessageToQueue gives Android's 0A6D help nine seconds.
-        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1'||key==='BS_C_1'||key==='BS_D_1')?9000:5000;
+        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&(key==='HM9_49'||key==='HM9_24'||key==='BS_A_1'||key==='BS_A_2'||key==='BS_B_1'||key==='BS_C_1'||key==='BS_D_1')?9000:5000;
         hud.help(key?()=>{
          if(controlNaming()==='touch'&&game.miniGameInProgress){
           const table=touchCasinoActions(game.miniGameOwner as ScmThread|undefined);

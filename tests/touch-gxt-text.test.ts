@@ -308,3 +308,14 @@ test('the quarry timed replay names Cancel on touch and R3 for a paired controll
  setControlNaming({vehicle:false,keys:true});expect(help()).toContain('Press 2');
  setControlNaming({keys:false,pad:'playstation'});expect(help()).toContain('Press R3');
 });
+
+test('the casino rooftop offers the parachute gesture for touch and the Fire control otherwise',()=>{
+ const text=new NativeText(pc),hint=()=>text.get('HM9_24');
+ text.loadMissionText('HEIST9');
+ const keyboard=hint();
+ expect(keyboard).toContain('~k~~PED_FIREWEAPON~');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(hint()).toContain('Double tap the center');
+ setControlNaming({keys:true});expect(hint()).toBe(keyboard);
+ setControlNaming({keys:false,pad:'xbox'});expect(hint()).toBe(keyboard);
+});

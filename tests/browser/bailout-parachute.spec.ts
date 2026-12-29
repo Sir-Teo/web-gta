@@ -17,14 +17,14 @@ test('bailing out of a high helicopter hands CJ a parachute',async({page})=>{
  expect(errors).toEqual([]);
 });
 
-test('an airborne passenger can bail out, deploy the issued parachute and land',async({page})=>{
+async function bailAndLand(page:import('@playwright/test').Page,touch:boolean){
  test.setTimeout(120000);
  const errors:string[]=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
   version:1,savedLocation:{x:2495,y:-1665,z:13.5,heading:0,timeMinutes:480},
  })));
- await page.goto('/');
+ await page.goto(touch?'/?touch=1':'/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:30000});
  const handle=await page.evaluate(()=>{
@@ -55,15 +55,32 @@ test('an airborne passenger can bail out, deploy the issued parachute and land',
    knockdown:game.sim.knockdown};
  });
  expect(await read()).toMatchObject({vehicle:handle,hasChute:false});
- await page.keyboard.press('KeyF');
+ if(touch)await page.getByRole('button',{name:'Exit',exact:true}).tap();
+ else await page.keyboard.press('KeyF');
  await expect.poll(read,{timeout:5000}).toMatchObject({vehicle:null,weapon:46,hasChute:true,grounded:false,knockdown:0});
  await expect.poll(read,{timeout:10000}).toMatchObject({stage:1,reaction:'fall_skydive',knockdown:0});
- await page.keyboard.down('ControlLeft');
+ if(touch){
+  const {width,height}=page.viewportSize()!;
+  const tap=()=>page.touchscreen.tap(width/2,height/2);
+  await tap();
+  expect(await read()).toMatchObject({stage:1,reaction:'fall_skydive'});
+  await tap();
+ }else await page.keyboard.down('ControlLeft');
  try{
   await expect.poll(read,{timeout:8000}).toMatchObject({stage:3,grounded:false});
  }finally{
-  await page.keyboard.up('ControlLeft');
+  if(!touch)await page.keyboard.up('ControlLeft');
  }
  await expect.poll(read,{timeout:40000}).toMatchObject({grounded:true,hasChute:false,health:100,knockdown:0});
  expect(errors).toEqual([]);
+}
+
+test('an airborne passenger can bail out, deploy the issued parachute and land',async({page})=>{
+ await bailAndLand(page,false);
+});
+test.describe('touch skydiving',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('a double tap in the center deploys the parachute',async({page})=>{
+  await bailAndLand(page,true);
+ });
 });
