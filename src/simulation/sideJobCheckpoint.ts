@@ -6,8 +6,10 @@ import type {ScmStats} from '../engine/ScmGameState';
 // TAXIODD +18329 counts lifetime fares independently from the current shift.
 const BURGLARY=5960,TAXI=5964,TRUCKING=5968,PIMP=7964;
 const counters=[7160,7164,32636,720];
-const flags=[BURGLARY,TRUCKING,PIMP,TAXI];
-const records=[40,41,191,194,36,171,210,161,162,149,150];
+// STUNT always compares the new time with the record but only credits each
+// challenge once (+1679 BMX and +1748 NRG-500).
+const flags=[BURGLARY,TRUCKING,PIMP,TAXI,11180,11184];
+const records=[40,41,191,194,36,171,210,161,162,149,150,154,49,222];
 export interface SideJobCheckpoint {globals:Record<number,number>;stats:Record<number,number>}
 const positiveInt=(n:number)=>Number.isInteger(n)&&n>0&&n<=0x7fffffff;
 

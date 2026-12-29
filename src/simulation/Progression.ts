@@ -439,13 +439,21 @@ export class Progression {
    pending.set(key,row);
   }
   const space=runtime.scriptSpace,globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
+  const restoreSite=(offset:number,handle:number)=>{
+   globals.setInt32(offset,handle,true);
+   // BCOUR +15606, +15960 and +15252 set these one-time award bits just
+   // before creating the revenue pickup. Older slots kept only the pickup.
+   if(offset===7984)globals.setInt32(7968,1,true);
+   if(offset===7992)globals.setInt32(7976,1,true);
+   if(offset===8000)globals.setInt32(7972,1,true);
+  };
   for(const pickup of pickups.protectionPickups()){
    const {x,y,z}=pickup.position,key=assetRevenueKey([x,y,z]),offset=sites.get(key);
    if(offset==null)continue;
    const restored=pending.get(key);
    if(restored){
     pickups.restoreProtectionTerms(pickup,restored[3],restored[4]);
-    globals.setInt32(offset,pickup.handle,true);
+    restoreSite(offset,pickup.handle);
     pending.delete(key);
    }else{
     if(globals.getInt32(offset,true)===pickup.handle)globals.setInt32(offset,-1,true);
@@ -454,7 +462,7 @@ export class Progression {
   }
   for(const [key,[x,y,z,limit,rate]] of pending){
    const handle=pickups.createProtectionPickup({x,y,z},limit,rate);
-   globals.setInt32(sites.get(key)!,handle,true);
+   restoreSite(sites.get(key)!,handle);
   }
   return this.restoredScriptAssetRevenue=true;
  }

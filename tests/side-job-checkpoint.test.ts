@@ -141,3 +141,48 @@ test('TAXIODD keeps fare 49 between shifts and awards progress and nitro only on
   expect([old.at(5964),old.at(720),old.stats.get(149),old.stats.get(150)]).toEqual([1,0,0,0]);
  }finally{f.sim.dispose();}
 });
+
+test.each([
+ // award, revenue limit, pickup, guard, branch, skip
+ [15606,7980,7984,7968,15582,15918],
+ [15960,7988,7992,7976,15936,16272],
+ [15252,7996,8000,7972,15228,15564],
+])('BCOUR +%i keeps the store pickup and skips its spent progress award on old and new saves',(award,limit,handle,guard,branch,skip)=>{
+ const f=fixture();
+ try{
+  const a=f.load();a.p.bindScriptAssetRevenue(a.r);
+  a.globals.setInt32(limit,2000,true);
+  a.run(131,8800,1);a.run(131,award,2);
+  expect(a.p.save()).toBe(true);
+  for(const legacy of [false,true]){
+   if(legacy)f.edit({sideJobs:undefined});
+   const b=f.load();
+   // Exercise rebinding an existing pickup as well as recreating a missing one.
+   if(legacy)b.run(131,award+7,1);
+   expect(b.p.bindScriptAssetRevenue(b.r)).toBe(true);
+   const assets=[...b.r.game.pickups.protectionPickups()];
+   expect(assets).toHaveLength(1);expect(assets[0].handle).toBe(b.at(handle));
+   expect(assets[0].price).toBe(2000);
+   for(const at of [7968,7972,7976])expect(b.at(at)).toBe(Number(at===guard));
+   expect(b.run(131,branch,3)).toBe(skip);
+   expect(b.stats.get(154)).toBe(legacy?0:1);
+  }
+ }finally{f.sim.dispose();}
+});
+
+test('the BMX and NRG-500 challenges keep independent first-clear awards and fastest times',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  locals.setInt32(124*4,72000,true);a.run(133,1716,2,locals);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([b.at(11180),b.at(11184),b.stats.get(49),b.stats.get(222)]).toEqual([1,0,72000,0]);
+  expect(b.run(133,1679,3)).toBe(1723);
+  locals.setInt32(124*4,80100,true);b.run(133,1723,1,locals);b.run(133,1785,2,locals);
+  expect(b.p.save()).toBe(true);
+  const c=f.load();
+  expect(c.run(133,1748,3)).toBe(1792);
+  expect([c.stats.get(49),c.stats.get(222)]).toEqual([72000,80100]);
+ }finally{f.sim.dispose();}
+});
