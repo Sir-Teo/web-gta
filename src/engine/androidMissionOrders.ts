@@ -483,6 +483,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    // Driving school shares the timer between the two course directions.
    literal('SET_VAR_INT',[8357,16967],1,7000);
    literal('SET_VAR_INT',[12001],1,13000);
+   // The 180 (Android +35401) widens the arc of five cones at the turn.
+   literal('SET_VAR_FLOAT',[36786],1,8.8);
    // The 90 (Android +14071, +14139) parks the two Banshees 14 m apart.
    literal('ADD_VAL_TO_FLOAT_VAR',[13481],1,7);
    literal('SUB_VAL_FROM_FLOAT_VAR',[13549],1,7);

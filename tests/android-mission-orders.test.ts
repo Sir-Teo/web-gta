@@ -338,6 +338,26 @@ test('N.O.E. waits for the Rustler, then sets health before the original heading
  expect(events).toEqual([[1234,2000],[1234,180]]);
 });
 
+test.each([false,true])('The 180 places all five cones on the correct turn radius (touch %s)',touch=>{
+ const {t,runtime,run}=fixture(71,{},touch);
+ const cones=Array.from({length:5},(_,index)=>{
+  const cone=runtime.game.objects.create(1238,{x:0,y:0,z:0},{external:false,missionCleanup:true});
+  t.writeInt({type:2,value:804+4*index},cone.handle);
+  return cone;
+ });
+ run(36786);
+ run(36796);
+ t.writeFloat({type:2,value:1120},10);
+ t.writeFloat({type:2,value:1124},20);
+ t.scriptSpace.set([1,0,4,0],t.base+37122);
+ t.ip=t.base+36861;t.run(0,200);
+ for(const [index,cone] of cones.entries()){
+  const angle=(120+30*index)*Math.PI/180,radius=touch?8.8:6;
+  expect(cone.position.x).toBeCloseTo(10+Math.sin(angle)*radius,4);
+  expect(cone.position.y).toBeCloseTo(20+Math.cos(angle)*radius,4);
+ }
+});
+
 test.each([false,true])('The 90 parks both Banshees either side of the gap (touch %s)',touch=>{
  const createCar=vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(11).mockReturnValueOnce(12);
  const freezeVehiclePosition=vi.fn();
