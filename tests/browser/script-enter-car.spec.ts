@@ -22,6 +22,11 @@ test('script peds get into a script car as passenger and driver',async({page})=>
  const ride=(handle:number)=>page.evaluate((handle:number)=>(window as any).__game.missionForProfiling().peds.rideOf(handle)??null,handle);
  await page.evaluate(({car,rider,driver,PASSENGER,DRIVER})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
+  // VCR2 +1102 sets upper-body-only hit reactions before the driver enters his car.
+  for(const h of [driver,rider]){
+   w.setPedUsesUpperbodyDamageAnimsOnly(h,true);
+   w.setPedFlag(h,'notAllowedToDuck',true);
+  }
   w.givePedScriptedTask(rider,{kind:'enterCarAsPassenger',vehicle:car,time:-1,seat:0},PASSENGER);
   // 25 units off with half a second: the timed task sets it in.
   w.givePedScriptedTask(driver,{kind:'enterCarAsDriver',vehicle:car,time:500},DRIVER);
@@ -34,6 +39,8 @@ test('script peds get into a script car as passenger and driver',async({page})=>
  const LEAVE=0x05cd,LEAVE_ANY=0x0633;
  await page.evaluate(({car,rider,driver,LEAVE,LEAVE_ANY})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPedUsesUpperbodyDamageAnimsOnly(rider,false);
+  w.setPedFlag(rider,'notAllowedToDuck',false);
   w.givePedScriptedTask(rider,{kind:'leaveCar',vehicle:car},LEAVE);w.givePedScriptedTask(driver,{kind:'leaveAnyCar'},LEAVE_ANY);
  },{...made,LEAVE,LEAVE_ANY});
  await expect.poll(()=>Promise.all([ride(made.rider),ride(made.driver)]),{timeout:10000}).toEqual([null,null]);
@@ -47,6 +54,16 @@ test('script peds get into a script car as passenger and driver',async({page})=>
  expect(beside.rider).toBeGreaterThan(.8);expect(beside.driver).toBeGreaterThan(.8);
  await expect.poll(()=>status(made.rider,LEAVE),{timeout:10000}).toBe(7);
  await expect.poll(()=>status(made.driver,LEAVE_ANY),{timeout:10000}).toBe(7);
+ // Only the unprotected passenger goes down from a shotgun hit to the torso.
+ const hits=await page.evaluate(({driver,rider})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return [driver,rider].map(h=>{
+   const p=m.peds.entity(h),before=p.health;
+   g.pedestrians().damageCollider(p.collider.handle,20,{x:0,z:1},'bullet',{weapon:25,piece:3,byPlayer:true});
+   return {noDuck:p.flags?.notAllowedToDuck,damaged:p.health<before,down:p.down>0};
+  });
+ },made);
+ expect(hits).toEqual([{noDuck:true,damaged:true,down:false},{noDuck:false,damaged:true,down:true}]);
  expect(errors).toEqual([]);
 });
 

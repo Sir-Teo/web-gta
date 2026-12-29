@@ -91,7 +91,8 @@ function scriptVehicleSpeed(entity:unknown){
  return Math.hypot(v.x,v.y,v.z);
 }
 const riderFlags=['getOutUpsideDownCar','canBeShotInVehicle','cantBeDraggedOut','stayInSamePlace','kindaStayInSamePlace','ignoreWeaponRange','ignoreHeightDifferenceFollowingNodes',
- 'doesntDropWeaponsWhenDead','deathPickupsPersist','neverLeavesGroup','signalAfterKill','druggedUp','targetPriority','bleeding'] as const;
+ 'doesntDropWeaponsWhenDead','deathPickupsPersist','neverLeavesGroup','signalAfterKill','druggedUp','targetPriority','bleeding',
+ 'upperBodyDamageAnimsOnly','notAllowedToDuck'] as const;
 type RiderFlags=Pick<NonNullable<Pedestrian['flags']>,typeof riderFlags[number]>;
 function isRiderFlag(flag:string):flag is keyof RiderFlags{return riderFlags.some(key=>key===flag);}
 /** A ped a script made inside a car. It never walks: it rides where the car goes, and the occupant renderer
