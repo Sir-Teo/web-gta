@@ -1191,6 +1191,46 @@ test.each([false,true])('Freight carries the station bonus into the timer and sh
  expect(runtime.game.messages.big[5][0]?.key).toBe(touch?undefined:'FREI_05');
 });
 
+test.each([false,true])('Courier bonus timing in each city on ordinary and final rounds (touch %s)',touch=>{
+ for(const [create,round] of [[10678,761],[10756,762],[10834,760]])for(const final of [false,true]){
+  const {runtime,run,t}=fixture(131,{},touch);
+  run(create);
+  t.locals.setInt32(round*4,final?4:1,true);
+  t.locals.setInt32(866*4,1,true);
+  runtime.scriptSpace.set([1,0,4,0],t.base+11391);
+  const frame=(ms:number)=>{
+   t.locals.setInt32(32*4,ms,true);
+   t.ip=t.base+11169;t.run(0,40);
+   return [runtime.game.menus.numInUse,t.locals.getInt32(868*4,true),t.locals.getInt32(866*4,true)];
+  };
+  expect(frame(2001)).toEqual([1,touch?0:1,1]);
+  expect(frame(4999)).toEqual(touch?[1,0,1]:final?[0,1,2]:[1,1,1]);
+  expect(frame(5190)).toEqual([touch||final?0:1,1,final?2:1]);
+  expect(t.locals.getInt32(32*4,true)).toBe(touch?0:5190);
+  if(touch){
+   const menus=runtime.game.menus;
+   expect(menus.create(0,'OTHER',0,0,80,1,true,true,0)).toBe(0);
+   if(!final){
+    expect(frame(1000)).toEqual([1,1,1]);
+    expect(frame(1001)).toEqual([1,1,2]);
+   }
+   run(11444);run(16329);
+   expect(menus.menus[0]?.title).toBe('OTHER');
+  }else if(!final)expect(frame(6001)).toEqual([0,1,2]);
+ }
+});
+
+test('Courier cleanup on touch closes the result only while it is on screen',()=>{
+ const {runtime,run,t}=fixture(131,{},true);
+ const menus=runtime.game.menus;
+ menus.create(0,'OTHER',0,0,80,1,true,true,0);
+ run(16329);
+ expect(menus.menus[0]?.title).toBe('OTHER');
+ run(10678);run(11142);run(16329);
+ expect(menus.numInUse).toBe(1);
+ expect(menus.menus[0]?.title).toBe('OTHER');
+});
+
 test.each([[126,2145,2773],[127,37316,37455]])('job %i resumes its touch cancellation after 100 ms',(id,at,next)=>{
  const {t}=fixture(id,{},true);
  t.ip=t.base+at;t.run(500,1);

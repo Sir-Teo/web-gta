@@ -762,6 +762,30 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    break;
   case 127:cancelDelay(37316,'GET_CONTROLLER_MODE',37455);break; // Replaces the desktop release loop
   case 129:literal('SET_VAR_INT',[137],1,360000);break; // Kickstart
+  case 131: // BCOUR, Android +11014..11306
+   // Show the three bonuses in the passive menu for five seconds. The
+   // extra second before the next round starts on the actual release tick.
+   rules.set(11187,(t,i)=>{
+    if(i.name!=='IF'||t.locals.getInt32(868*4,true))return;
+    if(t.locals.getInt32(32*4,true)<5000){
+     i.name='WAIT';i.opcode=1;i.parameters=[{type:4,value:0}];i.end=i.offset;
+    }else{
+     t.locals.setInt32(32*4,0,true);
+     i.name='DELETE_MENU';i.opcode=scmOpcode(i.name);i.parameters=[{type:3,value:863}];
+     i.end=t.base+11206; // Enable Cross.
+    }
+   });
+   // All three cities advance immediately after the last round.
+   literal('IS_INT_LVAR_GREATER_THAN_NUMBER',[11235,11284,11333],1,-1);
+   literal('IS_INT_LVAR_GREATER_THAN_NUMBER',[11364],1,1000);
+   // The old menu id can now belong to another script. Only an
+   // interruption while the bonus is visible needs to close it.
+   for(const at of [11250,11299,11348,11379,11444,16329])rules.set(at,(t,i)=>{
+    if(i.name!=='DELETE_MENU')return;
+    if(at===16329&&t.locals.getInt32(866*4,true)===1&&!t.locals.getInt32(868*4,true))return;
+    i.opcode=0;
+   });
+   break;
   case 133: // Stunt challenge, intro deadline, both start paths and checkpoint bonus
    literal('ADD_VAL_TO_INT_VAR',[324],1,1500);
    literal('SET_VAR_INT',[450,580],1,16000);
