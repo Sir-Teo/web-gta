@@ -323,11 +323,15 @@ test('seated characters move loaded and pending vehicles to the floor in a newly
   return cases.map(({vehicle,ped,x,y})=>{
    const v=m.vehicles.entity(vehicle);
    w.freezeVehiclePosition(vehicle,true);
-   return {pose:m.vehicles.positionOf(vehicle),floor:g.groundAt(x,-y,1000),offset:v.baseOffset??-(v.nativeBody?.boundsMin.z??v.assets.collision.bounds.min[2]),
+   // Android PCJ-600 wheel Z -0.179502 + suspension lower limit -0.16 - radius 0.335.
+   const offset=v.modelId===461 ? .674502 : -v.nativeBody.boundsMin.z;
+   return {pose:m.vehicles.positionOf(vehicle),floor:g.groundAt(x,-y,1000),offset,model:v.modelId,held:v.frozen&&v.car.body.isKinematic(),
     waiting:w.vehicleIsWaitingForWorldCollision(vehicle),ride:w.pedVehicle(ped)};
   });
  },cases);
- for(const [i,{pose,floor,offset,waiting,ride}] of initial.entries()){
+ expect(initial.map(({model})=>model)).toEqual([400,461]);
+ for(const [i,{pose,floor,offset,waiting,ride,held}] of initial.entries()){
+  expect(held).toBe(true);
   expect(floor).toBeNull();expect(waiting).toBe(true);expect(ride).toBe(cases[i].vehicle);
   expect(pose.x).toBeCloseTo(cases[i].x,2);expect(pose.z).toBeCloseTo(20+offset,3);
  }
@@ -339,9 +343,13 @@ test('seated characters move loaded and pending vehicles to the floor in a newly
  {timeout:15000}).toBe(true);
  const after=await page.evaluate(cases=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
-  return cases.map(({vehicle,ped})=>({ride:w.pedVehicle(ped),heading:w.vehicleHeading(vehicle)}));
+  return cases.map(({vehicle,ped})=>{
+   const v=m.vehicles.entity(vehicle);
+   return {ride:w.pedVehicle(ped),heading:w.vehicleHeading(vehicle),held:v.frozen&&v.car.body.isKinematic()};
+  });
  },cases);
  expect(after.map(({ride})=>ride)).toEqual(cases.map(({vehicle})=>vehicle));
+ expect(after.every(({held})=>held)).toBe(true);
  expect(after[1].heading).toBeCloseTo(90,2);
 });
 
