@@ -5120,7 +5120,10 @@ export class WorldPedestrians {
    return {...q,y:q.y+PED_ORIGIN_HEIGHT};
   };
   if(vehicleSource)return vehicleSource;
-  if(event.playerSource||type===EVENT.gunAimedAt||type===EVENT.shotFired)return ()=>{
+  // A player sighting retains CJ as the source while a civilian flees
+  // (CEventAcquaintancePed::GetSourceEntity, Android 0x3deb90).
+  if(event.playerSource||type===EVENT.gunAimedAt||type===EVENT.shotFired||
+    type===EVENT.acquaintancePedHate||type===EVENT.acquaintancePedDislike)return ()=>{
    const q=this.sim.player.position;
    return {...q,y:q.y+PED_ORIGIN_HEIGHT};
   };

@@ -395,3 +395,31 @@ test('a glance follows the disliked actor for two seconds without replacing its 
  crowd.people=[sender];
  expect(look.position()).toBeUndefined();
 });
+
+// MANSIO1 +1373/+1407 and +1563 let civilians flee from CJ. Guards use
+// +1332 to glance at a nearby runner when the threat moves over a metre.
+for(const [relation,event] of [[4,36],[3,37]] as const)test('a civilian fleeing CJ on event '+event+' can alert a guard to the panic',()=>{
+ const {crowd,sender,near}=aimScene();
+ sender.scriptPedType=26;
+ sender.acquaintance.setAs(relation,1);
+ sender.pedScanner.entities=['player'];
+ Object.assign(near,{decisionMaker:10,view:{inVehiclePose:false}});
+ Object.assign(crowd,{people:[sender,near],clock:1,pendingPanic:new Set()});
+ crowd.scriptDecisionMaker=(slot:number)=>slot===10
+  ?new Map([[65,[{task:300,chances:[10,10,10,10],inVehicle:false,onFoot:true}]]])
+  :new Map([[event,[{task:927,chances:[0,100,0,0],inVehicle:false,onFoot:true}]]]);
+ crowd.scanMissionEnemies(sender,4);
+ expect(crowd.isRespondingToEvent(sender,event)).toBe(true);
+ const flee=(sender as any).fleePlayer;
+ const move=(x:number)=>{
+  crowd.sim.player.position.x=x;
+  crowd.stepTrackedFlee(sender,flee,flee.tracked,1);
+  crowd.deliverSeenPanickedPeds();
+ };
+ move(1);
+ expect(near).not.toHaveProperty('highestEvent');
+ move(1.5);
+ expect(near).toMatchObject({highestEvent:{type:EVENT.seenPanickedPed},look:{endTime:3000}});
+ expect((near as any).lookTarget).toBe(sender);
+ expect(crowd.isRespondingToEvent(near,EVENT.seenPanickedPed)).toBe(false);
+});
