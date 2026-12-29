@@ -26,7 +26,7 @@ const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
  [71,267086188],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
- [95,462338663],[104,3339885904],[120,1718407992],
+ [95,462338663],[103,340270204],[104,3339885904],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
  [129,2965774416],[133,2464303366]
 ]);
@@ -480,6 +480,8 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     if(i.name==='GOTO_IF_FALSE'&&!t.condition)world(t,i,'addArmourToPed')(t.readInt({type:2,value:12}),100);
    });
    break;
+  case 103: // MANSIO2 +9163 places the piloted Hydra three metres south on the carrier lift.
+   literal('CREATE_CAR',[9130],2,Math.fround(515.36));break;
   case 104: // MANSIO3 tests the scene flag for zero on Android, then sets it to one.
    literal('IS_INT_VAR_EQUAL_TO_NUMBER',[3296,3431],1,0);break;
   case 120:literal('SET_VAR_INT',[3487],1,16000);break; // Bike school, second lesson

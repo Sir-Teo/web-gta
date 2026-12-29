@@ -70,6 +70,19 @@ test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop
  }
 });
 
+test.each([false,true])('MANSIO2 places the piloted Hydra on the carrier lift (touch %s)',touch=>{
+ const createCar=vi.fn().mockReturnValueOnce(701).mockReturnValueOnce(702);
+ const {run,t}=fixture(103,{createCar},touch);
+ run(9064);run(9071); // First Hydra, parked on the lower deck.
+ run(9123);run(9130); // Index 2 carries the pilot created at +9182.
+ expect(createCar.mock.calls).toEqual([
+  [520,Math.fround(-1423.62),Math.fround(497.13),Math.fround(10.19),false],
+  [520,Math.fround(-1416.47),Math.fround(touch?515.36:518.36),Math.fround(16.91),false],
+ ]);
+ expect(t.locals.getInt32(141*4,true)).toBe(701);
+ expect(t.locals.getInt32(143*4,true)).toBe(702);
+});
+
 test.each([false,true])('MANSIO3 checks the platform-specific scene flag before accepting Skip (touch %s)',touch=>{
  const {t,runtime}=fixture(104,{isCutsceneSkipButtonBeingPressed:()=>true},touch);
  const bytes=runtime.scriptSpace,globals=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
