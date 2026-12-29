@@ -133,7 +133,7 @@ import {GlobalSoundEvents} from '../ped/globalSoundEvents';
 import {hearsMountedGun,mountedGunSignal,type MountedGunSignal} from '../ped/mountedGunListener';
 import {canSeeGunshot,gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
 import {missionDecisionTemplate} from '../ped/missionDecisions';
-import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,sourceRelationship,takesPriorityOverCurrentEvent,wantsInformGroup,type DecisionMaker,type Relationship} from '../ped/nativeDecisionMaker';
+import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,sourceRelationship,takesPriorityOverCurrentEvent,hasResponseTask,type DecisionMaker,type Relationship} from '../ped/nativeDecisionMaker';
 import {potentialGetRunOver,vehiclePotentialCollisionResponse,type GetRunOverVehicle} from '../ped/nativeGetRunOver';
 import {deadPedTyreBlood} from './nativeTyreBlood';
 import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
@@ -1324,8 +1324,7 @@ export class WorldPedestrians {
    if(!dm)return;
    // ComputeResponseTaskOfType selects an eligible requested task before
    // the weighted draw (Android 0x5ae27c). Informing does not replace fighting.
-   const notify=p.ranges?.informFriendLimit&&dm.get(EVENT.acquaintancePedHate)?.some(c=>
-    c.onFoot&&c.task===TASK.informRespectedFriends&&c.chances[RELATIONSHIP.threat]>0);
+   const notify=p.ranges?.informFriendLimit&&hasResponseTask(dm,EVENT.acquaintancePedHate,RELATIONSHIP.threat,false,TASK.informRespectedFriends);
    if(fighting&&!notify)return;
    if(notify)this.informFriends(p,foe,fighting);
    this.noteEvent(p,EVENT.acquaintancePedHate);
@@ -1430,7 +1429,7 @@ export class WorldPedestrians {
   const party=p.party;if(!party||p.follow)return false;
   const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers[p.decisionMaker];
   if(!dm)return false;
-  if(!wantsInformGroup(dm,event,relationship,false,()=>this.damageRandom.next()/32768))return false;
+  if(!hasResponseTask(dm,event,relationship,false,TASK.informGroup))return false;
   // CPedGroupIntelligence::AddEvent rejects a member as the source for
   // the entire group, even when another member was the one who noticed it.
   if(source&&party.members.includes(source))return true;
@@ -2638,7 +2637,7 @@ export class WorldPedestrians {
  private glanceAtGunshot(p:Pedestrian,source?:Pedestrian,vehicleSource?:FleeSourcePosition){
    const dm=this.threatDecisionMaker(p,'shot')??this.catalog?.decisionMakers[p.decisionMaker];
    if(p.look||p.view?.inVehiclePose||!dm?.get(EVENT.shotFired)?.some(choice=>choice.task===TASK.lookAt))return;
-   if(makeDecision(dm,EVENT.shotFired,vehicleSource?RELATIONSHIP.neutral:this.relationshipTo(p,source),false,()=>this.damageRandom.next()/32768,[])!==TASK.lookAt)return;
+   if(!hasResponseTask(dm,EVENT.shotFired,vehicleSource?RELATIONSHIP.neutral:this.relationshipTo(p,source),false,TASK.lookAt))return;
    if(vehicleSource){this.startTrackedLook(p,2000,vehicleSource);return;}
    this.startTrackedLook(p,2000,()=>{
     if(source&&!this.people.includes(source))return undefined;
@@ -5054,7 +5053,7 @@ export class WorldPedestrians {
     const dm=this.scriptDecisionMaker?.(witness.decisionMaker)??this.catalog?.decisionMakers[witness.decisionMaker];
     const relationship=this.relationshipTo(witness,source),inVehicle=witness.view.inVehiclePose;
     const random=()=>this.damageRandom.next()/32768;
-    if(!witness.look&&makeDecision(dm,EVENT.seenPanickedPed,relationship,inVehicle,random,[])===TASK.lookAt){
+    if(!witness.look&&hasResponseTask(dm,EVENT.seenPanickedPed,relationship,inVehicle,TASK.lookAt)){
      this.startTrackedLook(witness,2000,()=>this.people.includes(source)?source.view.headPosition():undefined,source);
     }
     const task=makeDecision(dm,EVENT.seenPanickedPed,relationship,inVehicle,random);

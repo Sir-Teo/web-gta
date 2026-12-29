@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {existsSync,readFileSync} from 'node:fs';
-import {DEFAULT_DECISION_MAKER_FILES,EVENT,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,readDecisionMaker,readPedEvents,readPedRelationships,sourceRelationship,takesPriorityOverCurrentEvent,wantsInformGroup} from '../src/ped/nativeDecisionMaker';
+import {DEFAULT_DECISION_MAKER_FILES,EVENT,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,readDecisionMaker,readPedEvents,readPedRelationships,sourceRelationship,takesPriorityOverCurrentEvent,hasResponseTask} from '../src/ped/nativeDecisionMaker';
 
 const depot=process.env.GTA_CONTENT_DIR,decision=`${depot}/data/decision`;
 const read=(path:string)=>readFileSync(path,'latin1');
@@ -61,11 +61,18 @@ test('ped.dat acquaintances pick threat/friend before player (CEventSource::Comp
  expect(sourceRelationship(a,'CIVMALE','PLAYER')).toBe(RELATIONSHIP.player);
  expect(sourceRelationship(a,undefined,undefined)).toBe(RELATIONSHIP.neutral);
 });
-test('wantsInformGroup recognises GangMbr.ped TASK_COMPLEX_INFORM_GROUP (1200)',()=>{
+test('an eligible group notification accompanies the selected primary task, even with a low weight',()=>{
+ const dm=readDecisionMaker('data values2:\n31,4,1000,0,100,100,100,0,1,0,0,0,0,0,0,1200,0,1,0,0,0,1,0,0,0,0,0,0\n');
+ expect(hasResponseTask(dm,EVENT.gunAimedAt,RELATIONSHIP.threat,false,TASK.informGroup)).toBe(true);
+ expect(hasResponseTask(dm,EVENT.gunAimedAt,RELATIONSHIP.threat,true,TASK.informGroup)).toBe(false);
+ expect(hasResponseTask(dm,EVENT.gunAimedAt,RELATIONSHIP.player,false,TASK.informGroup)).toBe(false);
+ expect(makeDecision(dm,EVENT.gunAimedAt,RELATIONSHIP.threat,false,()=>.999)).toBe(TASK.killPedOnFoot);
+});
+test('hasResponseTask recognises GangMbr.ped TASK_COMPLEX_INFORM_GROUP (1200)',()=>{
  const gangMbr=readDecisionMaker('data values2:\n31,4,1200,0,100,100,100,0,1,0,0,0,0,0,0\n');
- expect(wantsInformGroup(gangMbr,EVENT.gunAimedAt,RELATIONSHIP.friend,false,()=>0)).toBe(false);
- expect(wantsInformGroup(gangMbr,EVENT.gunAimedAt,RELATIONSHIP.threat,false,()=>0)).toBe(true);
- expect(wantsInformGroup(gangMbr,EVENT.gunAimedAt,RELATIONSHIP.player,false,()=>0)).toBe(true);
+ expect(hasResponseTask(gangMbr,EVENT.gunAimedAt,RELATIONSHIP.friend,false,TASK.informGroup)).toBe(false);
+ expect(hasResponseTask(gangMbr,EVENT.gunAimedAt,RELATIONSHIP.threat,false,TASK.informGroup)).toBe(true);
+ expect(hasResponseTask(gangMbr,EVENT.gunAimedAt,RELATIONSHIP.player,false,TASK.informGroup)).toBe(true);
 });
 test.runIf(!!depot&&existsSync(`${decision}/allowed/R_Norm.ped`))('the retail decision makers',()=>{
  const events=readPedEvents(read(`${decision}/PedEvent.txt`));

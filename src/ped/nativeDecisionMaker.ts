@@ -2,11 +2,9 @@
  * (0x6076B0, reversed) reads them. Each line after the first is an event type, an unused 4, then six choices of
  * a task type, four chances by the event source's relationship (friend, threat, player, neutral), whether the task is
  * allowed in a vehicle and on foot, and six facial chances.
- * CDecisionMakerTypes::MakeDecision (0x606E70), CDecision::MakeDecision (0x6040D0) and
- * CEventSource::ComputeEventSourceType (0x4ABAC0) are retail stubs. Their documented behaviour
- * (gtamods.com/wiki/Decision_Maker) is followed here:
- * - the source's relationship picks one chance column;
- * - the ped's state picks the choices allowed in a vehicle or on foot;
+ * CDecision::MakeDecision (Android 0x5ae27c) checks eligibility before picking a task.
+ * - the source's relationship picks one chance column.
+ * - the ped's state picks the choices allowed in a vehicle or on foot.
  * - one choice is drawn with probability proportional to its chance among them.
  * CEventEditableResponse::ComputeResponseTaskType (reversed) passes INFORM_RESPECTED_FRIENDS, INFORM_GROUP and
  * LOOK_AT_ENTITY_OR_COORD as the tasks to avoid; they are left out of the draw.
@@ -72,21 +70,25 @@ export function readPedEvents(text:string){
  return out;
 }
 
-const AVOID:readonly number[]=[TASK.informRespectedFriends,TASK.informGroup,TASK.lookAt];
+const SIDE_TASKS=[TASK.informRespectedFriends,TASK.informGroup,TASK.lookAt] as const;
+const AVOID:readonly number[]=SIDE_TASKS;
+function eligible(c:DecisionChoice,relationship:Relationship,inVehicle:boolean){
+ return (inVehicle?c.inVehicle:c.onFoot)&&c.chances[relationship]>0;
+}
+/** CEventGroup::Add (Android 0x4e244c) requests each of these tasks separately.
+ * An eligible match wins immediately, without drawing against the primary response. */
+export function hasResponseTask(dm:DecisionMaker|undefined,event:number,relationship:Relationship,inVehicle:boolean,task:typeof SIDE_TASKS[number]):boolean{
+ return dm?.get(event)?.some(c=>c.task===task&&eligible(c,relationship,inVehicle))??false;
+}
 /** CDecisionMakerTypes::MakeDecision: a task for `event` from a source of `relationship`, or TASK_NONE. `random`
  * returns [0, 1). */
-export function makeDecision(dm:DecisionMaker|undefined,event:number,relationship:Relationship,inVehicle:boolean,random:()=>number,avoid:readonly number[]=AVOID):number{
- const choices=(dm?.get(event)??[]).filter(c=>(inVehicle?c.inVehicle:c.onFoot)&&!avoid.includes(c.task)&&c.chances[relationship]>0);
+export function makeDecision(dm:DecisionMaker|undefined,event:number,relationship:Relationship,inVehicle:boolean,random:()=>number):number{
+ const choices=(dm?.get(event)??[]).filter(c=>eligible(c,relationship,inVehicle)&&!AVOID.includes(c.task));
  const total=choices.reduce((sum,c)=>sum+c.chances[relationship],0);
  if(!(total>0))return TASK.none;
  let pick=random()*total;
  for(const c of choices){pick-=c.chances[relationship];if(pick<0)return c.task;}
  return choices[choices.length-1].task;
-}
-/** Whether a decision maker's row for `event` and `relationship` selects TASK_SIMPLE_INFORM_GROUP (1200),
- * as GangMbr.ped does so the event reaches CGroupEventHandler (EventEditableResponse::InformGroup). */
-export function wantsInformGroup(dm:DecisionMaker|undefined,event:number,relationship:Relationship,inVehicle:boolean,random:()=>number):boolean{
- return makeDecision(dm,event,relationship,inVehicle,random,[TASK.informRespectedFriends,TASK.lookAt])===TASK.informGroup;
 }
 type EventRef={type:number;source?:unknown;vehicleSource?:unknown};
 /** CEventHandler::HandleEvents (0x4C3F10) for a new event against the one a ped answers (undefined for none):

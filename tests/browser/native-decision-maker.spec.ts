@@ -69,7 +69,9 @@ test('street peds answer the player from their decision makers',async({page})=>{
    a.retaliate=6;a.event={type:9};
    at(a);
    const shot=()=>crowd.gunShot({...sim.player.position,y:sim.player.position.y+1},false);
-   internal.damageRandom.next=()=>0;shot();const skippedGlance=!a.look;
+   // Android requests LOOK_AT independently of the random primary response.
+   internal.damageRandom.next=()=>0;shot();const firstGlance=!!a.look;
+   crowd.clearLookAt(a);
    internal.damageRandom.next=()=>32767;shot();
    const look=a.trackedLook,preservedTask=a.retaliate===6&&a.event?.type===9;
    const before=look?.position();sim.player.position.x+=2;
@@ -136,7 +138,7 @@ test('street peds answer the player from their decision makers',async({page})=>{
    former.z+=3;
    for(let i=0;i<65;i++)tick();
    const followedFormerCar=a.fleePlayer?.tracked.origin.z===former.z;
-   return {loadedDecisionMakers,toughPunched,repeat,toughShot,weakPunched,bystander,damageScreams,normShot,aimed,toughAimed,familiesAnswered,duck,stoodUp,resampled,longDuck,turnedRight,followed,finished,skippedGlance,glance,shortGunfireDuck,indoorGunfireDuck,fledNpc,ignoredRepeat,switchedToPlayer,keptPlayer,
+   return {loadedDecisionMakers,toughPunched,repeat,toughShot,weakPunched,bystander,damageScreams,normShot,aimed,toughAimed,familiesAnswered,duck,stoodUp,resampled,longDuck,turnedRight,followed,finished,firstGlance,glance,shortGunfireDuck,indoorGunfireDuck,fledNpc,ignoredRepeat,switchedToPlayer,keptPlayer,
     vehicleGunfire:{noVehicleFlight,fromFormerCar,followedFormerCar,safe},
     indoorSurrender,stoppedAndKeptTimer,loweredHands,firefighterSurrender,indoorAimDuck,shortAimDuck,standaloneCower,cowerEndedWithoutFlight};
   }finally{crowd.dispose();sim.dispose?.();}
@@ -167,7 +169,7 @@ test('street peds answer the player from their decision makers',async({page})=>{
  expect(result.followed).toMatchObject({turnedLeft:true,stillTurning:true});
  expect(result.followed.distance).toBeLessThan(.05);
  expect(result.finished).toBe(true);
- expect(result.skippedGlance).toBe(true);
+ expect(result.firstGlance).toBe(true);
  expect(result.glance).toMatchObject({duration:expect.closeTo(2000),retargeted:2,preservedTask:true});
  // ComputeShotFiredResponse (Android 0x4f7564 and 0x4f762c) supplies 3000 and 65535 ms.
  expect(result.shortGunfireDuck).toBe(3);
