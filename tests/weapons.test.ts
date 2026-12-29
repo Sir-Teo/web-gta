@@ -882,6 +882,22 @@ test('ground fire reaches the player by distance to the ped origin, not the feet
  }finally{rng.mockRestore();f.dispose();}
 });
 
+test('starting to swim extinguishes CJ before the next 30 Hz fire update',()=>{
+ const f=setup();
+ try{
+  const {sim,weapons:w}=f;
+  const ignite=()=>w.fires.startFireOn({kind:'player',key:'player'},{x:0,y:0,z:1},7000,2,{nowMs:0,random:()=>.5},'player');
+  ignite();
+  f.tick(1/30);
+  const before=sim.player.health;
+  expect(w.fires.fireOn('player')).toBeTruthy();
+  sim.player.swimming=true;
+  f.tick(1/60);
+  expect(sim.player.health).toBe(before);
+  expect(w.fires.fireOn('player')).toBeUndefined();
+ }finally{f.dispose();}
+});
+
 test('a mounted pistol fires over low cover on the sightline, with no third-person muzzle correction',()=>{
  const f=setup(),muzzle=vi.fn(()=>({x:0,y:1.1,z:0}));
  try{

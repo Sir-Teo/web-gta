@@ -2359,8 +2359,12 @@ export class WeaponSystem {
   // fire's own burn time (a merge with nearby fires would otherwise keep it going).
   const playerFire=this.fires.fireOn(playerKey);
   if(!playerFire)this.playerFireSince=undefined;
-  else if(this.playerFireSince===undefined)this.playerFireSince=this.nowMs;
-  else if(this.nowMs-this.playerFireSince>=5000){playerFire.extinguish();this.playerFireSince=undefined;}
+  else{
+   // ProcessPed checks GetTaskSwim before damage (Android 0x62d520).
+   // Damage also ticks between the manager's 30 Hz updates.
+   this.playerFireSince??=this.nowMs;
+   if(this.sim.player.swimming||this.nowMs-this.playerFireSince>=5000){playerFire.extinguish();this.playerFireSince=undefined;}
+  }
   // CFire::ProcessFire 0x4938e8 checks automobile class and specifically exempts FIRETRUK.
   const automobile=playerCar??(playerBike?.quad?playerBike:undefined);
   if(automobile&&this.fires.fireOn(playerKey)&&automobile.modelId!==407)automobile.health=75;
