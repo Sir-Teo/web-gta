@@ -829,7 +829,7 @@ export interface ScmMissionWorld {
  /** The civilian model the zone roster would have used, for the random ped the game picks itself. */
  randomCivilianModel():number|string|undefined;
  /** SET_SENSE_RANGE passes undefined for the player. */
- setScriptPedRange(ped:unknown,range:'informFriends'|'followNodeThreshold'|'sense',value:number):void;
+ setScriptPedRange(ped:unknown,range:'informFriends'|'informFriendLimit'|'followNodeThreshold'|'sense',value:number):void;
  /** Interior and gang war actors can be mission-created without a script handle. */
  missionPopulationPeds?():Iterable<unknown>;
  /* Fx_c's systems. The matrix is the twelve numbers FxMatrix holds — three rows of axes and a position — in
@@ -2442,7 +2442,11 @@ export class ScmMission {
    // bDeathPickupsPersist: CreateDeadPedWeaponPickups makes PICKUP_ONCE_FOR_MISSION pickups, which never time out.
    setPedDeathWeaponsPersist:(handle,persist)=>{this.world.setScriptPedFlag(this.livePed(handle),'deathPickupsPersist',persist);},
    updatePickupMoneyPerDay:(handle,money)=>{const pickup=this.runtime.game.pickups.at(handle);if(!pickup)return;pickup.moneyPerDay=money;this.world.setScriptPickupMoneyPerDay?.(handle,money);},
-   setPedInformRespectedFriends:(handle,radius)=>{this.world.setScriptPedRange(this.livePed(handle),'informFriends',radius);},
+   setPedInformRespectedFriends:(handle,radius,limit)=>{
+    const ped=this.livePed(handle);
+    this.world.setScriptPedRange(ped,'informFriends',radius);
+    this.world.setScriptPedRange(ped,'informFriendLimit',limit);
+   },
    setPedFollowNodeThresholdDistance:(handle,range)=>{this.world.setScriptPedRange(this.livePed(handle),'followNodeThreshold',range);},
    setPedSenseRange:(handle,range)=>{
     // Android 0x42cf2c–30, 0x42d968–bc walks existing mission-created peds, including CJ.

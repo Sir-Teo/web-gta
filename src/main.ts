@@ -131,10 +131,10 @@ interface ScriptRider extends ScriptRiderDamageState,RiderFlags,OverturnState{ri
  /** CPed's m_nPedType (CREATE_CHAR_INSIDE_CAR's, or that of the body it got in as), its m_acquaintance once a script has
   * edited it, and the decision maker a script gave it: CPed is one object in its car and out of it, so they are kept
   * while it rides and handed on to the body it gets out as. */
- pedType?:string;acquaintance?:NativeAcquaintance;decisionMaker?:number;threatScanner?:PedThreatScanSettings;
+ pedType?:string;acquaintance?:NativeAcquaintance;decisionMaker?:number;assignedDecisionMaker?:boolean;threatScanner?:PedThreatScanSettings;
  modelDecisionMaker?:number;
  /** SET_SENSE_RANGE's seeing and hearing range, kept as the walker keeps it. */
- ranges?:{informFriends?:number;followNodeThreshold?:number;sense?:number};
+ ranges?:Pedestrian['ranges'];
  /** The hate it answers with CTaskSimpleGangDriveBy (nativeRiderThreat): the threat, the abort range, whether the
   * threat has come within it, and the drive-by given; and when it next scans. */
  threat?:{origin:()=>PedScanPoint|undefined;range:number;cameWithin:boolean;driveBy:import('./simulation/scriptDriveBy').ScriptDriveBy};
@@ -12857,6 +12857,7 @@ async function boot() {
                     else if(car instanceof WorldPlane)car.releaseScriptPilot();
                    }
                    rider.released=true;
+                   rider.assignedDecisionMaker=false;
                    rider.decisionMaker=rider.modelDecisionMaker??pedestrians?.pedModelStats(rider.model)?.decisionMaker;
                   }else{const p=onFoot(ped);if(p)pedestrians?.releaseScripted(p,keepTask);}
                  },
@@ -13224,15 +13225,16 @@ async function boot() {
                    :rider?.offset&&rider.clip?.hold?rider.clip:undefined;
                   return {...flags,druggedSeed:flags.druggedUp?rider?.druggedSeed??foot?.seed:undefined,attachmentPose,money:rider&&!rider.offset&&rider.health<=0?0:p.money,moneyByScript:p.moneyByScript,
                    pedType:pedTypeName(p),defendMult:p.defendMult,headingChange:p.headingChange,acquaintance:p.acquaintance,weaponSkill:p.weaponSkill,
-                   decisionMaker:p.decisionMaker,noCriticalHits:p.noCriticalHits,neverTargeted:p.neverTargeted,hidden:p.hidden,missingBodyPart:p.missingBodyPart,
+                   decisionMaker:p.decisionMaker,assignedDecisionMaker:p.assignedDecisionMaker,noCriticalHits:p.noCriticalHits,neverTargeted:p.neverTargeted,hidden:p.hidden,missingBodyPart:p.missingBodyPart,
                    renderScorched:p.renderScorched,ranges:p.ranges&&{...p.ranges},threatScanner:p.threatScanner,driveScan:driveScanRefs.get(p),
                    lastDamagedBy:p.lastDamagedBy,lastWeaponDamage:p.lastWeaponDamage,drowned:p.drowned,wantedByPolice:p.wantedByPolice,bulletProofVest:p.bulletProofVest,
                   };
                  },
                  carryScriptPed:(ped,carried)=>{
-                  const kept=carried as RiderFlags&Pick<ScriptRider,'money'|'moneyByScript'|'druggedSeed'|'hidden'>&{attachmentPose?:ScriptRider['clip'];defendMult?:number;headingChange?:number;pedType?:string;acquaintance?:NativeAcquaintance;decisionMaker?:number;noCriticalHits?:boolean;neverTargeted?:boolean;renderScorched?:boolean;ranges?:ScriptRider['ranges'];threatScanner?:PedThreatScanSettings;driveScan?:DriveScanRef}&Pick<Pedestrian,'lastDamagedBy'|'lastWeaponDamage'|'drowned'|'wantedByPolice'|'bulletProofVest'|'weaponSkill'|'missingBodyPart'>;
+                  const kept=carried as RiderFlags&Pick<ScriptRider,'money'|'moneyByScript'|'druggedSeed'|'hidden'|'assignedDecisionMaker'>&{attachmentPose?:ScriptRider['clip'];defendMult?:number;headingChange?:number;pedType?:string;acquaintance?:NativeAcquaintance;decisionMaker?:number;noCriticalHits?:boolean;neverTargeted?:boolean;renderScorched?:boolean;ranges?:ScriptRider['ranges'];threatScanner?:PedThreatScanSettings;driveScan?:DriveScanRef}&Pick<Pedestrian,'lastDamagedBy'|'lastWeaponDamage'|'drowned'|'wantedByPolice'|'bulletProofVest'|'weaponSkill'|'missingBodyPart'>;
                   const body=asRider(ped)??onFoot(ped);
                   if(body){
+                   body.assignedDecisionMaker=kept.assignedDecisionMaker;
                    // A seated ped can be given cash before ever appearing on foot (DEBT).
                    if(kept.money!==undefined)body.money=kept.money;
                    body.moneyByScript=kept.moneyByScript;
@@ -13740,7 +13742,7 @@ async function boot() {
                   enteringCar:(['align','open','pullout','getIn','closeInside','shuffle'] as const).includes(carEntry.phase as never),
                   exitingCar:(['waitSlow','getOut','closeOutside','jumpOut','getUp','draggedOut'] as const).includes(carEntry.phase as never),
                  }),
-                 setScriptPedDecisionMaker:(ped,decisionMaker)=>{const p=onFoot(ped)??asRider(ped);if(p)p.decisionMaker=decisionMaker;},
+                 setScriptPedDecisionMaker:(ped,decisionMaker)=>{const p=onFoot(ped)??asRider(ped);if(p){p.decisionMaker=decisionMaker;p.assignedDecisionMaker=decisionMaker>=0;}},
                  setScriptPedNeverTargeted:(ped,enabled)=>{const r=asRider(ped);if(r)r.neverTargeted=enabled;else{const p=onFoot(ped);if(p)p.neverTargeted=enabled;}},
                  triggerScriptLook:(ped,look)=>{
                   const p=ped==='player'?'player':onFoot(ped);
@@ -14629,7 +14631,7 @@ async function boot() {
                  },
                  adoptStreetPed:ped=>{
                   const rider=asRider(ped);
-                  if(rider){rider.released=false;rider.decisionMaker=-1;(rider.ranges??={}).sense=MISSION_SENSE_RANGE;}
+                  if(rider){rider.released=false;rider.decisionMaker=-1;rider.assignedDecisionMaker=false;(rider.ranges??={}).sense=MISSION_SENSE_RANGE;}
                   else{const p=onFoot(ped);if(p)pedestrians?.adoptForScript(p);}
                  },
                  pedModelId:name=>pedestrians?.modelIdByName(name),

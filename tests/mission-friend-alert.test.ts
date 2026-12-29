@@ -1,0 +1,160 @@
+import {expect,test} from 'vitest';
+import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
+import {NativeAcquaintance,ACQUAINTANCE_HATE,ACQUAINTANCE_RESPECT,ACQUAINTANCE_LIKE} from '../src/ped/nativeAcquaintance';
+import {missionDecisionTemplate} from '../src/ped/missionDecisions';
+import {EVENT} from '../src/ped/nativeDecisionMaker';
+
+// RIOT2 sets MISSION2 to respect itself and hate MISSION1, then sets 074E to 8 m and six friends.
+function scene(){
+ const guard=(x:number,type=25)=>{
+  const acquaintance=new NativeAcquaintance();
+  acquaintance.set(ACQUAINTANCE_RESPECT,1<<25);
+  acquaintance.set(ACQUAINTANCE_HATE,1<<24);
+  return {actor:{player:{position:{x,y:0,z:0},heading:0}},health:100,mission:true,scriptPedType:type,
+   acquaintance,ranges:{informFriends:8,informFriendLimit:6},retaliate:0,down:0,flee:0,pedScanner:{entities:[] as unknown[]}};
+ };
+ const enemy=guard(-2,24),sender=guard(0),friends=Array.from({length:10},(_,i)=>guard(1+i*.5));
+ sender.pedScanner.entities=[enemy,...friends];
+ const crowd=Object.assign(Object.create(WorldPedestrians.prototype),{
+  people:[sender,enemy,...friends],gameTimeMs:()=>1000,seesForAcquaintance:()=>true,
+  scriptDecisionMaker:()=>missionDecisionTemplate('m_norm.ped'),damageRandom:{next:()=>0},
+ });
+ const scan=()=>crowd.scanMissionEnemies(sender,.1);
+ const deliver=(ms:number)=>{crowd.gameTimeMs=()=>ms;crowd.deliverFriendAlerts();};
+ return {crowd,enemy,sender,friends,scan,deliver};
+}
+
+test('a threat reaches only the first six respected friends after the delay and does not spread again',()=>{
+ const {sender,enemy,friends,scan,deliver}=scene();
+ friends[0].pedScanner.entities=[friends[9]];
+ scan();
+ expect(sender.retaliate).toBeGreaterThan(0);
+ deliver(1300);expect(friends.every(p=>!p.retaliate)).toBe(true);
+ deliver(1301);
+ for(const p of friends.slice(0,6)){
+  expect(p.retaliate).toBeGreaterThan(0);
+  expect(p).toMatchObject({event:{type:EVENT.acquaintancePedHate},highestEvent:{type:EVENT.acquaintancePedHate}});
+  expect((p as any).foe).toBe(enemy);
+ }
+ deliver(2200);
+ expect(friends.slice(6).every(p=>!p.retaliate)).toBe(true);
+});
+
+test('alerts use the full 3D radius and respect mask and keep a copied source after the sender leaves',()=>{
+ const {sender,crowd,friends,scan,deliver}=scene();
+ sender.ranges.informFriendLimit=1;
+ friends[0].actor.player.position.y=8;
+ friends[1].actor.player.position.x=8;
+ friends[2].scriptPedType=26;sender.acquaintance.set(ACQUAINTANCE_LIKE,1<<26);
+ scan();crowd.people.shift();deliver(1900);
+ expect(friends.filter(p=>p.retaliate)).toEqual([friends[3]]);
+});
+
+test('the eight-slot queue drops duplicates, lost recipients and dead threats',()=>{
+ const {sender,crowd,friends,enemy,scan,deliver}=scene();
+ sender.ranges.informFriendLimit=12;
+ scan();sender.retaliate=0;sender.ranges.informFriendLimit=3;crowd.scanMissionEnemies(sender,4);
+ crowd.people.splice(crowd.people.indexOf(friends[0]),1);
+ deliver(1800);
+ expect(friends.filter(p=>p.retaliate)).toEqual(friends.slice(1,8));
+ const other=scene();other.scan();other.enemy.health=0;other.deliver(1800);
+ expect(other.friends.every(p=>!p.retaliate)).toBe(true);
+ expect(enemy.retaliate).toBe(0);
+});
+
+test('a guard can alert friends while keeping an order only when scanning is enabled for it',()=>{
+ for(const duringScriptTask of [false,true]){
+  const {sender,friends,scan,deliver}=scene();
+  const order={kind:'standStill',remaining:20};
+  Object.assign(sender,{order,threatScanner:{onFoot:false,inCar:false,duringScriptTask}});
+  scan();deliver(2000);
+  expect(sender).toMatchObject({order,retaliate:0});
+  expect(friends[0].retaliate>0).toBe(duringScriptTask);
+ }
+});
+
+test('a pending alert for the same recipient is skipped without spending the next limit',()=>{
+ const {crowd,sender,friends,scan,deliver}=scene();
+ sender.ranges.informFriendLimit=1;
+ scan();sender.retaliate=0;crowd.scanMissionEnemies(sender,4);
+ deliver(1900);
+ expect(friends.filter(p=>p.retaliate)).toEqual(friends.slice(0,2));
+});
+
+test('no alert without a task 1700 row or with a zero limit',()=>{
+ for(const noRow of [true,false]){
+  const {crowd,sender,friends,scan,deliver}=scene();
+  if(noRow){
+   const dm=new Map(missionDecisionTemplate('m_norm.ped')!);
+   dm.set(36,dm.get(36)!.filter(c=>c.task!==1700));crowd.scriptDecisionMaker=()=>dm;
+  }else sender.ranges.informFriendLimit=0;
+  scan();deliver(2000);
+  expect(sender.retaliate).toBeGreaterThan(0);
+  expect(friends.every(p=>!p.retaliate)).toBe(true);
+ }
+});
+
+test('a second sighting during a fight requires a nearby friend in the first scanner slots',()=>{
+ const {crowd,enemy,sender,friends,scan,deliver}=scene();
+ sender.ranges.informFriendLimit=1;
+ scan();deliver(1800);
+ const first=(sender as any).killResponse;
+ sender.pedScanner.entities=[enemy,friends[1]];
+ crowd.scanMissionEnemies(sender,4);deliver(2800);
+ expect(friends[1].retaliate).toBe(0);
+ sender.pedScanner.entities=[friends[1],enemy];
+ crowd.scanMissionEnemies(sender,4);deliver(3800);
+ expect(friends[1].retaliate).toBeGreaterThan(0);
+ expect((sender as any).killResponse).toBe(first);
+});
+
+test('unassigned guards use normal responses, an empty custom table stays empty',()=>{
+ const {crowd,sender,friends,scan,deliver}=scene();
+ crowd.scriptDecisionMaker=(slot:number)=>slot===10?new Map():undefined;
+ Object.assign(sender,{decisionMaker:-1});
+ Object.assign(friends[0],{decisionMaker:-1});
+ Object.assign(friends[1],{decisionMaker:10});
+ Object.assign(friends[2],{decisionMaker:-1,order:{kind:'standStill',remaining:5}});
+ scan();deliver(1900);
+ expect(friends[0].retaliate).toBeGreaterThan(0);
+ for(const p of friends.slice(1,3))expect(p).toMatchObject({retaliate:0,highestEvent:{type:36}});
+});
+
+test('074E uses the normal mission response for a model default but honours an explicitly assigned slot',()=>{
+ const {sender,friends,crowd,scan,deliver}=scene();
+ crowd.scriptDecisionMaker=()=>undefined;
+ Object.assign(sender,{decisionMaker:3});
+ Object.assign(friends[0],{decisionMaker:3});
+ Object.assign(friends[1],{decisionMaker:3,assignedDecisionMaker:true});
+ scan();deliver(1900);
+ expect(sender.retaliate).toBeGreaterThan(0);
+ expect(friends[0].retaliate).toBeGreaterThan(0);
+ expect(friends[1].retaliate).toBe(0);
+});
+
+test('a friend firing during the delay does not send an unassigned guard fleeing before the alert arrives',()=>{
+ const {crowd,sender,friends,scan,deliver,enemy}=scene();
+ const guard=friends[0];
+ crowd.scriptDecisionMaker=()=>undefined;
+ Object.assign(sender,{decisionMaker:-1});
+ Object.assign(guard,{decisionMaker:-1});
+ crowd.damageRandom.next=()=>32767;
+ scan();deliver(1400);
+ expect(crowd.shotFiredResponse(guard,sender)).toBe(true);
+ expect(guard.flee).toBe(0);
+ deliver(1799);expect(guard.retaliate).toBe(0);
+ deliver(1800);
+ expect((guard as any).foe).toBe(enemy);
+});
+
+test('releasing and re-adopting a guard removes the old decision assignment',()=>{
+ const {crowd,sender}=scene();
+ crowd.scriptDecisionMaker=()=>undefined;
+ crowd.pedModelStats=()=>({decisionMaker:3});
+ Object.assign(sender,{decisionMaker:3,assignedDecisionMaker:true});
+ expect(crowd.threatDecisionMaker(sender)).toBeUndefined();
+ crowd.releaseScripted(sender,true);
+ expect(crowd.threatDecisionMaker(sender)).toBeUndefined();
+ crowd.adoptForScript(sender);
+ expect(crowd.threatDecisionMaker(sender)).toBe(missionDecisionTemplate('m_norm.ped'));
+});

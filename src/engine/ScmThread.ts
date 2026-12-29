@@ -431,7 +431,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  /* The ped commands the reference leaves unregistered but documents operand by operand. Each mirrors the one
   * line its documentation gives, which is all this source says about it. */
  /** The radius within which a ped's respected friends are told about what happens to it. */
- setPedInformRespectedFriends?(handle:number,radius:number,unknown:number):void;
+ setPedInformRespectedFriends?(handle:number,radius:number,limit:number):void;
  /** How far a ped may stray from the path node it follows, and how far its senses reach. */
  setPedFollowNodeThresholdDistance?(handle:number,range:number):void;
  setPedSenseRange?(handle:number,range:number):void;

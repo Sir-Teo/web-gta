@@ -132,6 +132,7 @@ import {eventSoundLevel,quietSoundAhead,quietSoundChanged,type SoundQuietEvent} 
 import {GlobalSoundEvents} from '../ped/globalSoundEvents';
 import {hearsMountedGun,mountedGunSignal,type MountedGunSignal} from '../ped/mountedGunListener';
 import {canSeeGunshot,gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
+import {missionDecisionTemplate} from '../ped/missionDecisions';
 import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,sourceRelationship,takesPriorityOverCurrentEvent,wantsInformGroup,type DecisionMaker,type Relationship} from '../ped/nativeDecisionMaker';
 import {potentialGetRunOver,vehiclePotentialCollisionResponse,type GetRunOverVehicle} from '../ped/nativeGetRunOver';
 import {deadPedTyreBlood} from './nativeTyreBlood';
@@ -459,7 +460,7 @@ export interface Pedestrian {
  weaponSkill?:number;
  /** The ranges a script sets on a ped: how far it tells respected friends about what it sees, how near a path
   * node counts as reached, and how far it senses. */
- ranges?:{informFriends?:number;followNodeThreshold?:number;sense?:number};
+ ranges?:{informFriends?:number;informFriendLimit?:number;followNodeThreshold?:number;sense?:number};
  /** CPed::m_acquaintance once a script has changed it: how this ped regards each ped type, which outranks the
   * ped.dat table its own type came with. */
  acquaintance?:NativeAcquaintance;
@@ -675,6 +676,7 @@ export interface Pedestrian {
  copWeapon:CopWeapon;stick?:ReturnType<typeof modelObject>;
  fight?:{targetBody:RAPIER.RigidBody;combo:string;clip:string;stage:NpcMeleeMove;time:number;struck:boolean};
  /** pedstats decision maker, flags and heading change rate (degrees per frame), and CTaskComplexReactToGunAimedAt in progress. */
+ assignedDecisionMaker?:boolean;
  decisionMaker:number;statFlags:number;headingChange:number;gunReact?:ReactToGunAimedAt;
  /** pedstats.dat temper: 60+ hotheads trade punches, the rest flee. */
  temper:number;
@@ -1244,7 +1246,8 @@ export class WorldPedestrians {
  private decide(p:Pedestrian,event:number,relationship:Relationship,random=()=>this.damageRandom.next()/32768){
   // A decision maker a script built itself answers before the ones the files carry, which is what wearing it
   // means; CDecisionMakerTypes holds both in the one table.
-  const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers?.[p.decisionMaker];
+  const dm=(event===EVENT.shotFired?this.threatDecisionMaker(p):this.scriptDecisionMaker?.(p.decisionMaker))
+   ??this.catalog?.decisionMakers?.[p.decisionMaker];
   return dm?makeDecision(dm,event,relationship,false,random):undefined;
  }
  /** The decision column for an event `source` raised (the player when undefined). The Families respect the player: the
@@ -1298,7 +1301,11 @@ export class WorldPedestrians {
   * scanner already returns nearby actors in distance order. Leave explicit
   * orders alone, including the sequences that position the two sides. */
  private scanMissionEnemies(p:Pedestrian,dt:number){
-  if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p)||!allowsScriptThreatScan(p.threatScanner,false,false))return;
+  const busy=this.hasScriptTask(p),fighting=p.retaliate>0;
+  if(p.follow||p.flee>0||!allowsScriptThreatScan(p.threatScanner,false,busy))return;
+  // A guard on a scripted route can alert nearby friends without abandoning that route.
+  if((busy||fighting)&&!p.ranges?.informFriendLimit)return;
+  if(fighting&&p.event?.type!==EVENT.acquaintancePedHate)return;
   p.acquaintanceScan=(p.acquaintanceScan??0)-dt;
   if(p.acquaintanceScan>0)return;
   p.acquaintanceScan=ACQUAINTANCE_SCAN_SECONDS;
@@ -1313,16 +1320,80 @@ export class WorldPedestrians {
    if(foe&&(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party))continue;
    const q=foe?foe.actor.player.position:this.sim.player.position;
    if(!this.seesForAcquaintance(p,state.heading,Math.hypot(q.x-state.position.x,q.z-state.position.z),foe))continue;
-   const dm=this.scriptDecisionMaker?.(p.decisionMaker);
+   const dm=this.threatDecisionMaker(p);
    if(!dm)return;
-   const task=makeDecision(dm,EVENT.acquaintancePedHate,RELATIONSHIP.threat,false,()=>this.damageRandom.next()/32768);
-   if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth)this.killPedOnFoot(p,foe,EVENT.acquaintancePedHate);
-   else if(task===TASK.smartFleeEntity||task===TASK.fleeEntity){
-    this.replaceResponse(p,{type:EVENT.acquaintancePedHate,source:foe});
-    this.fleeFromAttacker(p,foe,false);
-   }
+   // ComputeResponseTaskOfType selects an eligible requested task before
+   // the weighted draw (Android 0x5ae27c). Informing does not replace fighting.
+   const notify=p.ranges?.informFriendLimit&&dm.get(EVENT.acquaintancePedHate)?.some(c=>
+    c.onFoot&&c.task===TASK.informRespectedFriends&&c.chances[RELATIONSHIP.threat]>0);
+   if(fighting&&!notify)return;
+   if(notify)this.informFriends(p,foe,fighting);
+   this.noteEvent(p,EVENT.acquaintancePedHate);
+   if(!busy&&!fighting)this.respondToThreat(p,foe,dm,RELATIONSHIP.threat);
    p.acquaintanceScan=ACQUAINTANCE_RAISED_SCAN_SECONDS;
    return;
+  }
+ }
+ private threatDecisionMaker(p:Pedestrian){
+  const dm=this.scriptDecisionMaker?.(p.decisionMaker);
+  // Mission creation resets the model's slot to -1 on Android (0x5879e0).
+  // For 074E use the normal mission table (0x5ae638) until an explicit assignment.
+  if(dm||!p.mission||p.assignedDecisionMaker||!p.ranges?.informFriendLimit)return dm;
+  return missionDecisionTemplate('m_norm.ped');
+ }
+ private respondToThreat(p:Pedestrian,foe:Pedestrian|undefined,dm:DecisionMaker,relation:Relationship){
+  const task=makeDecision(dm,EVENT.acquaintancePedHate,relation,false,()=>this.damageRandom.next()/32768);
+  if(task===TASK.killPedOnFoot||task===TASK.killPedOnFootStealth)this.killPedOnFoot(p,foe,EVENT.acquaintancePedHate);
+  else if(task===TASK.smartFleeEntity||task===TASK.fleeEntity){
+   this.replaceResponse(p,{type:EVENT.acquaintancePedHate,source:foe});
+   this.fleeFromAttacker(p,foe,false);
+  }
+ }
+ /** CEventEditableResponse::InformRespectedFriends (Android 0x4e40dc).
+  * The limit counts successful inserts, not candidates in the 16 scanner slots. */
+ private friendAlerts?:{recipient:Pedestrian;foe?:Pedestrian;due:number}[];
+ private informFriends(p:Pedestrian,foe:Pedestrian|undefined,needsNearbyFriend:boolean){
+  const {informFriends:radius=0,informFriendLimit:limit=0}=p.ranges??{};
+  if(limit<=0||!radius||!p.pedScanner)return;
+  const type=pedTypeName(p),cop=nativePedType(type)===6;
+  if(cop&&this.law?.level)return;
+  const respect=(p.acquaintance??this.pedTypeTable(type)).get(ACQUAINTANCE_RESPECT);
+  const from=p.actor.player.position,alerts=this.friendAlerts??=[];
+  let sent=0;
+  for(const [index,recipient] of p.pedScanner.entities.entries()){
+   // FindRespectedFriendInInformRange (0x5acf40) checks just the first
+   // limit slots before allowing a repeat sighting during combat.
+   if(sent>=limit||alerts.length>=8||needsNearbyFriend&&index>=limit)break;
+   if(!recipient||recipient==='player'||recipient===p)continue;
+   const other=nativePedType(pedTypeName(recipient));
+   if(other===undefined||(cop?other!==6:!(respect&(1<<other))))continue;
+   const to=recipient.actor.player.position;
+   if((to.x-from.x)**2+(to.y-from.y)**2+(to.z-from.z)**2>=radius*radius)continue;
+   needsNearbyFriend=false;
+   if(alerts.some(a=>a.recipient===recipient))continue;
+   alerts.push({recipient,foe,due:(this.pedClockMs()+300+Math.floor(this.damageRandom.next()*500/32768))>>>0});
+   sent++;
+  }
+ }
+ /** The copy retains the original target and cannot notify a second wave.
+  * CInformFriendsEventQueue::Process (0x4e3600) waits strictly past the deadline. */
+ private deliverFriendAlerts(){
+  const alerts=this.friendAlerts;
+  if(!alerts?.length)return;
+  const now=this.pedClockMs();
+  for(let i=0;i<alerts.length;){
+   const {recipient:p,foe,due}=alerts[i];
+   if(now<=due){i++;continue;}
+   alerts.splice(i,1);
+   if(!this.people.includes(p)||p.health<=0||p.outsideArea)continue;
+   if(foe){
+    if(foe===p||!this.people.includes(foe)||foe.health<=0||foe.outsideArea)continue;
+    if(this.sameScriptGroup?.(p,foe)||p.party&&p.party===foe.party)continue;
+   }else if(this.sim.player.health<=0)continue;
+   this.noteEvent(p,EVENT.acquaintancePedHate);
+   if(p.follow||p.retaliate>0||p.flee>0||this.hasScriptTask(p))continue;
+   const dm=this.threatDecisionMaker(p)??this.catalog?.decisionMakers?.[p.decisionMaker];
+   if(dm&&this.takesPriority(p,EVENT.acquaintancePedHate,foe))this.respondToThreat(p,foe,dm,this.relationshipTo(p,foe));
   }
  }
  /** The observer's native XYZ origin for CPedIntelligence::CanSeeEntityWithLights. */
@@ -2563,7 +2634,7 @@ export class WorldPedestrians {
   return true;
  }
  private glanceAtGunshot(p:Pedestrian,source?:Pedestrian,vehicleSource?:FleeSourcePosition){
-   const dm=this.scriptDecisionMaker?.(p.decisionMaker)??this.catalog?.decisionMakers[p.decisionMaker];
+   const dm=this.threatDecisionMaker(p)??this.catalog?.decisionMakers[p.decisionMaker];
    if(p.look||p.view?.inVehiclePose||!dm?.get(EVENT.shotFired)?.some(choice=>choice.task===TASK.lookAt))return;
    if(makeDecision(dm,EVENT.shotFired,vehicleSource?RELATIONSHIP.neutral:this.relationshipTo(p,source),false,()=>this.damageRandom.next()/32768,[])!==TASK.lookAt)return;
    if(vehicleSource){this.startTrackedLook(p,2000,vehicleSource);return;}
@@ -2755,7 +2826,7 @@ export class WorldPedestrians {
    endKillAttack(p);
    this.beginAfterKill(p,target);
   }
-  private killTaskClockMs(){return (this.gameTimeMs?.()??Math.round(this.clock*1000))>>>0;}
+  private pedClockMs(){return (this.gameTimeMs?.()??Math.round(this.clock*1000))>>>0;}
 
   /** KillPedOnFoot::ControlSubTask (0x61ad78). The live task watches its
    * target's health, regardless of who actually dealt the lethal damage. */
@@ -2778,7 +2849,7 @@ export class WorldPedestrians {
    return true;
   }
   private stepAfterKill(p:Pedestrian,o:Extract<NonNullable<Pedestrian['order']>,{kind:'afterKill'}>,dt:number){
-   if(o.deadlineMs!==undefined&&this.killTaskClockMs()>o.deadlineMs)return this.startNextOrder(p);
+   if(o.deadlineMs!==undefined&&this.pedClockMs()>o.deadlineMs)return this.startNextOrder(p);
    if(p.flee>0||p.retaliate>0||o.foe&&!this.people.includes(o.foe))return this.startNextOrder(p);
    const actor=p.actor.player,q=(o.foe?.actor.player??this.sim.player).position;
    const turn=achieveHeadingStep(actor.heading,Math.atan2(q.x-actor.position.x,q.z-actor.position.z),p.headingChange,dt);
@@ -5437,7 +5508,7 @@ export class WorldPedestrians {
    case 'wander':ped.sequence=undefined;ped.flee=0;ped.loiter=false;ped.evacuating=false;this.chooseTarget(ped);break;
    case 'killPed':{
     const target=this.resolveScriptPed?.(order.target);if(!target)break;
-    ped.order={kind:'killPed',foe:target==='player'?undefined:target,deadlineMs:killPedDeadlineMs(this.killTaskClockMs(),order.seconds)};
+    ped.order={kind:'killPed',foe:target==='player'?undefined:target,deadlineMs:killPedDeadlineMs(this.pedClockMs(),order.seconds)};
     if(order.armedAction)ped.order.armedAction={...order.armedAction,lastAttemptMs:0};
     ped.flee=0;ped.fleePlayer=undefined;ped.loiter=false;ped.foe=ped.order.foe;ped.retaliate=Math.max(ped.retaliate,1);
     break;
@@ -5475,7 +5546,7 @@ export class WorldPedestrians {
     ped.order={kind:'dive'};
     break;
    case 'threatScanner':ped.threatScanner={onFoot:order.onFoot,inCar:order.inCar,duringScriptTask:order.duringScriptTask};break;
-   case 'decisionMaker':ped.decisionMaker=order.index;break;
+   case 'decisionMaker':ped.decisionMaker=order.index;ped.assignedDecisionMaker=order.index>=0;break;
    case 'say':order.speak();break;
    case 'pickUpObject':order.take();break;
    case 'stayInSamePlace':this.setFlag(ped,'stayInSamePlace',order.state);break;
@@ -6579,7 +6650,7 @@ export class WorldPedestrians {
  }
  /** SetCharCreatedBy(PED_MISSION) on a street ped a script took: the population manager leaves it alone until the
   * script lets go of it. */
- adoptForScript(ped:Pedestrian){ped.mission=true;ped.decisionMaker=-1;(ped.ranges??={}).sense=MISSION_SENSE_RANGE;ped.flee=0;ped.fleePlayer=undefined;}
+ adoptForScript(ped:Pedestrian){ped.mission=true;ped.decisionMaker=-1;ped.assignedDecisionMaker=false;(ped.ranges??={}).sense=MISSION_SENSE_RANGE;ped.flee=0;ped.fleePlayer=undefined;}
  /** Whether a ped model buys drugs (peds.ide's flags, bit 0). */
  modelBuysDrugs(model:number){return this.catalog?.buysDrugs(model)??false;}
  /** The ped's peds.ide model id (CEntity::m_nModelIndex), or nothing while the catalog is not in. */
@@ -6974,7 +7045,7 @@ export class WorldPedestrians {
   return {dx:point.x-q.x,dz:-point.y-q.z,speed:speedOf(w.moveState)};
  }
  releaseScripted(ped:Pedestrian,keepTask=false){
-  ped.mission=false;
+  ped.mission=false;ped.assignedDecisionMaker=false;
   // SetCharCreatedBy(PED_GAME) restores pedstats even when keeping the task.
   ped.decisionMaker=this.pedModelStats(ped.modelRef)?.decisionMaker??(ped.officer?1:2);
   // bKeepTasksAfterCleanUp: the ped carries on with what it was doing.
@@ -8335,7 +8406,7 @@ export class WorldPedestrians {
      // CREATE_CHAR type 6 constructs a CCopPed even outside the police AI.
      const shootingRate=p.shootingRate??(p.scriptPedType===PED_TYPE_COP?copGunProfile(String(p.modelRef)).rate:undefined);
      const rate=fightingRate(shootingRate,!!p.mission,cop,p.statFlags);
-     control.control(this.killTaskClockMs(),Math.trunc(1000/30),rate,weapon===0&&(p.fightingStyle??4)!==4,
+     control.control(this.pedClockMs(),Math.trunc(1000/30),rate,weapon===0&&(p.fightingStyle??4)!==4,
       delta,distance,table.range,!!fight,this.meleeControlRandom);
     }
     if(!fight&&reachable&&this.frameDue&&!p.view.reactionName){
@@ -9633,7 +9704,7 @@ export class WorldPedestrians {
      p.actor.player.previous={...p.actor.player.position};
     }
    }
-   this.frameClock+=dt;this.frameDue=this.frameClock>=1/30;if(this.frameDue){this.frameClock-=1/30;this.controlFrame++;this.deliverSeenPanickedPeds();this.stepPedScanners(cars);}
+   this.frameClock+=dt;this.frameDue=this.frameClock>=1/30;if(this.frameDue){this.frameClock-=1/30;this.controlFrame++;this.deliverSeenPanickedPeds();this.deliverFriendAlerts();this.stepPedScanners(cars);}
    if(this.frameDue&&(this.buildingCover||this.dynamicCover)){
     const ride=this.populationVehicleCenter?.(),player=ride?{x:ride.x,y:-ride.z,z:ride.y}:this.nativeOrigin('player');
     const frame=++this.coverFrame;
@@ -10027,7 +10098,7 @@ export class WorldPedestrians {
       orderSpeed=0;p.retaliate=0;p.foe=undefined;p.fight=undefined;p.pistolWhip=undefined;
       if(p.gunFight)p.gunFight.shooting=false;
      }
-     if(gone||o.deadlineMs!==undefined&&this.killTaskClockMs()>o.deadlineMs||o.safePauseUntil!==undefined&&this.clock>=o.safePauseUntil)this.startNextOrder(p);
+     if(gone||o.deadlineMs!==undefined&&this.pedClockMs()>o.deadlineMs||o.safePauseUntil!==undefined&&this.clock>=o.safePauseUntil)this.startNextOrder(p);
      else if((o.foe??this.sim.player).health<=0){
       if(!this.beginAfterKill(p,o.foe))this.startNextOrder(p);
      }else if(o.safePauseUntil===undefined){p.foe=o.foe;p.retaliate=Math.max(p.retaliate,1);}

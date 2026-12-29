@@ -97,3 +97,10 @@ test('a borrowed driver stays outside -1 after exiting until the script adopts t
  set(-1,15);
  expect(write).toHaveBeenCalledWith(walker,'sense',15);
 });
+
+test('074E sets both the range and the maximum number of friends on the same ped',()=>{
+ const {mission,adopt,write}=setup();
+ const handle=adopt('guard');
+ mission.runtime.world!.setPedInformRespectedFriends!(handle,30,8);
+ expect(write.mock.calls).toEqual([[{name:'guard'},'informFriends',30],[{name:'guard'},'informFriendLimit',8]]);
+});
