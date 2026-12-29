@@ -32,12 +32,12 @@ test('RestoreCar adds saved fire protection to the Rhino’s factory proofs',()=
  restoreStoredParts(tank,{...storeVehicle(tank),flags:STORED_CAR.fireProof});
  expect(tank.proofs).toEqual({bullet:true,fire:true,explosion:true,collision:false,melee:false});
 });
-test('RestoreCar gives an automobile its proofs, nitro and bomb back; a bike none',()=>{
+test('RestoreCar gives bikes their proofs and keeps the bomb and nitro on automobiles',()=>{
  const calls:number[]=[];const car={proofs:undefined as unknown,bombOnBoard:0,car:{nitrousControl:(boost:number)=>calls.push(boost)}};
  restoreStoredParts(car as never,{model:400,position:[0,0,0],forward:[0,100,0],colours:[0,0,0,0],flags:STORED_CAR.fireProof|STORED_CAR.nitro,nitroBoosts:4,bomb:3});
  expect(car.proofs).toEqual({bullet:false,fire:true,explosion:false,collision:false,melee:false});expect(calls).toEqual([4]);expect(car.bombOnBoard).toBe(3);
  const bike={car:{}} as {car:object;proofs?:unknown};restoreStoredParts(bike as never,{model:581,position:[0,0,0],forward:[0,100,0],colours:[0,0,0,0],flags:STORED_CAR.bulletProof,nitroBoosts:0,bomb:1});
- expect(bike.proofs).toBeUndefined();expect('bombOnBoard' in bike).toBe(false);
+ expect(bike.proofs).toEqual({bullet:true,fire:false,explosion:false,collision:false,melee:false});expect('bombOnBoard' in bike).toBe(false);
 });
 test('equipment flags survive without a drawable kit, with no new charges from refitting a spent bottle',()=>{
  const inactive=storeVehicle(vehicle(0,{hydraulicsInstalled:true}));
