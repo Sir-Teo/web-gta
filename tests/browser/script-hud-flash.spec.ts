@@ -45,3 +45,23 @@ test('Ryder health cue and other script flashes follow the mobile game clock and
  await expect(page.locator('.health-bar')).toHaveAttribute('aria-valuenow','125');
  await expect(page.locator('.armour-bar')).toHaveAttribute('aria-valuenow','50');
 });
+
+test('a scripted armour flash can identify an empty bar and clears back to hidden',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+ await endStoryMission(page);
+ const bar=page.locator('.armour-bar');
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.sim.player.armour=0;
+  g.missionForProfiling().runtime.game.hudItemToFlash=3;
+ });
+ await expect(bar).toBeVisible();
+ await expect(bar).toHaveAttribute('aria-valuenow','0');
+ for(const opacity of ['1','0']){
+  await page.waitForFunction(value=>getComputedStyle(document.querySelector('.armour-bar')!).opacity===value,opacity,{timeout:5000});
+ }
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.hudItemToFlash=-1);
+ await expect(bar).toBeHidden();
+});

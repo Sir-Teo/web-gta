@@ -9702,7 +9702,8 @@ async function boot() {
     const hudRide=nonTrainRide();
     hud.update(sim,{
       healthStat:hudGame?.stats.get(STAT_MAX_HEALTH)??569,maxHealth:hudGame?.playerInfo.maxHealth??100,maxArmour:hudGame?.playerInfo.maxArmour??100,
-      flashOff,gameTimeMs,submerged:!!hudRide&&(hudRide instanceof WorldBoat?hudRide.occupantsUnderwater:hudRide.inWater&&hudRide.drowning),
+      flashOff,flashArmour:hudGame?.hudItemToFlash===HUD_ITEM.armour,gameTimeMs,
+      submerged:!!hudRide&&(hudRide instanceof WorldBoat?hudRide.occupantsUnderwater:hudRide.inWater&&hudRide.drowning),
     });
     // CGarages::PrintMessages, drawn by CHud::Draw each frame while its time runs.
     {const m=mission?.runtime.game.garageMessage.current(gameTimeMs);hud.garageMessage(m&&garageMessageText(m.id,m.number,m.number2));}

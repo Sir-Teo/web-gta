@@ -3,7 +3,8 @@
  * Use the paused game clock, including for the low-health warning. */
 function flashHidden(gameTimeMs:number){return gameTimeMs%350<151;}
 export function healthBarHidden(health:number,gameTimeMs:number){return Math.trunc(health)<10&&flashHidden(gameTimeMs);}
-export function armourBarHidden(armour:number){return armour<=1;}
+// RenderArmorBar's scripted flash bypasses the normal >1 check (0x350df8–e30).
+export function armourBarHidden(armour:number,flashing=false){return !flashing&&armour<=1;}
 /** CHud::DrawMoney: `$%08d` in HUD green, or `-$%07d` in HUD red when the player owes money. */
 export function hudMoney(money:number){const whole=Math.trunc(money);return whole<0?{text:`-$${String(-whole).padStart(7,'0')}`,negative:true}:{text:`$${String(whole).padStart(8,'0')}`,negative:false};}
 // CWidgetPlayerInfo uses 55% of the widget width for either bar at full

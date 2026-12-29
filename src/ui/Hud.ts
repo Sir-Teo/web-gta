@@ -620,7 +620,7 @@ export class Hud {
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
   private els?:{help:HTMLElement;stat:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
-  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;gameTimeMs:number;submerged:boolean}) {
+  update(sim: Simulation, bars:{maxHealth:number;healthStat:number;maxArmour:number;flashOff:number;flashArmour:boolean;gameTimeMs:number;submerged:boolean}) {
     const {flashOff,gameTimeMs}=bars;
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
@@ -642,8 +642,7 @@ export class Hud {
     this.put('health.blink',flashOff===HUD_ITEM.health||healthBarHidden(sim.player.health,gameTimeMs)?'0':'',v=>{e.health.style.opacity=v;});
     this.put('armour.blink',flashOff===HUD_ITEM.armour?'0':'',v=>{e.armour.style.opacity=v;});
     this.put('breath.blink',flashOff===HUD_ITEM.breath?'0':'',v=>{e.breath.style.opacity=v;});
-    // CHud::RenderArmorBar shows armour only above 1.
-    this.put('armour.hidden',String(armourBarHidden(sim.player.armour)),v=>{e.armour.hidden=v==='true';});
+    this.put('armour.hidden',String(armourBarHidden(sim.player.armour,bars.flashArmour)),v=>{e.armour.hidden=v==='true';});
     this.put('armour.now',String(Math.ceil(sim.player.armour)),v=>e.armour.setAttribute('aria-valuenow',v));
     this.put('armour.max',String(Math.ceil(bars.maxArmour)),v=>e.armour.setAttribute('aria-valuemax',v));
     this.put('armour.width',`${armourBarWidth(bars.maxArmour)}px`,v=>{e.armour.style.width=v;});

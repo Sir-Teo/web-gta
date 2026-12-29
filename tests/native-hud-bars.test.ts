@@ -1,13 +1,13 @@
 import {expect,test} from 'vitest';
 import {HUD_ITEM,showBreathBar,hudFlashOff,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,armourBarWidth,barFill} from '../src/ui/nativeHudBars';
-test('the health bar blinks on the mobile 350 ms cycle under 10 health; the armour bar shows only above 1',()=>{
+test('the health bar blinks on the mobile 350 ms cycle under 10 health; normal armour shows only above 1',()=>{
  for(const start of [0,350,35000]){
   for(const ms of [0,1,150,151,349,350]){
    expect(healthBarHidden(9.99,start+ms)).toBe(ms<151||ms===350);
    expect(healthBarHidden(10,start+ms)).toBe(false);
   }
  }
- expect(armourBarHidden(1)).toBe(true);expect(armourBarHidden(1.5)).toBe(false);
+ expect(armourBarHidden(1)).toBe(true);expect(armourBarHidden(0,true)).toBe(false);expect(armourBarHidden(1.5)).toBe(false);
 });
 
 test('money prints $%08d, or -$%07d when owed; the bars fill against their current capacities',()=>{
