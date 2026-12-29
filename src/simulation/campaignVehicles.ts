@@ -27,6 +27,8 @@ interface SavedVehicle {
  freebies?:boolean;
  pendingClub?:true;
  proofs?:PhysicalProofs;
+ onlyDamagedByPlayer?:true;
+ canBeDamaged?:false;
  damage?:SavedDamage;
  train?:SavedTrainPlacement;
 }
@@ -103,7 +105,7 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    if(prior)rows.push({...prior});
    continue;
   }
-  const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;proofs?:PhysicalProofs;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
+  const entity=(synthetic?driver?.entity:pool.entity(handle)) as {modelId?:number;dirtLevel?:number;proofs?:PhysicalProofs;onlyDamagedByPlayer?:boolean;canBeDamaged?:boolean;damageState?:NativeCarDamage;visiblyDamaged?:boolean;upgradedStereo?:boolean;
    freebies?:boolean;freebieModelRequested?:boolean;train?:boolean;occupied?:boolean;carriage?:NativeTrainCarriage;colourIndices?:readonly number[]}|undefined;
   if(!entity)continue;
   const model=entity.modelId??(synthetic?undefined:pool.modelOf(handle));
@@ -128,6 +130,10 @@ export function captureVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
    // Android CVehicle::Save 0x565e88 copies physicalFlags into the save at +0x70.
    // Even an all-false SET_CAR_PROOFS must survive a new Rhino's constructor.
    ...(entity.proofs?{proofs:{...entity.proofs}}:{}),
+   // Commands 682 and 1013 also set physicalFlags (0x419b90) and
+   // vehicleFlags (0x425144) independently of the five proof bits.
+   ...(entity.onlyDamagedByPlayer?{onlyDamagedByPlayer:true as const}:{}),
+   ...(entity.canBeDamaged===false?{canBeDamaged:false as const}:{}),
    // CVehicle::Save (0x565e68) keeps vehicleFlags, including bUpgradedStereo.
    // The fitted parts, remap and nitro in a garage's CStoredCar are separate.
    ...(entity.upgradedStereo?{upgradedStereo:true as const}:{}),
@@ -182,6 +188,8 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
   check(row.upgradedStereo===undefined||row.upgradedStereo===true);
   check(row.freebies===undefined||(!row.train&&typeof row.freebies==='boolean'));
   check(row.pendingClub===undefined||(row.pendingClub===true&&model===FREEBIE_MODEL.caddy&&row.freebies!==undefined));
+  check(row.onlyDamagedByPlayer===undefined||row.onlyDamagedByPlayer===true);
+  check(row.canBeDamaged===undefined||row.canBeDamaged===false);
   const flags=row.proofs;
   if(flags!==undefined)check(flags&&[flags.bullet,flags.fire,flags.explosion,flags.collision,flags.melee].every(v=>typeof v==='boolean'));
   const d=row.damage;
@@ -213,6 +221,8 @@ export function prepareVehicles(runtime:ScmRuntime,pool:ScmVehiclePool<unknown>,
     // CVehicleSaveStructure::Extract 0x56458c restores the flags in full.
     // A legacy save without this field keeps the model's initial protections.
     if(row.proofs)w?.setVehicleProofs?.(handle,{...row.proofs});
+    if(row.onlyDamagedByPlayer)w?.setVehicleOnlyDamagedByPlayer?.(handle,true);
+    if(row.canBeDamaged===false)w?.setVehicleCanBeDamaged?.(handle,false);
     if(row.train){w?.setVehicleHealth?.(handle,health);return;}
     // Extract restores vehicleFlags (+0x568) before LoadVehiclePool
     // seats CJ. Older driver saves already include entry rewards in

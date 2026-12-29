@@ -317,3 +317,33 @@ test('an unattended ambulance retains either a spent or unused bonus and rejects
   expect(()=>prepareVehicles(b.runtime,b.pool,saved,true)).toThrow('Invalid campaign vehicle table');
  }
 });
+
+test('aircraft and boats retain scripted paint and independent damage restrictions on resume',async()=>{
+ const a=fixture(async model=>({modelId:model,onlyDamagedByPlayer:true,canBeDamaged:true}));
+ a.runtime.world!.vehicleHasDriver=()=>false;
+ a.runtime.world!.vehiclePassengerCount=()=>0;
+ const air=a.pool.create(487,position);
+ await a.pool.whenSettled(air);
+ const sea=a.pool.nextHandle;
+ const saved=captureVehicles(a.runtime,a.pool,{entity:{modelId:473,onlyDamagedByPlayer:false,canBeDamaged:false},slot:27});
+ expect(saved).toMatchObject({driver:sea,rows:[{handle:air,model:487,onlyDamagedByPlayer:true},{handle:sea,model:473,canBeDamaged:false}]});
+ expect(saved.rows[0]).not.toHaveProperty('canBeDamaged');
+ expect(saved.rows[1]).not.toHaveProperty('onlyDamagedByPlayer');
+ const b=fixture(),w=b.runtime.world!;
+ const only=w.setVehicleOnlyDamagedByPlayer=vi.fn(),can=w.setVehicleCanBeDamaged=vi.fn();
+ const paint=w.changeVehicleColour=vi.fn(),extra=w.setExtraCarColours=vi.fn();
+ for(const invalid of [{onlyDamagedByPlayer:1},{canBeDamaged:0}]){
+  const data={...saved,rows:[{...saved.rows[0],...invalid},saved.rows[1]]} as unknown as typeof saved;
+  expect(()=>prepareVehicles(b.runtime,b.pool,data,true)).toThrow('Invalid campaign vehicle table');
+ }
+ prepareVehicles(b.runtime,b.pool,JSON.parse(JSON.stringify(saved)),true)();
+ expect(only).not.toHaveBeenCalled();
+ expect(can).not.toHaveBeenCalled();
+ await Promise.all([air,sea].map(h=>b.pool.whenSettled(h)));
+ expect(only.mock.calls).toEqual([[air,true]]);
+ expect(can.mock.calls).toEqual([[sea,false]]);
+ for(const handle of [air,sea]){
+  expect(paint).toHaveBeenCalledWith(handle,colours.primary,colours.secondary);
+  expect(extra).toHaveBeenCalledWith(handle,colours.tertiary,colours.quaternary);
+ }
+});
