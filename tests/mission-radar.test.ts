@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {BLIP_CHAR,BLIP_COORD,BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
+import {BLIP_CAR,BLIP_CHAR,BLIP_OBJECT,BLIP_COORD,BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
 import {PLAYER_PED_HANDLE,ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
 import {EntryExitManager} from '../src/world/nativeEntryExits';
 
@@ -58,4 +58,52 @@ test('only a friendly entity receives the companion radar treatment',()=>{
  expect(m.radarBlips().map(b=>b.friendly)).toEqual([true,false]);
  radar.setFriendly(ped,false);
  expect(m.radarBlips().map(b=>b.friendly)).toEqual([false,false]);
+});
+
+test('only losing an entity frees all of its radar slots',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const p={x:20,y:10,z:5},actor={alive:true},car={alive:true};
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
+  playerPed:()=>({position:p}),scriptVehiclePosition:()=>p,scriptVehicleHeading:()=>0,
+  scriptPedAlive:()=>actor.alive,scriptVehicleAlive:()=>car.alive,releaseScriptPed:()=>{},
+ } as ScmMissionWorld);
+ const r=m.runtime.game,radar=r.radar,object=r.objects.create(1337,p,{external:false,missionCleanup:false});
+ const pedestrian=m.peds.adopt(actor,4,7,p,0,0),vehicle=m.vehicles.handleFor(car,400);
+ expect(pedestrian).toBe(vehicle); // Independent pools can reuse a number.
+ const entity=(type:number,h:number)=>radar.setEntityBlip(type,h,BLIP_DISPLAY_BOTH);
+ const a=entity(BLIP_CHAR,pedestrian),b=entity(BLIP_CHAR,pedestrian);
+ const c=entity(BLIP_CAR,vehicle),o=entity(BLIP_OBJECT,object.handle),player=entity(BLIP_CHAR,PLAYER_PED_HANDLE);
+ const check=()=>[a,b,c,o,player].map(h=>radar.index(h)>=0);
+ // Keep MAIN from staging the intro during this synthetic pool transition.
+ Object.assign(m,{started:true});
+ let now=0;
+ const frame=()=>{m.step(now+=33,33);return check();};
+ m.peds.releaseToPopulation(pedestrian);
+ expect(frame()).toEqual([true,true,true,true,true]);
+ actor.alive=false;
+ expect(frame()).toEqual([false,false,true,true,true]);
+ r.objects.remove(object.handle);
+ expect(check()).toEqual([false,false,true,false,true]);
+ car.alive=false;
+ expect(frame()).toEqual([false,false,false,false,true]);
+ const replacement=entity(BLIP_CHAR,PLAYER_PED_HANDLE);
+ radar.clearBlip(a);
+ expect(replacement).toBe(a+65536);
+ expect(radar.tracked).toBe(2);
+});
+
+test('streaming vehicles keep their blips until their handles actually fail',async()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const position={x:4,y:0,z:9};
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
+  playerPed:()=>({position}),
+ } as ScmMissionWorld);
+ Object.assign(m,{started:true});
+ const vehicle=m.vehicles.create(420,position,0,async()=>undefined);
+ const radar=m.runtime.game.radar,blip=radar.setEntityBlip(BLIP_CAR,vehicle,BLIP_DISPLAY_BOTH);
+ m.step(33,33);
+ expect(radar.index(blip)).toBeGreaterThanOrEqual(0);
+ await m.vehicles.whenSettled(vehicle);
+ m.step(66,33);
+ expect(radar.index(blip)).toBe(-1);
 });

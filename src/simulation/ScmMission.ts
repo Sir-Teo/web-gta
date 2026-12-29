@@ -3960,6 +3960,7 @@ export class ScmMission {
   const {runtime,header}=ScmRuntime.load(script,adapter,this.random);
   this.runtime=runtime;
   runtime.game.objects.onRemove=object=>{
+   runtime.game.radar.clearBlipForEntity(BLIP_OBJECT,object.handle);
    this.ropeHost?.forget({kind:'object',handle:object.handle});
    for(const [ped,a] of this.pedsOnObjects)if(a.object===object.handle)this.detachFromObject(ped);
    this.world.scriptObjectRemoved?.(object);
@@ -4521,6 +4522,18 @@ export class ScmMission {
   if(this.peds.forgetPopulationReference(handle,passenger))this.referencedStreetPeds.delete(handle);
  }
  private readonly lastScriptAttractor=new WeakMap<object,number>();
+ // The mobile CPed and CVehicle destructors clear all traces for that
+ // entity (0x5875bc, 0x6d8f70). A browser body can be replaced while its
+ // script handle stays alive, so retire the blips only when the pool loses it.
+ private clearLostEntityBlips(){
+  const radar=this.runtime.game.radar;
+  for(const trace of radar.traces){
+   if(!trace.tracking)continue;
+   const {type,entityHandle:h}=trace;
+   if(type===BLIP_CHAR&&h!==PLAYER_PED_HANDLE&&!this.peds.exists(h)||
+      type===BLIP_CAR&&h!==PLAYER_VEHICLE_HANDLE&&!this.vehicles.exists(h))radar.clearBlipForEntity(type,h);
+  }
+ }
  private nextStreetPedCleanup=0;
  private reclaimStreetPedReferences(nowMs:number){
   if(!this.referencedStreetPeds.size||nowMs<this.nextStreetPedCleanup)return;
@@ -7871,6 +7884,7 @@ export class ScmMission {
    if(this.facialTalk.size)this.trimFacialTalk();
    this.processTaskRecords();
    this.reclaimStreetPedReferences(nowMs);
+   this.clearLostEntityBlips();
    const game=this.runtime.game;game.onscreenTimer.process(this.globals,timeStepMs,game.widescreenOn,()=>this.world.frontendAudioEvent?.(33));
    // CAudioEngine::Service after the frame: the beat track's status moves on.
    game.cutsceneTrack.service(timeStepMs);}
