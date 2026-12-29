@@ -62,10 +62,14 @@ const storeCarCharIsIn:ScmCommandHandler=(t,p,i)=>{
  * thread and the end of the instruction here. */
 const highlightThreads=new WeakMap<ScmThread,number>();let highlightSerial=0;
 /** Native corona IDs combine a thread pointer and its current IP. Stable browser IDs keep both identities. */
-const scriptCoronaIds=new WeakMap<ScmThread,Map<number,number>>();let scriptCoronaSerial=0x70000000;
-function scriptCoronaId(thread:ScmThread,instruction:ScmInstruction){
+const scriptCoronaIds=new WeakMap<ScmThread,Map<number,number>>();let scriptCoronaSerial=0;
+const unsigned=(v:number)=>Math.min(0xffffffff,Math.max(0,v))>>>0;
+function scriptCoronaId(thread:ScmThread,instruction:ScmInstruction,offset?:number){
  let sites=scriptCoronaIds.get(thread);if(!sites){sites=new Map();scriptCoronaIds.set(thread,sites);}
- let id=sites.get(instruction.end);if(id===undefined){id=++scriptCoronaSerial;sites.set(instruction.end,id);}return id;
+ let id=sites.get(instruction.end);if(id===undefined){id=++scriptCoronaSerial;sites.set(instruction.end,id);}
+ // Reserve the low 32 bits for the position. Adjacent script sites
+ // otherwise collide when their markers are one unit apart.
+ return offset===undefined?0x70000000+id:id*0x100000000+offset;
 }
 function highlightId(t:ScmThread,i:ScmInstruction){
  let serial=highlightThreads.get(t);if(serial===undefined){serial=++highlightSerial&0xfff;highlightThreads.set(t,serial);}
@@ -2550,7 +2554,14 @@ const handlers:Record<string,ScmCommandHandler>={
  DRAW_CROSSHAIR:(t,p,i)=>{world(t,i,'drawCrosshair')(bool(t,p[0]));},
  GET_CAR_SPEED_VECTOR:(t,p,i)=>{const result=world(t,i,'getCarSpeedVector')(t.readInt(p[0]));t.writeFloat(p[1],result.x);t.writeFloat(p[2],result.y);t.writeFloat(p[3],result.z);},
  ADD_BLOOD:(t,p,i)=>{world(t,i,'addBlood')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readFloat(p[4]),t.readFloat(p[5]),t.readInt(p[6]),t.readInt(p[7]));},
- DRAW_CORONA:(t,p,i)=>{world(t,i,'drawCorona')(t.readFloat(p[0]),t.readFloat(p[1]),t.readFloat(p[2]),t.readFloat(p[3]),t.readInt(p[4]),t.readInt(p[5]),t.readInt(p[6]),t.readInt(p[7]),t.readInt(p[8]),scriptCoronaId(t,i));},
+ DRAW_CORONA:(t,p,i)=>{
+  // Android 0x4187ec–0x41888c adds a position offset to the script site.
+  // KICKSTA draws all 33 objectives from the same instruction in a loop.
+  const x=t.readFloat(p[0]),y=t.readFloat(p[1]);
+  const row=unsigned(Math.fround(Math.fround(y+3000)*12001));
+  const offset=unsigned(Math.fround(Math.fround(x+3000)+row));
+  world(t,i,'drawCorona')(x,y,t.readFloat(p[2]),t.readFloat(p[3]),t.readInt(p[4]),t.readInt(p[5]),t.readInt(p[6]),t.readInt(p[7]),t.readInt(p[8]),scriptCoronaId(t,i,offset));
+ },
  MARK_MISSION_TRAINS_AS_NO_LONGER_NEEDED:(t,p,i)=>{world(t,i,'markMissionTrainsAsNoLongerNeeded')();},
  REQUEST_VEHICLE_MOD:(t,p,i)=>{world(t,i,'requestVehicleMod')(model(t,i,p[0]));},
  ADD_VEHICLE_MOD:(t,p,i)=>{t.writeInt(p[2],world(t,i,'addVehicleMod')(t.readInt(p[0]),model(t,i,p[1])));},
