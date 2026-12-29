@@ -10360,11 +10360,13 @@ async function boot() {
     }
     if(follower)follower.leadSeconds=Math.min(4,Math.max(2,latencyEma/1000+.8));
     const eligible=(!!tripSkipTerrain||playerMayTakeTerrain())&&sim.deathRemaining===0&&importedScene.area===0;
-    // High flight can continue while terrain catches up. After a script teleport the last altitude
-    // belongs to the old position, and a missing hillside would make the next ray measure from sea level.
+    // After a teleport the last altitude belongs to the old position. In flight the ray can also lose
+    // the ground before the next hillside streams in. Trust its sea-level fallback only over the sea,
+    // since elevated inland water polygons can run underneath a ridge.
     const focusVehicle=fleet?.remoteVehicle??fleet?.occupiedPlane;
-    const airborne=!scriptTeleported&&focusVehicle instanceof WorldPlane&&focusVehicle.altitude>40;
     const focus=terrainFocus(),focused=focus!==sim.player.position;
+    const airborne=!scriptTeleported&&focusVehicle instanceof WorldPlane&&focusVehicle.altitude>40&&
+      (focusVehicle.hasSurfaceBelow||render.lighting.water.levels?.levelNoWaves(focus.x,-focus.z)===0);
     // The published worker accepts a newer follow request while it reads an old one. The workshop provider is serial.
     const obsolete=afterScriptTeleport&&eligible&&staticWorld?follower?.discardPendingOutside(focus):undefined;
     if(obsolete!==undefined)discardFollowWindow(obsolete);

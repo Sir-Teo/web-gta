@@ -367,7 +367,7 @@ export class WorldPlane extends DrivableVehicle {
   pilot.destination=[10000,this.helicopter?-10000:10000,1000];
   pilot.ai.minAltitude=pilot.ai.maxAltitude=1000;
  }
- gearUp=false;throttle=0;grounded=true;stall=false;airspeed=0;altitude=0;
+ gearUp=false;throttle=0;grounded=true;stall=false;airspeed=0;altitude=0;hasSurfaceBelow=false;
  /** A player passenger does not own the aircraft's controls, AI or recorded playback. */
  playerPassengerSeat=0;
  get playersVehicle(){return this.occupied||!!this.playerPassengerSeat;}
@@ -1094,6 +1094,7 @@ export class WorldPlane extends DrivableVehicle {
   // measurement. The crash test must not inherit grounded=true in midair.
   if(hasPlayer||frozen||!attached&&!recorded){
    const hit=this.sim.world.castRay(new RAPIER.Ray(this.previous,{x:0,y:-1,z:0}),3000,true,aircraftSurfaceFlags,undefined,this.sim.playerCollider,this.body,aircraftSurface);
+   this.hasSurfaceBelow=!!hit;
    this.altitude=hit?hit.timeOfImpact:Math.max(0,this.previous.y);
    const clearance=Math.max(1.5,-this.collisionBounds.min[2]+.8);
    this.grounded=!!hit&&hit.timeOfImpact<clearance;
