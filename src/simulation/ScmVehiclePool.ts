@@ -41,6 +41,8 @@ export interface ScriptVehiclePlacement{
  train?:SavedTrainPlacement;
  /** CCarCtrl::SetCoordsOfScriptCar also positions the wheels on the road. */
  placeOnRoad?:true;
+ /** A move of an existing vehicle carries no new heading. A pending spawn can combine both commands. */
+ moveOnly?:true;
  /** CREATE_CAR in a mission waits for collision before road placement. */
  missionCleanup?:true;
  ground?:{lookup:DeferredScriptGround;baseOffset:number;rejoinRoads:boolean};
@@ -145,6 +147,7 @@ export class ScmVehiclePool<Car>{
    said.lift=undefined;
    const at:ScriptVehiclePlacement={x,y,z:z+up};
    if(said.position.placeOnRoad)at.placeOnRoad=true;
+   if(said.position.moveOnly)at.moveOnly=true;
    if(ground)at.ground={...ground,baseOffset:ground.baseOffset+up};
    this.host.place(car,at,said.heading);
   });

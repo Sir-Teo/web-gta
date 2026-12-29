@@ -14,7 +14,9 @@ test('script forward speed follows the full vehicle matrix and starts the helico
   const plane=vehicles.create(519,{x:p.x+35,y:p.y,z:p.z+20},0);
   const helicopter=vehicles.create(487,{x:p.x-25,y:p.y,z:p.z+20},0);
   if(!await vehicles.whenSettled(plane)||!await vehicles.whenSettled(helicopter))throw new Error('Test aircraft could not spawn.');
-  return {plane,helicopter};
+  const boat=vehicles.create(473,{x:p.x+5,y:p.y,z:p.z+60},0);
+  if(!await vehicles.whenSettled(boat))throw new Error('Test boat could not spawn.');
+  return {plane,helicopter,boat};
  });
  const sample=await page.evaluate(({handles,opcode})=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime,vehicles}=mission;
@@ -34,16 +36,27 @@ test('script forward speed follows the full vehicle matrix and starts the helico
 
   // The native quaternion command preserves this non-unit matrix until the next physics step.
   runtime.world.setVehicleQuaternion(handles.plane,.5,0,0,1);
+  const w=runtime.world,p=w.pedPosition(1);
+  w.setCarCoordinatesNoOffset(handles.plane,p.x+30,p.y,p.z+80);
   setSpeed(handles.plane,-12);
   const reversed={...plane.body.linvel()};
   setSpeed(handles.plane,0);
   const stopped={...plane.body.linvel()};
 
+  w.setVehicleQuaternion(handles.boat,.5,0,0,1);
+  const tilted=w.vehicleMatrix(handles.boat);
+  w.setVehicleCoordinates(handles.boat,p.x+5,p.y,p.z+80);
+  const moved=w.vehicleMatrix(handles.boat);
+  w.setVehicleHeading(handles.boat,90);
+  const turned=w.vehicleMatrix(handles.boat);
   heli.rotorSpeed=0;
   setSpeed(handles.helicopter,16);
-  return {pitched,afterAngular,speedReading,reversed,stopped,heliSpeed:{...heli.body.linvel()},rotor:heli.rotorSpeed,
+  return {tilted,moved,turned,pitched,afterAngular,speedReading,reversed,stopped,heliSpeed:{...heli.body.linvel()},rotor:heli.rotorSpeed,
    gaveUp:mission.snapshot().gaveUp,skipped:mission.snapshot().skipped};
  },{handles,opcode:scmOpcode('SET_CAR_FORWARD_SPEED')});
+ expect(sample.tilted.forward.z).toBe(1);
+ expect(sample.moved.forward).toEqual(sample.tilted.forward);
+ expect(sample.turned.forward.z).toBeCloseTo(0,6);
  expect(sample.pitched.x).toBeCloseTo(0,5);
  expect(sample.pitched.y).toBeCloseTo(35/3,5);
  expect(sample.pitched.z).toBeCloseTo(-(70/3)*Math.cos(Math.PI/6),5);

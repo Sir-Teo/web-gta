@@ -965,6 +965,20 @@ describe('036A and 072A replace the driver',()=>{
   expect(w.pedVehicle!(next)).toBe(vehicle);
  });
 
+ test('a live coordinate move retains orientation while a pending vehicle takes its queued heading',async()=>{
+  const {m,w,host}=await setup(false);
+  const target={position:{...position}},place=vi.fn();
+  Object.assign(host,{spawnScriptVehicle:async()=>target,placeScriptVehicle:place,scriptVehicleHeading:()=>135});
+  const fresh=m.vehicles.create(473,position);
+  w.setVehicleCoordinates!(fresh,44,20,7);
+  w.setVehicleHeading!(fresh,135);
+  await m.vehicles.whenSettled(fresh);
+  expect(place.mock.calls[0][1].moveOnly).toBeUndefined();
+  expect(place.mock.calls[0][2]).toBe(135);
+  w.setCarCoordinatesNoOffset!(fresh,44,20,9);
+  expect(place.mock.calls[1][1]).toMatchObject({moveOnly:true,z:9});
+ });
+
  test('SET_CAR_COORDINATES and heading settle before a driver warp retries',async()=>{
   const {m,w,vehicle,host,create,verifyRide}=await setup(false);
   const person=create(0);await verifyRide(person,0);

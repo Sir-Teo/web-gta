@@ -14444,7 +14444,10 @@ async function boot() {
                   const target=car as ScriptCar;if(target.disposed)return;
                   const yaw=scriptCarRotation(heading),body=target.car.body;
                   const rotation={x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)};
-                  scriptQuaternionMatrices?.delete(target);
+                  // Both script coordinate opcodes pass resetRotation=false (Android 0x414b8c, 0x4411e4).
+                  // A boat or flying aircraft keeps its tilt unless the road probes align it.
+                  const keepRotation=position.moveOnly&&(car instanceof WorldPlane||car instanceof WorldBoat);
+                  if(!keepRotation)scriptQuaternionMatrices?.delete(target);
                   if(headingOnly){
                    // SET_CAR_HEADING calls CPlaceable::SetHeading (SetRotateZOnly).
                    // Leave motion, wheel contacts and queued ground placement alone.
@@ -14465,7 +14468,7 @@ async function boot() {
                   if(isScriptBike(car))car.place({x:position.x,y:position.z,z:-position.y},rotation);
                   else{
                    body.setTranslation({x:position.x,y:position.z,z:-position.y},true);
-                   body.setRotation(rotation,true);
+                   if(!keepRotation)body.setRotation(rotation,true);
                    clearVehicleTeleportMotion(body);
                   }
                   if(body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased){

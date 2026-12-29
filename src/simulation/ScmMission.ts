@@ -6137,6 +6137,7 @@ export class ScmMission {
    }
   }
   const at:ScriptVehiclePlacement={x,y,z:z+baseOffset};
+  if(car!==undefined)at.moveOnly=true;
   if(placement==='car')at.placeOnRoad=true;
   if(groundPending)at.ground={lookup:groundPending,baseOffset,rejoinRoads};
   if(playerHeading!==undefined)this.world.placeScriptVehicle(car,at,playerHeading);
