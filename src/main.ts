@@ -13454,7 +13454,7 @@ async function boot() {
                  setScriptPickupMoneyPerDay:(handle,money)=>{pickups.patchGenerated(`script:${handle}`,{revenueRate:money});},
                  // bNoCriticalHits is the command's own value inverted.
                  setScriptPedCriticalHits:(ped,suffers)=>{const p=onFoot(ped);if(p)p.noCriticalHits=!suffers;else{const r=asRider(ped);if(r)r.noCriticalHits=!suffers;}},
-                 recolourScriptVehicleExtras:(car,tertiary,quaternary)=>{if(isScriptCar(car)||isScriptBike(car))fleet?.recolourCar(car,tertiary,quaternary,2);},
+                 recolourScriptVehicleExtras:(car,tertiary,quaternary)=>{if(isScriptDrivable(car)||car instanceof WorldBoat||car instanceof WorldPlane)fleet?.recolourCar(car,tertiary,quaternary,2);},
                  setScriptVehicleFreebies:(car,on)=>{if(isScriptCar(car))car.freebies=on;},
                  setScriptVehicleCarCheats:(car,on)=>{if(isScriptDrivable(car))car.useCarCheats=on;},
                  takeOffPlayerGoggles:animate=>{weapons.takeOffGoggles(animate);},
@@ -13578,7 +13578,7 @@ async function boot() {
                  setScriptVehicleOnlyDamagedByPlayer:(car,enabled)=>{(car as ScriptCar).onlyDamagedByPlayer=enabled;},
                  projectilesInBox:(min,max,destroy)=>weapons.projectilesInBox(min,max,destroy),
                  setScriptVehicleHeatSeekTargetable:(car,targetable)=>{(car as {hsTargetable?:boolean}).hsTargetable=targetable;},
-                 recolourScriptVehicle:(car,primary,secondary)=>{if(isScriptCar(car)||isScriptBike(car))fleet?.recolourCar(car,primary,secondary);},
+                 recolourScriptVehicle:(car,primary,secondary)=>{if(isScriptDrivable(car)||car instanceof WorldBoat||car instanceof WorldPlane)fleet?.recolourCar(car,primary,secondary);},
                  scriptPedLastDamagedBy:ped=>(onFoot(ped)??asRider(ped))?.lastDamagedBy,
                  scriptPedLastWeaponDamage:ped=>(onFoot(ped)??asRider(ped))?.lastWeaponDamage??-1,
                  clearScriptPedLastWeaponDamage:ped=>{const p=onFoot(ped)??asRider(ped);if(p)p.lastWeaponDamage=-1;},

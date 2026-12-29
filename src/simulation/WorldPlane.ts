@@ -92,7 +92,7 @@ export function advancePlaneEntry(entry:PlaneEntry,dt:number){
   entry.time-=duration;entry.index++;
  }
 }
-type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>&{colourIndices?:readonly number[]};
+type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>&{colourIndices?:readonly number[];colors?:NativeCarColors};
 // CHeli::ProcessFlyingCarStuff (0x6c8cec): 0x3c75c290, one float above .015.
 const BLADE_CONTACT_SPEED=Math.fround(HELI_ROTOR_FLY*Math.fround(.1));
 export type AircraftWheelLight=(hit:RAPIER.RayColliderIntersection,wheel:number)=>number|undefined;
@@ -743,7 +743,7 @@ export class WorldPlane extends DrivableVehicle {
   const {suspensionUpperLimit,suspensionLowerLimit}=this.handling.values;
   this.suspensionProbes=aircraftSuspensionProbes(assets.model.frames,!this.helicopter,suspensionUpperLimit,suspensionLowerLimit,assets.vehicle.frontWheelSize,assets.vehicle.rearWheelSize);
   this.reflection.useModel(assets.model);
-  this.physical=installNativeVehicleBody(sim.world,assets.collision!,this.handling,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.05,restitution:0});this.body=this.physical.body;this.car={body:this.body,root:this.root};
+  this.physical=installNativeVehicleBody(sim.world,assets.collision!,this.handling,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.05,restitution:0});this.body=this.physical.body;this.car={body:this.body,root:this.root,setColors:colors=>this.paint?.setColors(colors)};
   // ProcessColModels never tests a vehicle's triangles against world triangles. As on cars, those contacts can
   // pin a small plane inside a roof; spheres and landing gear still meet the world's mesh.
   for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);c.setSolverGroups(vehicleSolverGroups(c));}
@@ -761,7 +761,11 @@ export class WorldPlane extends DrivableVehicle {
   // Native plane models reuse a main wheel atomic at empty wheel dummy frames.
   const wheelAtomic=model.atomics.find(a=>/^wheel(?:\d|_[lr])?$/.test(model.frames[a.frame].name));
   if(wheelAtomic){for(const [index,frame] of model.frames.entries())if(/^wheel_.*_dummy$/.test(frame.name)&&!model.atomics.some(a=>{let at=a.frame;while(at>=0){if(at===index)return true;at=model.frames[at].parent;}return false;}))model.atomics.push({...wheelAtomic,frame:index});}
-  this.visual=modelObject(model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);if(colors)bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);scene.add(this.root);
+  this.visual=modelObject(model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});
+  bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);
+  this.paint=bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128'));
+  if(colors)this.paint.setColors(colors);
+  this.root.add(this.visual.root);scene.add(this.root);
   this.visual.root.updateMatrixWorld(true);
   const seen=new Set<string>();
   this.visual.root.traverse(object=>{
@@ -1455,7 +1459,8 @@ export class WorldPlane extends DrivableVehicle {
  snapshot(){return {inWater:this.inWater,drowning:this.drowning,health:this.health,rotorSpeed:this.rotorSpeed,vtol:this.modelId===520?this.vtol:null,helicopter:this.helicopter,modelId:this.modelId,name:this.name,occupied:this.occupied,gearUp:this.gearUp,throttle:this.throttle,grounded:this.grounded,stall:this.stall,airspeed:this.airspeed,altitude:this.altitude,position:{...this.body.translation()},rotation:{...this.body.rotation()},velocity:{...this.body.linvel()}};}
  /** What the script's vehicle host reads of any vehicle: the body under `car`, the heading as WorldCar's (the
   * body's yaw turned half round), and whether it has gone. `car.root` is what the occupant renderer seats riders on. */
- readonly car:{body:RAPIER.RigidBody;root:Group};disposed=false;
+ private paint?:ReturnType<typeof bindNativeCarPaint>;
+ readonly car:{body:RAPIER.RigidBody;root:Group;setColors:(colors:NativeCarColors)=>void};disposed=false;
  /** A script's vehicle (CVehicle's MISSION_VEHICLE creation): the population never removes it; the script lets it go. */
  missionCar=false;
  /** CWeather::WindDir (native axes), which FlyingControl blows aircraft with. */

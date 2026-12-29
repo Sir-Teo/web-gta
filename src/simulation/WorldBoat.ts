@@ -49,7 +49,7 @@ const IDLE_CONTROL_RANGE=150,BOAT_STREAM_RANGE=250,BOAT_CONTROL_FRAMES_PER_SECON
 const BOAT_CONTACT_BRIGHTNESS=.5;
 const ZERO_VELOCITY={x:0,y:0,z:0};
 export const PLAYABLE_BOATS:Readonly<Record<number,string>>={430:'Predator',446:'Squalo',452:'Speeder',453:'Reefer',454:'Tropic',472:'Coastguard',473:'Dinghy',484:'Marquis',493:'Jetmax',595:'Launch'};
-type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>;
+type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles>>['load']>>&{colourIndices?:readonly number[];colors?:NativeCarColors};
 type BoatImpact={intensity:number;rising:boolean;source?:RAPIER.RigidBody};
 
 /** Drivable hulls over WATER.DAT. Buoyancy, wake trail, spray, drive forces,
@@ -177,7 +177,7 @@ export class WorldBoat extends DrivableVehicle {
   // CBoat's constructor: m_fTurnMass is half the handling's turn mass (0x6F2940), so the hull rolls and yaws twice as
   // readily as the rigid body its handling line describes.
   this.handling.values.turnMass=Math.fround(this.handling.values.turnMass*.5);
-  this.physical=installNativeVehicleBody(sim.world,assets.collision!,this.handling,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.05,restitution:0});this.body=this.physical.body;this.car={body:this.body,root:this.root};
+  this.physical=installNativeVehicleBody(sim.world,assets.collision!,this.handling,{position,rotation:{x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)}},{friction:.05,restitution:0});this.body=this.physical.body;this.car={body:this.body,root:this.root,setColors:colors=>this.paint?.setColors(colors)};
   const {min,max}=assets.collision.bounds,{mass,turnMass}=this.handling.values;
   this.nativeBody={mass,turnMass,boundsMin:{x:min[0],y:min[1],z:min[2]},boundsMax:{x:max[0],y:max[1],z:max[2]}};
   this.boundRadius=Math.hypot(Math.max(-min[0],max[0]),Math.max(-min[1],max[1]),Math.max(-min[2],max[2]));
@@ -186,7 +186,13 @@ export class WorldBoat extends DrivableVehicle {
    part.setSolverGroups(vehicleSolverGroups(part));
   }
   if(assets.model&&!assets.missingTextures.length){
-   try{this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);if(colors)bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128')).setColors(colors);this.root.add(this.visual.root);this.components=bindNativeBoatComponents(this.visual.root,this.modelId);}catch{this.visual=undefined;}
+   try{
+    this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});
+    bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);
+    this.paint=bindNativeCarPaint(this.visual.materialBindings,assets.textures.find(t=>t.name==='vehiclelights128'));
+    if(colors)this.paint.setColors(colors);
+    this.root.add(this.visual.root);this.components=bindNativeBoatComponents(this.visual.root,this.modelId);
+   }catch{this.visual=undefined;}
   }
   if(this.visual)this.waterDepth=attachBoatWaterDepth(this.root,this.modelId);
   scene.add(this.root);
@@ -610,7 +616,8 @@ export class WorldBoat extends DrivableVehicle {
   snapshot(){return {inWater:this.inWater,immersion:+this.immersion.toFixed(3),modelId:this.modelId,name:this.name,health:this.health,wrecked:this.wrecked,onFire:this.onFire,occupied:this.occupied,wake:this.wake.coords.length,splashes:this.splashes.length,position:{...this.body.translation()},velocity:{...this.body.linvel()}};}
  /** What the script's vehicle host reads of any vehicle: the body under `car`, the heading as WorldCar's (the
   * body's yaw turned half round), and whether it has gone. `car.root` is what the occupant renderer seats riders on. */
- readonly car:{body:RAPIER.RigidBody;root:Group};disposed=false;
+ private paint?:ReturnType<typeof bindNativeCarPaint>;
+ readonly car:{body:RAPIER.RigidBody;root:Group;setColors:(colors:NativeCarColors)=>void};disposed=false;
  /** A script's vehicle (CVehicle's MISSION_VEHICLE creation): the population never removes it; the script lets it go. */
  missionCar=false;
  /** CVehicle::bConsideredByPlayer, which SET_VEHICLE_IS_CONSIDERED_BY_PLAYER clears: the player's enter search passes it over. */

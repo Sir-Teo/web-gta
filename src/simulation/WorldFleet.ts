@@ -12,7 +12,6 @@ function rotatedPaint(catalog:{colors:Parameters<typeof carColorVariationCount>[
  const count=carColorVariationCount(catalog.colors,model);
  return chooseVehicleColors(catalog.colors,model,count?catalog.colourRotation.choose(model,count):0);
 }
-const rotatedColours=(...args:Parameters<typeof rotatedPaint>)=>rotatedPaint(...args).colors;
 /** CWorld's MAP_Z_LOW_LIMIT: a script coordinate at or under this asks for the ground instead. */
 const MAP_Z_LOW_LIMIT=-100;
 import {WorldPlane,PLAYABLE_PLANES} from './WorldPlane';
@@ -1029,9 +1028,8 @@ export class WorldFleet {
    this.bikes.add(bike);return bike;
   }
   if(PLAYABLE_BOATS[modelId]){
-   const colours=rotatedColours(catalog,assets.vehicle.model);
    const offset=-bounds.min[2];
-   const boat=new WorldBoat(this.sim,this.scene,assets as ConstructorParameters<typeof WorldBoat>[2],{...position,y:ground.height+offset},heading,colours);
+   const boat=this.makeBoat(catalog,assets as ConstructorParameters<typeof WorldBoat>[2],{...position,y:ground.height+offset},heading);
    boat.waterLevel=this.waterLevel;boat.missionCar=true;
    this.clearScriptSpawnSpace(boat,ground.deferred,offset,false,reservation);this.boats.add(boat);return boat;
   }
@@ -1047,7 +1045,7 @@ export class WorldFleet {
  paintGrid(){return this.catalog?carPaintGrid(this.catalog.colors.palette):[];}
  paintColour(index:number){return this.catalog&&carPaintRgb(this.catalog.colors.palette,index);}
  /** CHANGE_CAR_COLOUR and SET_EXTRA_CAR_COLOURS each write one pair. */
- recolourCar(car:WorldCar|WorldBike,primary:number,secondary:number,first:0|2=0){
+ recolourCar(car:WorldCar|WorldBike|WorldBoat|WorldPlane,primary:number,secondary:number,first:0|2=0){
   return this.paintCar(car,[primary,secondary],first);
  }
  /** A Pay 'n' Spray's new paint (CGarage::Update's respray, iOS 0x1001b4c30): ChooseVehicleColour once, and the car
@@ -1228,7 +1226,7 @@ export class WorldFleet {
  }
  /** Keep the script indices and displayed paint in sync. Missing or invalid
   * entries leave the old colour intact, including during a partial repaint. */
- paintCar(car:WorldCar|WorldBike,indices:readonly number[],first:0|2=0){
+ paintCar(car:WorldCar|WorldBike|WorldBoat|WorldPlane,indices:readonly number[],first:0|2=0){
   const palette=this.catalog?.colors.palette,colors=car.assets.colors;if(!palette||!colors)return false;
   const rows:[...typeof colors]=[...colors];
   const before=car.assets.colourIndices,kept=before&&[...before] as [number,number,number,number];
@@ -1573,13 +1571,19 @@ export class WorldFleet {
   if(airborneY!==undefined){plane.grounded=false;plane.startsInAir();}
   this.planes.add(plane);return plane;
  }
+ // The catalog model can be shared. Keep all four colours on the spawned
+ // vehicle so CHANGE_CAR_COLOUR and GET_CAR_COLOURS see the same paint.
+ private makeBoat(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,position:RAPIER.Vector,heading:number){
+  const {indices,colors}=rotatedPaint(catalog,assets.vehicle.model);
+  return new WorldBoat(this.sim,this.scene,{...assets,colourIndices:indices,colors},position,heading,colors);
+ }
  private makePlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,position:RAPIER.Vector,heading:number,saved?:readonly number[]){
   const paint=rotatedPaint(catalog,assets.vehicle.model),colourIndices=[...paint.indices],colors:[...typeof paint.colors]=[...paint.colors];
   for(let i=0;saved&&i<4;i++){
    const rgb=carPaintRgb(catalog.colors.palette,saved[i]);
    if(rgb){colourIndices[i]=saved[i];colors[i]=[...rgb];}
   }
-  const plane=new WorldPlane(this.sim,this.scene,{...assets,colourIndices},position,heading,colors);
+  const plane=new WorldPlane(this.sim,this.scene,{...assets,colourIndices,colors},position,heading,colors);
   plane.waterLevel=this.waterLevel;
   return plane;
  }
@@ -1635,7 +1639,7 @@ export class WorldFleet {
   const b=boat?undefined:assets as Awaited<ReturnType<typeof loadFixedWorldBike>>;
   const at={x,y:base-(b?bikeRestBottom(b.model,b.wheelFrames,bounds.min[2],b.vehicle.frontWheelSize,b.vehicle.rearWheelSize):bounds.min[2]),z};
   this.installCustomPlate(assets,undefined,record.plateText?.());
-  const vehicle=boat?new WorldBoat(this.sim,this.scene,assets as ConstructorParameters<typeof WorldBoat>[2],at,angle,rotatedColours(catalog,assets.vehicle.model)):new WorldBike(this.sim,this.scene,assets as Awaited<ReturnType<typeof loadFixedWorldBike>>,at,angle,this.road);
+  const vehicle=boat?this.makeBoat(catalog,assets as ConstructorParameters<typeof WorldBoat>[2],at,angle):new WorldBike(this.sim,this.scene,assets as Awaited<ReturnType<typeof loadFixedWorldBike>>,at,angle,this.road);
   vehicle.waterLevel=this.waterLevel;if(vehicle instanceof WorldBoat)this.boats.add(vehicle);else this.bikes.add(vehicle);
   this.registerGenerated(vehicle,record,now);
  }
@@ -1671,7 +1675,7 @@ export class WorldFleet {
   if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
   if(assets.vehicle.type!=='boat')throw new Error('Not a boat definition.');
   this.installCustomPlate(assets);
-  const boat=new WorldBoat(this.sim,this.scene,assets,{x,y:1,z},heading,rotatedColours(catalog,assets.vehicle.model));boat.waterLevel=this.waterLevel;this.boats.add(boat);return boat;
+  const boat=this.makeBoat(catalog,assets,{x,y:1,z},heading);boat.waterLevel=this.waterLevel;this.boats.add(boat);return boat;
  }
   snapshot(){return {lastClear:this.lastClear??null,gangCars:this.gangCars?.loaded??[],planes:[...this.planes].map(p=>p.snapshot()),boats:[...this.boats].map(b=>b.snapshot()),bikes:[...this.bikes].map(b=>b.snapshot()),zone:this.currentZone??null,records:this.records.length,pending:this.busy,failures:[...this.failures].map(([id,message])=>({id,message})),closeCounter:this.closeCounter,parkedLimit:parkedCarLimit(Math.floor(this.sim.timeMinutes/60)%24),cars:[...this.cars].map(car=>({handle:car.car.body.handle,plate:car.assets.plate??null,alarm:+car.alarm.toFixed(2),alarmArmed:car.alarmArmed,id:this.generated.get(car)??(car.trafficOrigin?`traffic:${car.car.body.handle}`:'starter'),modelId:car.modelId,name:car.name,health:car.health,wrecked:car.wrecked,locked:car.locked,onFire:car.onFire,damage:{panels:[...car.damageState.panels],doors:[...car.damageState.doors]},autopilot:!!car.autopilot,occupied:car.occupied,position:{...car.car.body.translation()},heading:+(q=>Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.z*q.z)))(car.car.body.rotation()).toFixed(3)}))};}
  /** CGame::CanSeeOutSideFromCurrArea: nothing generates inside an interior. */
