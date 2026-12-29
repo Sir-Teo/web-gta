@@ -7202,6 +7202,12 @@ export class WorldPedestrians {
    if(target)return {point:this.nativeOrigin(target),target,moveState:attack?.motion?.moveState??6,kill:true};
   }
   const o=p.order;
+  // Wander builds a GoToPoint to its width-adjusted node (Android 0x66ce14).
+  const leg=p.wanderLeg;
+  if(!o&&leg&&leg.node===p.target&&!leg.carRoute&&!p.avoid&&!p.walkRoundFire){
+   const q=leg.target;
+   return {point:{x:q.x,y:-q.z,z:q.y??leg.node.position[2]+PED_ORIGIN_HEIGHT},moveState:leg.moveState,kill:false};
+  }
   if(o?.kind==='goToPoint')return {point:{x:o.x,y:-o.z,z:o.y??p.actor.player.position.y+PED_ORIGIN_HEIGHT},moveState:o.moveState,kill:false};
   // Point and patrol legs, and intermediate path nodes (Android 0x66baa0,
   // 0x66bb24), issue a go-to. The collision handler reads its active point
@@ -10937,7 +10943,7 @@ export class WorldPedestrians {
    if(wandering&&p.target&&!p.admiredVehicle&&this.activeWanderer(p)){
     if(p.wanderLeg?.node!==p.target)p.wanderLeg={kind:'wander',node:p.target,target:to,moveState:4};
     if(!p.avoid&&!p.walkRoundFire)({x:dx,z:dz}=this.roundCarsFrom(state.position,p.wanderLeg.target,cars,undefined,p.wanderLeg,p.blocked,p));
-   }else p.wanderLeg=undefined;
+   }else if(!wandering||!p.walkRound||p.wanderLeg?.node!==p.target)p.wanderLeg=undefined;
    if(p.walkRoundFire){
     const {order,target,center,radius}=p.walkRoundFire,at=this.nativeOrigin(p);
     const point=obstacleTarget(order);

@@ -1,9 +1,11 @@
 import {expect,test} from '@playwright/test';
 import type {PathNode,PathArea} from '../../src/assets/pathNodes';
 
-test('a long node walk takes a wall detour to the intermediate node and resumes the original route',async({page})=>{
+for(const wander of [false,true])
+test(wander?'a wanderer passes a wall on its way to the next node':
+ 'a long node walk takes a wall detour to the intermediate node and resumes the original route',async({page})=>{
  await page.goto('/models.html');
- const result=await page.evaluate(async()=>{
+ const result=await page.evaluate(async wander=>{
   const crowdPath='/src/simulation/WorldPedestrians.ts',simPath='/src/simulation/Simulation.ts',
    taskPath='/src/simulation/nativeScriptedPedTasks.ts',renderPath='/tests/fixtures/native-render-dependencies.ts';
   const [{WorldPedestrians},{Simulation},{scriptedPedOrder},{THREE,RAPIER}]=await Promise.all([
@@ -37,24 +39,28 @@ test('a long node walk takes a wall detour to the intermediate node and resumes 
     navigationLinks:links.map(()=>null),lengths:new Uint8Array(links.length).fill(10),intersections:new Uint8Array(links.length),bytesRead:0};
    const paths=crowd['catalog']!.areas;
    paths.clear();paths.set(0,area);
-   const order=scriptedPedOrder({kind:'followPathNodesToCoord',x:x+40,y:-z,z:12.5,speed:6,time:-2},{self:()=>({x,y:-z,z:feet}),ped:()=>undefined});
+   const order=scriptedPedOrder(wander?{kind:'wanderStandard'}:{kind:'followPathNodesToCoord',x:x+40,y:-z,z:12.5,speed:6,time:-2},{self:()=>({x,y:-z,z:feet}),ped:()=>undefined});
    if(!order)throw new Error('Could not create node route');
    crowd.giveOrder(walker,order);
+   if(wander){
+    walker.target=nodes[2];walker.previousNode=nodes[1];walker.wanderDir=2;
+    walker.standardScanAt=Infinity;walker.attractScan=Infinity;
+   }
    const task=walker.order;
-   if(task?.kind!=='followNodeRoute')throw new Error('No route');
-   const points=task.points.map(pt=>pt.x-x);
+   const points=task?.kind==='followNodeRoute'?task.points.map(pt=>pt.x-x):[];
    let detour:number|undefined,maxSide=0;
-   for(let i=0;i<1100&&walker.order===task;i++){
+   const finished=()=>wander?walker.target!==nodes[2]:walker.order!==task;
+   for(let i=0;i<1100&&!finished();i++){
     tick();
     if(walker.walkRound&&detour===undefined)detour=walker.walkRound.point.x-x;
     maxSide=Math.max(maxSide,Math.abs(walker.actor.player.position.z-z));
    }
-   return {points,detour,maxSide,distance:walker.actor.player.position.x-x,done:walker.order!==task};
+   return {points,detour,maxSide,distance:walker.actor.player.position.x-x,done:finished(),wandering:walker.scriptWanders};
   }finally{crowd.dispose();sim.dispose();}
- });
- expect(result.points).toContain(10);
+ },wander);
+ if(wander)expect(result.wandering).toBe(true);else expect(result.points).toContain(10);
  expect(result.detour).toBe(10);
  expect(result.maxSide).toBeGreaterThan(2.2);
- expect(result.distance).toBeGreaterThan(39);
+ expect(result.distance).toBeGreaterThan(wander?9:39);
  expect(result.done).toBe(true);
 });
