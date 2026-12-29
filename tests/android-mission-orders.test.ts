@@ -41,7 +41,7 @@ function fixture(id:number,host:Partial<ScmWorldCommands>={},touch=false){
 }
 
 test.each([false,true])('scripted scenes poll Skip on touch and Cross on desktop (touch %s)',touch=>{
- for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
+ for(const [id,count] of [[50,2],[54,2],[59,6],[61,8],[74,1],[84,1],[85,22],[86,4],[95,19],[96,5],[97,3],[101,36],[104,7],[107,6]]){
   const {start,end}=header.missions[id];
   const sites=decodeScmInstructions(file,start,end).filter(i=>i.opcode===0xe1&&i.parameters[1].value===16)
    .map(i=>i.offset-start).filter(at=>{
@@ -944,6 +944,20 @@ test('R3 offers widget 70 only during the fourteen start and release reads',()=>
  expect(runtime.game.pads.sideMission).toBeUndefined();
 });
 
+test.each([false,true])('QUARRY job two moves only the fourth barrel on touch (%s)',touch=>{
+ const {run,t,runtime}=fixture(118,{modelBaseOffset:()=>.5},touch);
+ const barrels=[22573,22607,22641,22675].map((at,n)=>{
+  t.locals.setInt32(50*4,n,true);run(at);
+  const o=runtime.game.objects.at(t.locals.getInt32((101+n)*4,true));
+  expect(o.model).toBe('KB_BARREL');
+  return [o.position.x,o.position.y,o.position.z];
+ });
+ const fourth=touch?[664,847]:[675.7952,841.8704];
+ const expected=[[817.0658,865.5903,11.0469],[714.5327,920.0583,-19.6787],[632.2825,895.8612,-43.9534],[...fourth,-43.9609]];
+ for(const [i,coords] of expected.entries())for(const [j,v] of coords.entries())
+  expect(barrels[i][j]).toBeCloseTo(v+(j===2?.5:0),3);
+});
+
 test.each([[118,1565],[118,1681],[121,964],[122,8305],[122,11151],[123,6132],[123,8500],[124,19074],[125,7980],[126,2128],[127,4132],[131,2923]])(
  'Cancel follows the right-stick read in job %i at +%i',(id,at)=>{
   for(const touch of [false,true]){
@@ -1238,4 +1252,17 @@ test('the touch Driving School 360 waits for stable velocity after pedal release
  velocity.x=2;
  expect(pass(0)).toBe(4863);
  expect(fixture(71).t.missionOrders?.has(4833)).toBeFalsy();
+});
+
+test.each([false,true])('ZERO4 separates Magnet from Cancel and retires its desktop camera hint on touch (%s)',touch=>{
+ const {run,t,runtime}=fixture(74,{},touch);
+ const pad=runtime.game.pads.pads[0];
+ pad.circle=255;
+ run(20574);expect(t.condition).toBe(true);
+ run(23634);expect(t.condition).toBe(false);
+ expect(runtime.game.pads.sideMission).toBe(touch?'cancel':undefined);
+ pad.circle=0;pad.rightShock=255;
+ run(20574);expect(t.condition).toBe(false);
+ run(23634);expect(t.condition).toBe(touch);
+ run(10869);expect(runtime.game.help.message).toBe(touch?'':'Z4_H22');
 });

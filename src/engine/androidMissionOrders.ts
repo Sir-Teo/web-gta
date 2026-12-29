@@ -25,7 +25,7 @@ const fingerprints=new Map([
 const touchFingerprints=new Map([
  [11,601572919],[15,4270780613],[19,2990547164],[20,1133871053],[24,2176424862],[26,1304264308],
  [30,1292958570],[42,735529435],[46,431450034],[50,445992139],[51,4229748021],[54,3382797051],
- [71,267086188],[72,1692535997],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
+ [71,267086188],[72,1692535997],[74,784192230],[79,1182635220],[83,406663187],[86,3728804385],[89,3455721928],
  [95,462338663],[99,3152048766],[100,1799003219],[101,2615967010],[103,340270204],[104,3339885904],[112,4026314660],[118,3096637395],[120,1718407992],
  [121,1582349971],[122,1992403539],[123,3198738449],[124,3443513559],[125,1530288699],[126,3995867285],[127,3227412983],
  [129,2965774416],[131,548913537],[133,2464303366]
@@ -303,6 +303,7 @@ const sceneSkipChecks=new Map([
  [54,[1653,1733]], // FARLIE4
  [59,[3936,8401,13841,17383,19078,28436]], // SYN2
  [61,[2829,2956,3083,3151,3322,6585,13583,13651]], // SYND4
+ [74,[9024]], // ZERO4
  [84,[3381]], // CASINO1
  [85,[5056,5206,5304,5484,5612,6938,7066,7148,7230,7358,7469,7591,7702,7824,
       9325,9463,15049,15295,15363,19878,20124,20192]], // CASINO2
@@ -537,6 +538,19 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    rules.set(3134,(_,i)=>{if(i.name==='PRINT_HELP')i.opcode=0;});
    break;
   }
+  case 74:{ // ZERO4
+   // Android +10903 advances the final camera hint without displaying Z4_H22.
+   rules.set(10869,(_,i)=>{if(i.name==='PRINT_HELP')i.opcode=0;});
+   // Android +23678 also accepts widget 71 in the dormant PS2-key check.
+   // Use the job Cancel button so the aircraft's Circle stays on Magnet.
+   rules.set(23634,(t,i)=>{
+    if(i.name!=='IS_PS2_KEYBOARD_KEY_JUST_PRESSED')return;
+    offerCancel(t);
+    i.name='IS_BUTTON_PRESSED';i.opcode=scmOpcode(i.name);
+    i.parameters=[{type:4,value:0},{type:4,value:BUTTON.rightShock}];
+   });
+   break;
+  }
   case 79:before(4178,'SET_CAR_HEADING','SET_CAR_HEALTH',125,2000);break;
   case 83:
    // DESERT5 uses one local for both the visible rings and the three
@@ -626,6 +640,12 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    before(41704,'CAMERA_RESET_NEW_SCRIPTABLES','SKIP_CUTSCENE_START_INTERNAL',{type:1,value:-56740});
    rules.set(52433,(_,i)=>{if(i.name==='SKIP_CUTSCENE_START_INTERNAL')i.opcode=0;});
    before(57523,'RETURN','SWITCH_ENTRY_EXIT',{type:9,value:'CARLS'},1);
+   break;
+  case 118: // QUARRY, Android +22671 moves the fourth bomb in the second job.
+   rules.set(22675,(_,i)=>{
+    if(i.name!=='CREATE_OBJECT')return;
+    i.parameters[1].value=664;i.parameters[2].value=847;
+   });
    break;
   case 120:{ // BSKOOL
    literal('SET_VAR_INT',[3487],1,16000);
