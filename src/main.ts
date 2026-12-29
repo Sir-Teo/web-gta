@@ -6624,7 +6624,7 @@ async function boot() {
    if(e instanceof KeyboardEvent&&GAME_KEY.test(e.code)&&!e.metaKey&&!(e.target instanceof HTMLElement&&e.target.closest('input[type=text],input[type=search],textarea,[contenteditable]')))lastKeyboardAt=lastKeyAt;};
   for(const type of ['keydown','mousedown'] as const)window.addEventListener(type,onKeyOrMouse,{passive:true,capture:true});
   /** The help's control names: a played controller's buttons until a key, a click or a touch, and an aircraft's flying. */
-  let namingPad:'playstation'|'xbox'|undefined,namingFlying=false,namingWinch=false,namingLoader=false,namingBicycle=false,namingVehicle=false,namingJetpack=false,namingMenu=false;
+  let namingPad:'playstation'|'xbox'|undefined,namingFlying=false,namingWinch=false,namingLoader=false,namingBicycle=false,namingVehicle=false,namingJetpack=false,namingSwimming=false,namingMenu=false;
   /** The D-pad moves between the open menu's controls (the arsenal's, the map's, or the pause menu's) and cross presses. */
   const padMenu=(move:number,select:boolean)=>{
    if(titleIntro){if(select)titleIntro.close();return;}
@@ -7881,11 +7881,11 @@ async function boot() {
      if(screenAwake&&started&&!paused){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
       const idle=screenIdle({fingers:fingersDown,lastActivity:Math.max(lastTouchActivityAt,lastKeyAt,gamepad.lastUsed),now,scene,idleMs:screenIdleMs});
       if(idle!==screenIdled){screenIdled=idle;void screenAwake.hold(!idle);}}
-     const keys=!!touch&&lastKeyboardAt>Math.max(lastTouchAt,gamepad.lastUsed),bicycle=offersBunnyHop();
-     if(padNames!==namingPad||flying!==namingFlying||winch!==namingWinch||loader!==namingLoader||bicycle!==namingBicycle||vehicle!==namingVehicle||jetpack!==namingJetpack||keys!==keysPlayed){
+     const keys=!!touch&&lastKeyboardAt>Math.max(lastTouchAt,gamepad.lastUsed),bicycle=offersBunnyHop(),swimming=!vehicle&&sim.player.swimming;
+     if(padNames!==namingPad||flying!==namingFlying||winch!==namingWinch||loader!==namingLoader||bicycle!==namingBicycle||vehicle!==namingVehicle||jetpack!==namingJetpack||swimming!==namingSwimming||keys!==keysPlayed){
       if(keys!==keysPlayed)touch?.setKeyboard(keys);
-      namingPad=padNames;namingFlying=flying;namingWinch=winch;namingLoader=loader;namingBicycle=bicycle;namingVehicle=vehicle;namingJetpack=jetpack;keysPlayed=keys;
-      setControlNaming({pad:padNames,flying,winch,loader,bicycle,vehicle,jetpack,keys});hud.refreshHelp();
+      namingPad=padNames;namingFlying=flying;namingWinch=winch;namingLoader=loader;namingBicycle=bicycle;namingVehicle=vehicle;namingJetpack=jetpack;namingSwimming=swimming;keysPlayed=keys;
+      setControlNaming({pad:padNames,flying,winch,loader,bicycle,vehicle,jetpack,swimming,keys});hud.refreshHelp();
      }
      if(pad.start)input.onPause();else if(pad.menuMove||pad.menuSelect)padMenu(pad.menuMove,pad.menuSelect);}
     if(sceneDialog.open||loadingCheckpoint()&&!paused)input.clear();

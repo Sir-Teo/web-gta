@@ -208,7 +208,7 @@ const TOUCH_MENU:Readonly<Record<string,string>>={GO_FORWARD:'▲',GO_BACK:'▼'
 /** How the HUD's text names controls: by the keys, the touch buttons (the steering as the settings give it, a script
  * menu's own while one is up), or a game controller's buttons while one is played; flying, by an aircraft's buttons.
  * A touch screen whose keyboard is being played (`keys`, a tablet's) names the keys. */
-interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;winch?:boolean;loader?:boolean;bicycle?:boolean;vehicle?:boolean;jetpack?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
+interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;winch?:boolean;loader?:boolean;bicycle?:boolean;vehicle?:boolean;jetpack?:boolean;swimming?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
 let naming:ControlNaming={touch:false,steering:'stick',flying:false},controlNames=BROWSER_CONTROLS,touchNames=false;
 function rebuildControlNames(){
  const touch=naming.touch&&!naming.keys;
@@ -217,6 +217,7 @@ function rebuildControlNames(){
    ...naming.loader?{VEHICLE_TURRETUP:'RIGHT STICK DOWN',VEHICLE_TURRETDOWN:'RIGHT STICK UP'}:{},
    ...naming.winch?{VEHICLE_TURRETUP:'D-PAD DOWN',VEHICLE_TURRETDOWN:'D-PAD UP'}:{}}
   :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},...naming.winch?{PED_FIREWEAPON:'WINCH'}:{},
+   ...naming.swimming?{PED_FIREWEAPON:'DIVE',PED_SPRINT:'SWIM'}:{},
    ...naming.bicycle&&!naming.flying?{VEHICLE_FIREWEAPON_ALT:'BUNNY HOP'}:{},...naming.vehicle?{VEHICLE_ENTER_EXIT:'EXIT'}:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
 }
 /** Name the controls in HUD text by the touch buttons rather than the keys: the steering as the settings give it, and

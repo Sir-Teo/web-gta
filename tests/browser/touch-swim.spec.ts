@@ -18,6 +18,14 @@ test('a phone swims with Dive and Swim, and Enter shows only beside a vehicle',a
  await expect(page.getByRole('button',{name:'Dive',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Swim',exact:true})).toBeVisible();
  await expect(page.locator('.touch-button.aim')).toBeHidden();await expect(page.locator('.touch-button.crouch:not([hidden])')).toHaveCount(0);
  await expect(enter).toBeHidden();
+ // The swimming lesson and Amphibious Assault show the widgets the player can actually press.
+ const help=page.locator('.help-box');
+ for(const [key,label,art] of [['WZI2_A1','Swim','hud_swim'],['WZI2_A5','Dive','hud_dive'],['WZI2_A6','Swim','hud_swim']]){
+  await page.evaluate(key=>{const game=(window as any).__game.missionForProfiling().runtime.game;game.help.set(key,false,true,false,game.messages);},key);
+  await expect(page.getByRole('button',{name:label,exact:true}).locator('.widget-art')).toHaveAttribute('data-art',art);
+  await expect(help.locator('.help-key')).toHaveText(label.toUpperCase());
+  await expect(help.locator('.widget-art')).toHaveAttribute('data-art',art);
+ }
  // Dive takes CJ under.
  const dive=page.getByRole('button',{name:'Dive',exact:true}),box=(await dive.boundingBox())!;
  const send=(type:string)=>page.evaluate(({type,x,y})=>[...document.querySelectorAll<HTMLButtonElement>('.touch-buttons button')].find(b=>b.getAttribute('aria-label')==='Dive'&&!b.hidden)!.dispatchEvent(new PointerEvent(type,{pointerId:41,pointerType:'touch',clientX:x,clientY:y,bubbles:true,cancelable:true})),{type,x:box.x+box.width/2,y:box.y+box.height/2});

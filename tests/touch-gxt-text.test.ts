@@ -232,3 +232,16 @@ test('touch burglary distinguishes the van load tap from Home Invasion proximity
  expect(gxtHudText(text.get('BURG23'))).toContain('Press F');
  expect(gxtHudText(text.get('BURG24'))).toContain('Press F');
 });
+
+test('swimming help names the same fire and sprint bindings as the active controls',()=>{
+ const text=new NativeText(pc);
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ const labels=()=>gxtHudText('~k~~PED_FIREWEAPON~ / ~k~~PED_SPRINT~');
+ expect(labels()).toBe('FIRE / SPRINT');
+ setControlNaming({swimming:true});
+ expect(gxtHudText(text.get('WZI2_A5'))).toBe('Tap DIVE to dive underwater.');
+ expect(gxtHudText(text.get('WZI2_A6'))).toBe('Hold down SWIM to swim around underwater.');
+ setControlNaming({keys:true});expect(labels()).toBe('LEFT MOUSE / SHIFT');
+ setControlNaming({keys:false,pad:'xbox'});expect(labels()).toBe('B / A');
+ setControlNaming({pad:undefined,swimming:false});expect(labels()).toBe('FIRE / SPRINT');
+});
