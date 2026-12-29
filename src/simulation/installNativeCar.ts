@@ -241,6 +241,9 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     stepHovercraftVisuals(speed:number,timeStep:number,forwardSpeed:number,rightSpeed:number){
       hovercraftVisuals?.step(speed,timeStep,wheelCurrent,forwardSpeed,rightSpeed);
     },
+    // SetupSuspensionLines (Android 0x6a1a2c) lowers the model minimum to the
+    // first line's endpoint. Keep its original value before hydraulics move the lines.
+    frontSuspensionBottom:lines.frontLeft.end.z,
     /** What CAutomobile::PlaceOnRoadProperly reads: the front wheel line's y, the rear one's (negated), and
      * m_fFrontHeightAboveRoad and m_fRearHeightAboveRoad (SetupSuspensionLines, at rest). */
     roadPose:{frontY:lines.frontLeft.start.y,rearY:-lines.rearRight.start.y,frontHeight:wheelPose.frontHeight,rearHeight:wheelPose.rearHeight} as const,

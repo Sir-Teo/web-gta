@@ -2,6 +2,36 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {expect,test} from 'vitest';
 import {parkedCarEntry} from './carEntryFixture';
 
+// Original Android front-left dummy Z + suspension lower limit - half the wheel size.
+test.each([
+ [400,1.136111],[432,1.099337],[441,.175],[483,1.095596],
+ [492,.9],[596,.82],[609,1.21],
+])('a frozen model %i uses the front suspension endpoint for script floor coordinates',async(id,lift)=>{
+ const {car}=await parkedCarEntry(id,2);
+ const hull=car.nativeBody.boundsMin.z;
+ expect(car.scriptBaseOffset).toBeCloseTo(lift,5);
+ expect(car.nativeBody.boundsMin.z).toBe(car.assets.collision.bounds.min[2]);
+ expect(car.scriptBaseOffset).toBeGreaterThan(-hull);
+});
+
+test.each([406,435,539])('model %i keeps its non-automobile script placement',async id=>{
+ const {car}=await parkedCarEntry(id,2);
+ expect(car.scriptBaseOffset).toBe(-car.nativeBody.boundsMin.z);
+});
+
+test('BURGJB aligns the van with the San Fierro lockup floor under a low roof',async()=>{
+ const {car,sim}=await parkedCarEntry(609,2);
+ // mission_17_SFS and burgalrystore_SFS both cover the front and rear axle probes.
+ const floor=34.3203125,roof=39.6484375;
+ for(const y of [floor,roof])sim.world.createCollider(RAPIER.ColliderDesc.cuboid(6,.5,6).setTranslation(0,y-.5,0));
+ sim.world.step();
+ car.body.setTranslation({x:0,y:34.32+car.scriptBaseOffset,z:0},true);
+ expect(car.placeOnRoadProperly()).toBe(true);
+ const {frontY,rearY,frontHeight,rearHeight}=car.car.roadPose;
+ const rideHeight=(frontHeight*rearY+rearHeight*frontY)/(frontY+rearY);
+ expect(car.body.translation().y).toBeCloseTo(floor+rideHeight,4);
+});
+
 test.each([2,3])('0519 on skips the recorded collision except in SIMPLE (status %i)',async status=>{
  const {car,sim}=await parkedCarEntry(492,1);
  car.scriptStatus=status;

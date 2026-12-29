@@ -158,7 +158,7 @@ test('Black Project 00A1 checks CJ before the move on foot and the whole Camper 
   const near=move();
   w.warpPedIntoCar(1,setup.camper);
   const seated=move();
-  return {far,near,seated,body:{...camper.body.translation()},lift:-camper.nativeBody.boundsMin.z,
+  return {far,near,seated,body:{...camper.body.translation()},lift:camper.scriptBaseOffset,
    driver:w.vehicleDriver(setup.camper),rider:w.pedVehicle(setup.rider)};
  },{target,setup,code:Array.from(main.subarray(site.offset,site.end))});
  const player={x,y:z,z:-y};

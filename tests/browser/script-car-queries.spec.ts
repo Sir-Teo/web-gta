@@ -30,7 +30,7 @@ test('a script car turns to face a point and reports its seats',async({page})=>{
  expect(Math.hypot(after.x-before.x,after.y-before.y)).toBeLessThan(.5);
  // SetCoordsOfScriptCar lifts by the model base before PlaceOnRoadProperly
  // sets the final height from both axles. Mission peds survive the clearance.
- const offset=await page.evaluate(car=>-(window as any).__game.missionForProfiling().vehicles.entity(car).assets.collision.bounds.min[2],car);
+ const offset=await page.evaluate(car=>(window as any).__game.missionForProfiling().vehicles.entity(car).scriptBaseOffset,car);
  const bystander=await page.evaluate(({x,y,z})=>(window as any).__game.missionForProfiling().peds.create(4,'male01',{x:x+4,y,z}),after);
  await page.waitForFunction(ped=>!!(window as any).__game.missionForProfiling().peds.entity(ped),bystander,{timeout:45000});
  const ground=after.z-offset;

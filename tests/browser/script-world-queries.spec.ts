@@ -125,7 +125,7 @@ test('raw coordinate drive commands resolve ground, start an intact engine, and 
  const {ordinary,accurate,racing,ground,base,explicitZ,limit,cruiseWrites}=await page.evaluate(car=>{
   const g=(window as any).__game,m=g.missionForProfiling(),{world}=m.runtime,c=m.vehicles.entity(car);
   const at=world.vehiclePosition(car),x=at.x+18,y=at.y;
-  const ground=world.groundZForCoord(x,y),base=c.baseOffset??-c.nativeBody.boundsMin.z,explicitZ=ground+4;
+  const ground=world.groundZForCoord(x,y),base=c.scriptBaseOffset,explicitZ=ground+4;
   const read=()=>{const p=g.scriptCars().missions.get(c);return {kind:p.kind,z:p.goal.y,cruise:p.cruise,field:c.autopilotFields.cruiseSpeed,engine:c.engineRunning};};
   world.setVehicleCruiseSpeed(car,0);
   world.setVehicleEngineOn(car,false);

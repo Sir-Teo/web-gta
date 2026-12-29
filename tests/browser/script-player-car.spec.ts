@@ -150,7 +150,7 @@ test('the no-offset form moves an occupied car when called on its driver or pass
   w.warpPedIntoCar(1,car);
   const before=m.vehicles.positionOf(car),point={x:before.x+3,y:before.y,z:before.z};
   w.setPedCoordinatesNoOffset(npc,point.x,point.y,point.z);
-  const passenger=m.vehicles.positionOf(car),base=-c.nativeBody.boundsMin.z;
+  const passenger=m.vehicles.positionOf(car),base=c.scriptBaseOffset;
   w.setPedCoordinatesNoOffset(1,point.x+3,point.y,point.z);
   const driver=m.vehicles.positionOf(car);
   return {point,passenger,driver,base,npcRide:w.pedVehicle(npc),playerRide:w.pedVehicle(1)};

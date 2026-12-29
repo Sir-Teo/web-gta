@@ -2253,6 +2253,11 @@ export class WorldCar extends DrivableVehicle {
  private nativeBodyCache?:{mass:number;turnMass:number;boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
  /** The active collision box for the current model instance. */
  get collisionBounds(){return this.movingBounds??this.assets.collision.bounds;}
+ /** The script reads the extended model bounds before any road alignment. */
+ get scriptBaseOffset(){
+  const bottom=this.collisionBounds.min[2];
+  return this.assets.vehicle.type==='car'?-Math.min(bottom,this.car.frontSuspensionBottom):-bottom;
+ }
  /** Hot per-ped checks reuse this until a moving component changes the box. */
  get nativeBody(){if(!this.nativeBodyCache){const b=this.collisionBounds;this.nativeBodyCache={mass:this.mass,turnMass:this.turnMass,boundsMin:{x:b.min[0],y:b.min[1],z:b.min[2]},boundsMax:{x:b.max[0],y:b.max[1],z:b.max[2]}};}return this.nativeBodyCache;}
  /** Distance from the car's origin to the farthest corner of its collision bounds, for cheap range culls. */

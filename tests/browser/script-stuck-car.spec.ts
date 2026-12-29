@@ -61,7 +61,7 @@ test('a stuck script car out of sight is warped onto a road node',async({page})=
    if(!node||Math.hypot(node.x-p.x,node.y-p.y)<140||w.isSphereVisible(node,4))continue;
    if(!checks.attemptToWarpVehicle(car,node,node.heading,w))continue;
    const position=w.vehiclePosition(car),route=missions.routeNodes(vehicle);
-   return {position,node,stuckBefore,stuckAfter:checks.isStuck(car),registered:checks.has(car),baseOffset:vehicle.baseOffset??-vehicle.nativeBody.boundsMin.z,
+   return {position,node,stuckBefore,stuckAfter:checks.isStuck(car),registered:checks.has(car),baseOffset:vehicle.scriptBaseOffset,
     linkDistance:route?Math.hypot(route.starting.position[0]-node.x,route.starting.position[1]-node.y):null};
   }
  },made);
