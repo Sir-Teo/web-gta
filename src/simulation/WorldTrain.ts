@@ -48,6 +48,7 @@ export class WorldTrain {
   * yaw turned half round), health and the burning and wrecked flags, which nothing here changes. */
  readonly car:{body:RAPIER.RigidBody;root:Group};
  locked=false;health=1000;wrecked=false;onFire=false;canBeDamaged=true;frozen=false;
+ settleSpawnGround?:()=>boolean;
  recordingSlot=-1;recordingControls?:RecordedVehicle['recordingControls'];
  private playbackVehicle?:CarRecordingVehicle;
  get missionCar(){return this.carriage.missionTrain;}

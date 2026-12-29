@@ -904,7 +904,7 @@ export class WorldFleet {
   if(!deferred)this.clearNewVehicleSpace(vehicle);
  }
  /** Keep the vehicle static until the destination is in the physics world. A later move supersedes this one. */
- private deferScriptPlacement(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,place:(at:{x:number;y:number;z:number})=>void){
+ private deferScriptPlacement(vehicle:FleetVehicle,place:(at:{x:number;y:number;z:number})=>void){
   const body=vehicle.car.body,start=body.translation();
   body.setEnabled(false);
   vehicle.settleSpawnGround=()=>{
@@ -913,6 +913,7 @@ export class WorldFleet {
    if(stillAtSpawn&&!this.scriptSpawnGroundReady(at.x,at.z))return false;
    vehicle.settleSpawnGround=undefined;
    // A warp or recording can take ownership of the pose before the terrain arrives.
+   if(vehicle instanceof WorldTrain)body.setEnabled(this.sim.vehicleInArea?.(vehicle)??true);
    if(stillAtSpawn)place(at);
    return true;
   };
@@ -950,7 +951,7 @@ export class WorldFleet {
    afterStream();
   });
  }
- deferScriptVehicleGround(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane,offset:number,destination?:DeferredScriptGround,placement?:{placeOnRoad?:boolean;onSettled?:()=>void}){
+ deferScriptVehicleGround(vehicle:FleetVehicle,offset:number,destination?:DeferredScriptGround,placement?:{placeOnRoad?:boolean;onSettled?:()=>void}){
   if(destination&&vehicle instanceof WorldCar)vehicle.waitingForCollision=false;
   this.deferScriptPlacement(vehicle,at=>{
    const ground=destination?(resolveDeferredScriptGround(this.sim.world,destination)??GROUND_Z_FALLBACK):
@@ -958,6 +959,10 @@ export class WorldFleet {
    const pose={x:at.x,y:ground+offset,z:at.z},body=vehicle.car.body;
    body.setTranslation(pose,true);
    if(body.isKinematic())body.setNextKinematicTranslation(pose);
+   if(vehicle instanceof WorldTrain){
+    vehicle.carriage.position=[at.x,-at.z,Math.fround(pose.y)];
+    if(vehicle.occupied)this.syncTrainDriver(true);
+   }
    if(placement?.placeOnRoad&&(vehicle instanceof WorldCar||vehicle instanceof WorldBike))this.placeScriptVehicleOnRoad(vehicle);
    this.clearSpaceFor(vehicle);
    placement?.onSettled?.();
@@ -2299,6 +2304,7 @@ export class WorldFleet {
    if(!t.carriage.isFront&&t.carriage.prev)continue;
    for(let c:NativeTrainCarriage|undefined=t.carriage;c;c=c.next){
     const train=this.trainOf.get(c);if(!train)continue;
+    if(train.settleSpawnGround?.()===false)continue;
     const active=this.sim.vehicleInArea?.(train);
     if(active!==undefined&&active!==train.body.isEnabled())train.body.setEnabled(active);
     if(c.notOnARailRoad){
@@ -2333,6 +2339,11 @@ export class WorldFleet {
   * Both change position even if the carriage is no longer on the rails. */
  setTrainPosition(train:WorldTrain,point:{x:number;y:number;z:number},mode:'mission'|'teleport'='mission'){
   const c=train.carriage,body=train.body;
+  // Even the same coordinates can replace an outstanding low-Z ground lookup.
+  if(train.settleSpawnGround){
+   train.settleSpawnGround=undefined;
+   body.setEnabled(this.sim.vehicleInArea?.(train)??true);
+  }
   if(mode==='teleport'){
    c.position=[Math.fround(point.x),Math.fround(point.y),Math.fround(point.z)];
    c.moveSpeed=[0,0,0];c.turnSpeed=0;

@@ -10560,7 +10560,7 @@ async function boot() {
         refreshInstalledSceneQueries();
         settleGroundAfterStream();
         const ride=playerRide();
-        if(!(ride instanceof WorldTrain)&&ride?.settleSpawnGround?.()){
+        if(ride?.settleSpawnGround?.()){
          const at=ride.car.body.translation();sim.player.position={...at};sim.player.previous={...at};
         }
         terrainHold(false);return;
@@ -10681,7 +10681,7 @@ async function boot() {
       const remoteScene=exteriorFollow&&sim.playerHeld&&!!cutsceneFocus&&!follower!.pendingCovers(sim.player.position);
       const at=groundAfterStream,p=sim.player.position;
       // A pending ground lookup still has the native fallback height. Install collision before testing it.
-      const settling=exteriorFollow&&(at!==undefined&&!playerRide()&&Math.hypot(p.x-at.x,p.z-at.z)<=1.5||terrainPause&&!!nonTrainRide()?.settleSpawnGround);
+      const settling=exteriorFollow&&(at!==undefined&&!playerRide()&&Math.hypot(p.x-at.x,p.z-at.z)<=1.5||terrainPause&&!!playerRide()?.settleSpawnGround);
       // A scripted destination loads collision at the authored pose, then the ped or vehicle settles in physics.
       const scriptArrival=exteriorFollow&&terrainPause&&scriptTeleported;
       // An attachment, a frozen pose or a crane cab fixes the player's height.
@@ -13688,7 +13688,7 @@ async function boot() {
                   else if(!car.waitingForCollision)car.waitForCollision(false);
                  },
                  scriptVehicleWaitingForCollision:car=>isScriptCar(car)?!!car.settleSpawnGround||car.waitingForCollision:
-                  (isScriptBike(car)||car instanceof WorldBoat||car instanceof WorldPlane)&&!!car.settleSpawnGround,
+                  (isScriptBike(car)||car instanceof WorldBoat||car instanceof WorldPlane||car instanceof WorldTrain)&&!!car.settleSpawnGround,
                  // CTheScripts::bDrawCrossHair is one setting: the circle and the photo effect each clear the other.
                  setForceCrosshair:state=>{weapons.forceCrosshair=state;weapons.photoCameraEffect=false;},
                  setPhotoCameraEffect:on=>{weapons.photoCameraEffect=on;weapons.forceCrosshair=false;},
@@ -14320,6 +14320,15 @@ async function boot() {
                   }
                  },
                  teleportPlayer:position=>{
+                  // SetCharCoordinates (0x416094) moves the occupied hull, including a passenger coach.
+                  if(fleet?.occupiedTrain){
+                   const train=fleet.occupiedTrain,lift=scriptVehicleBaseOffset(train);
+                   fleet.setTrainPosition(train,{...position,z:position.z+lift},'teleport');
+                   if(position.groundPending)fleet.deferScriptVehicleGround(train,lift,position.groundPending);
+                   else fleet.clearSpaceFor(train);
+                   requestScriptTeleportTerrain();
+                   return true;
+                  }
                   const x=position.x,z=-position.y,y=position.z,vehicle=nonTrainRide();
                   if(vehicle){
                    const body=vehicle.car.body,lift=scriptVehicleBaseOffset(vehicle);
@@ -14438,6 +14447,7 @@ async function boot() {
                   }
                   if(car instanceof WorldTrain){
                    fleet?.setTrainPosition(car,position,'teleport');
+                   if(position.ground)fleet?.deferScriptVehicleGround(car,position.ground.baseOffset,position.ground.lookup);
                    if(car.occupied)requestScriptTeleportTerrain();
                    return;
                   }

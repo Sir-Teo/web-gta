@@ -15,11 +15,11 @@ const point={x:1880.06,y:-1953.67,z:12.44}; // SMOKE3 +7066, both editions.
 const at={x:Math.fround(point.x),y:Math.fround(point.z),z:Math.fround(-point.y)};
 beforeAll(async()=>{await RAPIER.init();});
 
-async function engine(derail:boolean){
+async function engine(derail:boolean,id=537){
  const scene=new Scene(),sim=new Simulation(),fleet=new WorldFleet(sim,scene,{} as never,undefined,'train-motion:');
  onTestFinished(()=>{fleet.dispose();sim.dispose();});
- const model=await aircraftAssets(537),c=new NativeTrainCarriage(trainCarriageModel(model));
- c.isFront=c.isLast=true;
+ const model=await aircraftAssets(id),c=new NativeTrainCarriage(trainCarriageModel(model));
+ c.isFront=id!==570;c.isLast=true;
  c.nodeIndex=119;c.railDistance=track.nodes[c.nodeIndex].distance;
  c.processControl([track],1,60000,3);
  const train=new WorldTrain(sim.world,scene,model,c,track);
@@ -67,4 +67,42 @@ test('unfreezing a derailed train cannot restore pre-teleport motion',async()=>{
  expect(body.translation()).toMatchObject(at);
  expect(body.linvel()).toMatchObject({x:0,y:0,z:0});
  expect(body.angvel()).toMatchObject({x:0,y:0,z:0});
+});
+
+test.each([[537,false,true],[570,false,true],[537,true,false]] as const)(
+ 'low-Z warp of %i (derailed %s, offset %s) waits for streamed ground and settles the seat',async(id,derailed,offset)=>{
+ const {fleet,train,body,c,sim}=await engine(derailed,id);
+ const lift=offset?-train.nativeBody.boundsMin.z:0,distance=c.railDistance;
+ const destination={x:point.x,z:-point.y,offset:0};
+ let ready=false;
+ fleet.scriptGroundReady=()=>ready;
+ fleet.setTrainPosition(train,{...point,z:20+lift},'teleport');
+ fleet.deferScriptVehicleGround(train,lift,destination);
+ sim.vehicleInArea=()=>true;
+ fleet.stepTrains(1,60001,3);
+ expect(body.isEnabled()).toBe(false);
+ expect(body.translation().y).toBeCloseTo(20+lift);
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,1,10).setTranslation(at.x,30,at.z));
+ sim.world.step();
+ ready=true;
+ expect(train.settleSpawnGround?.()).toBe(true);
+ expect(train.settleSpawnGround).toBeUndefined();
+ expect(body.translation().y).toBeCloseTo(31+lift);
+ expect(c.position[2]).toBe(body.translation().y);
+ expect(c.railDistance).toBe(distance);
+ expect(sim.player.position.y).toBe(body.translation().y);
+ expect(sim.player.previous.y).toBe(body.translation().y);
+ expect(body.isEnabled()).toBe(true);
+});
+
+test.each(['mission','teleport'] as const)('a later %s warp to the fallback height owns the final train pose',async mode=>{
+ const {fleet,train,body}=await engine(true);
+ const at={...point,z:20};
+ fleet.scriptGroundReady=()=>false;
+ fleet.setTrainPosition(train,at,'teleport');
+ fleet.deferScriptVehicleGround(train,0,{x:point.x,z:-point.y,offset:0});
+ fleet.setTrainPosition(train,at,mode);
+ expect(train.settleSpawnGround).toBeUndefined();
+ expect(body.isEnabled()).toBe(true);
+ expect(body.translation().y).toBe(20);
 });
