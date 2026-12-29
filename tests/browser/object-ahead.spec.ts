@@ -48,6 +48,7 @@ test(`${wander?'a wanderer':'a scripted walker'} encounters a ${hazard} with the
   const events=Array.from({length:210},(_,i)=>reader.locals.getInt32((513+i)*4,true)).filter(Boolean);
   return {events,side,route,wandering:entity.scriptWanders,final:w.pedPosition(h)};
  },{hazard,cleared,wander,opcode:scmOpcode('TASK_WANDER_STANDARD')});
+ expect(result.events).not.toContain(6);
  if(wander)expect(result.wandering).toBe(true);
  expect(result.final.x).toBeGreaterThan(2509);
  if(hazard==='fire'){

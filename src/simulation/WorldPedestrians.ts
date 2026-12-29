@@ -930,7 +930,7 @@ function showGuns(p:Pedestrian,visible:boolean){
 /** CTaskComplexWalkRoundBuildingAttempt's state: the route, the point it walks round to (m_targetPos, native) and the
  * ped or player it follows there (m_targetEntity), its move state, and which sub-task runs: the first one (scratch
  * head walking, hit wall running), look about, following the route, or the stand or hit wall it gives up with. */
-interface WalkRound {route:WalkRoundBuildingRoute;point:NativeV3;target?:Pedestrian|'player';moveState:number;
+interface WalkRound {collider:number;route:WalkRoundBuildingRoute;point:NativeV3;target?:Pedestrian|'player';moveState:number;
  phase:'first'|'look'|'follow'|'abort';clip?:string;time:number;at:number;still:{x:number;z:number;seconds:number}}
 interface WalkRoundObject {
  order:ObstacleOrder;collider:number;points:V2[];at:number;speed:number;until:number;
@@ -7322,10 +7322,13 @@ export class WorldPedestrians {
  }
  /** CCollisionEventScanner (Android 0x5afcf0) reports contact before the handler
   * decides whether a route is needed. A glancing hit also counts for 080E. */
- private recordBuildingContact(p:Pedestrian,{collider,normal1:n}:RAPIER.CharacterCollision){
+ private recordBuildingContact(p:Pedestrian,{collider,normal1:n,witness1}:RAPIER.CharacterCollision){
   if(!collider||n.y>Math.fround(.707)||collider.parent()?.isFixed()===false||this.isScriptObjectCollider?.(collider.handle))return;
+  // The capsule climbs road seams below the native body spheres.
+  // Only the standing line reaches below .8 - .35 m (Android 0x55c254).
+  if(n.y>.05&&witness1.y<p.actor.player.position.y+.45)return;
   const h=p.actor.player.heading;
-  if(buildingCollisionFacing({x:n.x,y:-n.z},{x:Math.sin(h),y:-Math.cos(h)}).affects)this.noteEvent(p,EVENT.buildingCollision);
+  if(buildingCollisionFacing({x:n.x,y:-n.z},{x:Math.sin(h),y:-Math.cos(h)},p.walkRound?.collider===collider.handle).affects)this.noteEvent(p,EVENT.buildingCollision);
  }
  /** CEventBuildingCollision on a ped whose step a fixed surface ahead stopped: AffectsPed's walking-into test, then
   * ComputeBuildingCollisionResponse (reversed). A kill task walks round toward its target unless, head on, the ped can
@@ -7337,7 +7340,8 @@ export class WorldPedestrians {
   const goal=this.walkRoundGoal(p);if(!goal)return;
   const c=p.body.translation(),l=Math.hypot(along.x,along.z);if(l<1e-6)return;
   const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray(c,{x:along.x/l,y:0,z:along.z/l}),BUILDING_PROBE_REACH,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-  if(!hit||Math.abs(hit.normal.y)>.707)return;
+  // The vertical test is signed (Android 0x4f517c). A downward overhang can block a walker.
+  if(!hit||hit.normal.y>Math.fround(.707))return;
   const h=p.actor.player.heading,normal={x:hit.normal.x,y:-hit.normal.z,z:0},facing=buildingCollisionFacing(normal,{x:Math.sin(h),y:-Math.cos(h)});
   if(!facing.affects)return;
   if(goal.kill){
@@ -7347,7 +7351,7 @@ export class WorldPedestrians {
   // CreateFirstSubTask: a walk (or slower) scratches its head, a run or sprint hits the wall.
   const clip=goal.moveState<=4?'xpressscratch':'hit_wall',playing=p.view.hasReaction(clip);
   if(playing)p.view.playReaction(clip);
-  p.walkRound={route:new WalkRoundBuildingRoute(impact,normal,facing.headOn),point:{...goal.point},target:goal.target,moveState:goal.moveState,
+  p.walkRound={collider:hit.collider.handle,route:new WalkRoundBuildingRoute(impact,normal,facing.headOn),point:{...goal.point},target:goal.target,moveState:goal.moveState,
    phase:'first',clip:playing?clip:undefined,time:playing?p.view.reactionDuration(clip)??1:0,at:0,still:{x:c.x,z:c.z,seconds:0}};
  }
  /** CTaskComplexWalkRoundBuildingAttempt::ControlSubTask and CreateNextSubTask (reversed): the direction and pace

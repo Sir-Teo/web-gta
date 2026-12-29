@@ -82,7 +82,7 @@ export class WalkRoundBuildingRoute {
 /** CEventBuildingCollision::AffectsPed's facing test and IsHeadOnCollision (both reversed), on the flattened normal
  * and the ped's forward. Android 0x4e54fc accepts initial contacts at -0.422.
  * The stricter -0.5 test at 0x4e5534 is for another contact with the same building during its response. */
-export function buildingCollisionFacing(normal:{x:number;y:number},forward:{x:number;y:number}){
+export function buildingCollisionFacing(normal:{x:number;y:number},forward:{x:number;y:number},sameBuilding=false){
  const l=Math.hypot(normal.x,normal.y)||1,dot=(normal.x*forward.x+normal.y*forward.y)/l;
- return {affects:Math.fround(dot)<=Math.fround(-.422),headOn:-dot>.866};
+ return {affects:Math.fround(dot)<=(sameBuilding?-.5:Math.fround(-.422)),headOn:Math.fround(dot)<Math.fround(-.866)};
 }

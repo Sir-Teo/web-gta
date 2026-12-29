@@ -61,6 +61,9 @@ test('CEventBuildingCollision affects a ped walking into the wall, head on beyon
  const glancing=(dot:number)=>buildingCollisionFacing({x:0,y:1},{x:Math.sqrt(1-dot*dot),y:dot}).affects;
  expect(glancing(-.422)).toBe(true);
  expect(glancing(-.421)).toBe(false);
+ const headOn=(dot:number)=>buildingCollisionFacing({x:0,y:1},{x:Math.sqrt(1-dot*dot),y:dot}).headOn;
+ expect(headOn(-.866)).toBe(false);
+ expect(headOn(-.867)).toBe(true);
 });
 
 test('a mission walker reports a glancing wall collision even without a route, between car and ped priorities',()=>{
@@ -75,4 +78,21 @@ test('a mission walker reports a glancing wall collision even without a route, b
  expect(p.highestEvent).toEqual({type:6,priority:59});
  crowd.noteEvent(p,EVENT.pedCollision);touch(1);
  expect(p.highestEvent).toEqual({type:2,priority:60});
+});
+
+test('a downward-facing slope can trigger a detour, then a scrape on the same building needs a stronger angle',()=>{
+ const crowd=Object.create(WorldPedestrians.prototype);
+ const hit={normal:{x:0,y:.8,z:-.6},collider:{handle:4,parent:()=>null},timeOfImpact:.3};
+ crowd.sim={world:{castRayAndGetNormal:()=>hit}};
+ const p={actor:{player:{heading:0}},order:{kind:'goToPoint',x:0,z:8,y:1,moveState:4},
+  body:{translation:()=>({x:0,y:1,z:0})},view:{hasReaction:()=>false},walkRound:undefined,highestEvent:undefined};
+ const step=()=>crowd.buildingCollision(p,{x:0,z:1});
+ step();expect(p.walkRound).toBeUndefined();
+ hit.normal.y=-.8;step();expect(p.walkRound).toBeDefined();
+ const touch=(handle:number)=>crowd.recordBuildingContact(p,{collider:{...hit.collider,handle},normal1:hit.normal});
+ p.actor.player.heading=Math.acos(.45);
+ touch(4);expect(p.highestEvent).toBeUndefined();
+ touch(5);expect(p.highestEvent).toEqual({type:6,priority:59});
+ p.highestEvent=undefined;p.actor.player.heading=Math.acos(.5);
+ touch(4);expect(p.highestEvent).toEqual({type:6,priority:59});
 });
