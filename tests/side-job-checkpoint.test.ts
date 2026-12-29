@@ -1,3 +1,4 @@
+import {NativeWanted} from '../src/simulation/nativeWanted';
 import {readImgEntry,readImgIndex} from '../src/assets/img';
 import {captureIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFileSync} from 'node:fs';
@@ -586,5 +587,46 @@ test('an early manual save keeps gambling skill and totals for the first dealer 
   b.stats.set(81,0);
   const c=f.load();restoreCampaign(c.r,JSON.parse(JSON.stringify(captureCampaign(b.r,600,true))),1100);
   expect(limits(c)).toEqual([100,1]);
+ }finally{f.sim.dispose();}
+});
+
+test('a shorter pursuit after reload keeps the best time and adds to lifetime police records',()=>{
+ const f=fixture();
+ try{
+  const chase=(a:ReturnType<typeof f.load>,seconds:number)=>{
+   const wanted=new NativeWanted();wanted.stats=a.stats;
+   wanted.setWantedLevel(5);
+   for(let i=0;i<seconds*60;i++)wanted.update(1/60,true);
+   wanted.goOnParole();wanted.update(1/60,true);
+  };
+  const records=(a:ReturnType<typeof f.load>)=>[51,52,131,132,182].map(id=>a.stats.get(id));
+  const a=f.load();chase(a,3.5);a.stats.increment(182,1);
+  expect(records(a)).toEqual([3,3,5,5,1]);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect(records(b)).toEqual(records(a));
+  chase(b,1.5);
+  expect(records(b)).toEqual([3,1,10,10,1]);
+  f.edit({sideJobs:{stats:{51:5.5,52:-1,131:1.5,132:2**31,182:1.5}}});
+  expect(records(f.load())).toEqual([0,0,0,0,0]);
+ }finally{f.sim.dispose();}
+});
+
+test('destruction and casualty totals carry forward once when a compact slot becomes a full campaign',()=>{
+ const f=fixture();
+ try{
+  const ids=[120,122,123,124,125,163,216,239,240];
+  const totals=(a:ReturnType<typeof f.load>)=>ids.map(id=>a.stats.get(id));
+  const a=f.load();
+  ids.forEach((id,i)=>a.stats.increment(id,i+1));
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect(totals(b)).toEqual(totals(a));
+  b.stats.increment(125,450);
+  const story=JSON.parse(JSON.stringify(captureCampaign(b.r,0,true)));
+  const c=f.load();restoreCampaign(c.r,story,100);
+  expect(totals(c)).toEqual(totals(b));
+  expect(c.p.save()).toBe(true);
+  expect(totals(f.load())).toEqual(totals(b));
  }finally{f.sim.dispose();}
 });
