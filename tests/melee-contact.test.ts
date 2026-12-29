@@ -175,6 +175,85 @@ test.each([0, 14])('a running attack with weapon %i lands on the standard moving
   }
 });
 
+test.each(['free', 'lock', 'leave', 'distant lock', 'behind', 'wall', 'adrenaline'] as const)(
+  'a gun butt checks the bike rider in the current scanner on contact (%s)', scenario => {
+    const sim = new Simulation(), weapons = new WeaponSystem(sim, () => undefined, () => undefined);
+    const body = sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const position = {x: 0, y: .65, z: scenario === 'behind' ? -.85 : .85};
+    const bike = {car: {body}}, rider = {
+      car: bike, seat: 0, local: position, bike: true, kind: 'script' as const, rider: {health: 100},
+      hitOrigin: () => position, head: {...position, y: 1.3},
+      hitSpheres: () => [{center: {...position, y: 1.4}, radius: .23, piece: 3}],
+    };
+    const distant = {...rider, rider: {}, seat: 1, hitOrigin: () => ({...position, z: 1.01})};
+    const hit = vi.fn(() => 'hit' as const), training = vi.fn(), noise = vi.fn(), swing = vi.fn();
+    try {
+      sim.player.position = {...origin};
+      sim.player.heading = 0;
+      sim.player.adrenaline = scenario === 'adrenaline' ? 1 : 0;
+      weapons.installNative(data);
+      weapons.inventory.give(22, 20);
+      weapons.seatedPeds = () => [rider, distant];
+      weapons.meleeRiders = () => [rider];
+      weapons.playerBuild = () => ({fat: 200, muscle: 50});
+      weapons.onSeatedShot = hit;
+      weapons.onPistolWhip = swing;
+      weapons.onMeleeNoise = noise;
+      weapons.onHit = training;
+      const targets = weapons.automaticAimTargets({targetRange: 30, flags: 0});
+      const locked = scenario === 'lock' ? targets[0].handle : scenario === 'distant lock' ? targets[1].handle : undefined;
+      sim.world.step();
+      expect(weapons.fire(camera, 0, locked)).toBe(true);
+      if (scenario === 'distant lock' || scenario === 'behind') {
+        expect(swing).not.toHaveBeenCalled();
+        expect(weapons.inventory.shots).toBe(1);
+        return;
+      }
+      expect(swing).toHaveBeenCalledOnce();
+      expect(weapons.inventory.shots).toBe(0);
+      if (scenario === 'leave') weapons.meleeRiders = () => [];
+      if (scenario === 'wall') sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2, 2, .05).setTranslation(0, 1, .4));
+      sim.world.step();
+      weapons.tick(.2);
+      expect(hit).not.toHaveBeenCalled();
+      weapons.tick(.05);
+      const miss = scenario === 'wall' || scenario === 'leave';
+      expect(noise.mock.calls.map(([level]) => level)).toEqual([miss ? 40 : 55]);
+      if (miss) expect(hit).not.toHaveBeenCalled();
+      else expect(hit).toHaveBeenCalledWith(rider, scenario === 'adrenaline' ? 50 : 10, 22, 3, 'ped');
+      expect(training).not.toHaveBeenCalled();
+    } finally { weapons.dispose(); sim.dispose(); }
+  }
+);
+
+test.each([[0, 6], [5, 18], [22, 10]])('overlapping bike and rider give one impact from weapon %i', (weapon, damage) => {
+  const sim = new Simulation(), weapons = new WeaponSystem(sim, () => undefined, () => undefined);
+  const body = sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+  const center = {x: 0, y: 1.15, z: .8};
+  sim.world.createCollider(RAPIER.ColliderDesc.ball(.42).setTranslation(0, 1.15, .8), body);
+  const target = {
+    car: {car: {body}}, seat: 0, local: center, bike: true, kind: 'script' as const, rider: {health: 100},
+    hitOrigin: () => center, head: {...center, y: 1.4},
+    hitSpheres: () => [3, 4].map(piece => ({center, radius: .24, piece})),
+  };
+  const hit = vi.fn(() => 'hit' as const), sound = vi.fn();
+  try {
+    sim.player.position = {...origin};
+    sim.player.heading = 0;
+    sim.world.step();
+    weapons.installNative(data);
+    if (weapon) weapons.inventory.give(weapon, 20);
+    weapons.meleeRiders = () => [target];
+    weapons.onSeatedShot = hit;
+    weapons.onSound = sound;
+    expect(weapons.fire(camera, 0)).toBe(true);
+    weapons.tick(.4);
+    expect(hit).toHaveBeenCalledOnce();
+    expect(hit).toHaveBeenCalledWith(target, damage, weapon, 3, 'ped');
+    expect(sound.mock.calls.filter(([kind]) => kind === 'impact')).toEqual([['impact', weapon === 22 ? 0 : weapon, center]]);
+  } finally { weapons.dispose(); sim.dispose(); }
+});
+
 test.each(['open', 'wall', 'out of reach', 'held trigger', 'reload', 'duck before contact'] as const)('a gun butt uses the aimed facing and rechecks contact (%s)', scenario => {
   const sim = new Simulation();
   const position = { x: .8, y: .9, z: 0 };

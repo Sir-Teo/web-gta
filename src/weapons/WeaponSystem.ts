@@ -86,8 +86,8 @@ import {CRIME} from '../simulation/nativeWanted';
 import {MELEE_MOVE_FLAG,NATIVE_MELEE_COMBOS,NATIVE_PISTOL_WHIP_STAGE,meleeComboFor,playerMeleeMoves} from '../simulation/nativeMelee';
 import {PED_SOLVER_GROUPS} from '../simulation/solverGroups';
 import {nextChainIndex} from '../combat/meleeChain';
-import {playerMeleeModifier,playerMeleePower} from '../ped/damage';
-import {meleeCarContacts,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
+import {playerMeleeDamage,playerMeleeModifier,playerMeleePower} from '../ped/damage';
+import {inWhipArc,meleeSphereContact,meleePathClear,meleeCarContacts,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
 import {shotgunObjectContacts} from './shotgunObject';
 import {bulletLine,pelletContact,type PelletContact} from './bulletLine';
@@ -233,8 +233,9 @@ export class WeaponSystem {
   // PISTOLWHIP updates m_fAimingRotation from the gun task's live target (iOS 0x1003ada6c–0x1003adab4).
   if(this.pistolWhipping&&lockedPed!==undefined){
    const target=this.pedestrians()?.pedPosition?.(lockedPed);
-   if(target&&!target.dead){
-    const {x,z}=this.sim.player.position,dx=target.position.x-x,dz=target.position.z-z;
+   const at=lockedPed<0?this.lockedBike(lockedPed)?.hitOrigin?.():!target?.dead?target?.position:undefined;
+   if(at){
+    const {x,z}=this.sim.player.position,dx=at.x-x,dz=at.z-z;
     if(dx!==0||dz!==0)return Math.atan2(dx,dz);
    }
   }
@@ -458,19 +459,21 @@ export class WeaponSystem {
   const health=sniper?undefined:(target.rider as {health?:number}|undefined)?.health;
   const result=target.kind==='attached'?this.onAttachedShot?.(target,damage,weapon,piece,creator):
    this.onSeatedShot?.(target,WeaponSystem.occupantDamage(target,damage,weapon,piece),weapon,piece,creator,damage);
-  if(result){this.hits++;const cop=target.kind==='police'||target.pedType?.toUpperCase()==='COP',victim=target.crimeVictim??`seat:${this.seatKey(target)}`,dontCare=policeDontCareAboutPedType(target.pedType);
-   // GenerateDamageEvent reports DAMAGED_PED, DoBulletImpact adds DAMAGE_CAR (CBulletInfo has a cop variant),
-   // and CEventDamage queues its weapon/type-specific criminal event. The immediate calls have no cop variant otherwise.
-   if(creator==='ped')this.onCrime?.(CRIME.damagedPed,victim,false,dontCare);
-   const queued=criminalEventCrime(weapon,cop);
-   // GenerateDamageEvent skips EventGroup::Add for a surviving TASK_SIMPLE_GANG_DRIVEBY victim.
-   // IsCriminalEvent accepts a vehicle whose driver is CJ. A remotely controlled vehicle with no CJ driver is not
-   // a criminal source; the two immediate reports above/below require an actual player-ped creator.
-   if(creator!=='remote'&&queued!==CRIME.none&&(!target.activeDriveBy||result==='killed'))this.onCrime?.(queued,victim,true,dontCare);
-   if(creator==='ped')this.onCrime?.(sniper&&cop?CRIME.damageCopCar:CRIME.damageCar,victim,false,dontCare);
-  }
+  if(result)this.reportSeatedHit(target,weapon,creator,result,sniper?'sniper':'normal');
   if(creator==='ped'&&(lockTraining??(!target.crew&&(health===undefined?!!result:health>0))))this.trainHits(weapon,trainingHits);
   return result;
+ }
+ private reportSeatedHit(target:BulletRiderTarget,weapon:number,creator:ShotCreator,result:'hit'|'killed',shot?:'sniper'|'normal'){
+  this.hits++;const cop=target.kind==='police'||target.pedType?.toUpperCase()==='COP',victim=target.crimeVictim??`seat:${this.seatKey(target)}`,dontCare=policeDontCareAboutPedType(target.pedType);
+  // GenerateDamageEvent reports DAMAGED_PED, DoBulletImpact adds DAMAGE_CAR (CBulletInfo has a cop variant),
+  // and CEventDamage queues its weapon/type-specific criminal event. The immediate calls have no cop variant otherwise.
+  if(creator==='ped')this.onCrime?.(CRIME.damagedPed,victim,false,dontCare);
+  const queued=criminalEventCrime(weapon,cop);
+  // GenerateDamageEvent skips EventGroup::Add for a surviving TASK_SIMPLE_GANG_DRIVEBY victim.
+  // IsCriminalEvent accepts a vehicle whose driver is CJ. A remotely controlled vehicle with no CJ driver is not
+  // a criminal source; the two immediate reports above/below require an actual player-ped creator.
+  if(creator!=='remote'&&queued!==CRIME.none&&(!target.activeDriveBy||result==='killed'))this.onCrime?.(queued,victim,true,dontCare);
+  if(shot&&creator==='ped')this.onCrime?.(shot==='sniper'&&cop?CRIME.damageCopCar:CRIME.damageCar,victim,false,dontCare);
  }
  /** CWorld::ProcessLineOfSightSectorList's bIncludeBikers path: these ped spheres can precede any vehicle hit. */
  bikerHit(source:Vec3,direction:Vec3,range:number,except?:unknown,passed?:ReadonlySet<number>){
@@ -563,6 +566,21 @@ export class WeaponSystem {
  lockedTargetTrains?:(hitColliderHandle?:number)=>boolean|undefined;
  onObjectFireDamage?:FireWorld['damageObjects'];
  onMeleeCarImpact?:(point:Vec3,normal:Vec3)=>void;
+ meleeRiders?:()=>Iterable<SeatedTarget<SeatedVehicle>>;
+ private lockedBike(handle:number){
+  return this.seatedPeds?.().find(t=>t.bike&&this.riderLockKey(t)===handle);
+ }
+ private canWhipRider(feet:Vec3,heading:number,locked?:number){
+  if(locked!==undefined&&locked>=0&&this.pedestrians()?.pedPosition?.(locked))return false;
+  const targets=locked!==undefined&&locked<0?[this.lockedBike(locked)]:this.meleeRiders?.();
+  if(!targets)return false;
+  const sin=Math.sin(heading),cos=Math.cos(heading),base=feet.y+PED_ORIGIN_HEIGHT;
+  for(const t of targets){
+   const q=t?.hitOrigin?.(),head=t?.head;
+   if(q&&head&&head.y>base&&head.y<base+1.5&&inWhipArc(q.x-feet.x,q.z-feet.z,sin,cos))return true;
+  }
+  return false;
+ }
  meleeVehicles?:()=>readonly (FleetVehicle|undefined)[];
  meleeAttachedTo?:(vehicle:FleetVehicle)=>boolean;
  playerBuild?:()=>{fat:number;muscle:number}|undefined;
@@ -1659,7 +1677,7 @@ export class WeaponSystem {
   // ProcessPlayerWeapon: an instant-hit or area gun fired at a ped in reach swings the butt instead (PISTOLWHIP).
   if(info&&!this.cameraRound(w.id)&&(info.fire==='instant'||info.fire==='area')&&this.inventory.cooldown<=0&&!this.inventory.reloading){
    const {position,crouched}=this.sim.player;
-   if(this.lastWhipWeapon!==w.id&&this.pedestrians()?.canPistolWhip?.(position,facing,lockedPed)){
+   if(this.lastWhipWeapon!==w.id&&(this.pedestrians()?.canPistolWhip?.(position,facing,lockedPed)||this.canWhipRider(position,facing,lockedPed))){
     const stage=NATIVE_PISTOL_WHIP_STAGE,duration=this.onPistolWhip?.(crouched)??13/30;
     this.lastWhipWeapon=w.id;
     this.strike={remaining:stage.hit,weapon:w.id,damage:stage.damage,move:crouched?1:0,stage,whip:true};
@@ -2453,7 +2471,23 @@ export class WeaponSystem {
   // contact. FightHitPed (0x612ec4) posts once per unblocked victim,
   // even when GenerateDamageEvent refused the wound. Both use CJ's origin.
   const origin={x:p.x,y:-p.z,z:p.y+PED_ORIGIN_HEIGHT};
-  if(!contacts.length)this.onMeleeNoise?.(40,origin);
+  // FightStrike (0x612248–330) scans again at impact. A CBike occupant
+  // retains skeletal collision even with the walking capsule disabled.
+  let hitRider=false;
+  if(s.target===undefined)for(const target of this.meleeRiders?.()??[]){
+   const point=meleeSphereContact(probes,s.stage.radius,target.hitSpheres?.()??[]);
+   if(!point||!meleePathClear(this.sim.world,source,point,this.sim.playerBody,target.car.car.body))continue;
+   hitRider=true;
+   this.onMeleeNoise?.(55,origin);
+   const build=this.playerBuild?.(),modifier=build?playerMeleeModifier(build.fat,build.muscle):1;
+   const damage=playerMeleeDamage(s.damage,modifier,this.sim.player.adrenaline>0);
+   const result=this.onSeatedShot?.(target,damage,s.weapon,PED_PIECE.torso,'ped');
+   if(result){
+    this.reportSeatedHit(target,s.weapon,'ped',result);
+    this.onSound?.('impact',s.whip?0:s.weapon,point);this.effect('impact',point);
+   }
+  }
+  if(!contacts.length&&!hitRider)this.onMeleeNoise?.(40,origin);
   // UseGun reads the duck flag again when the hit frame arrives (0x6150ac).
   const move=s.whip?(crouched?1:0):s.move;
   for(const {handle,point} of contacts){
@@ -2484,7 +2518,7 @@ export class WeaponSystem {
     this.onSound?.('impact',s.weapon,hit.point,'object');this.effect('impact',hit.point);
    }
   }
-  if(s.target!==undefined||hitCar||hitObject)return;
+  if(s.target!==undefined||hitRider||hitCar||hitObject)return;
   const hit=meleeColliderContact(this.sim.world,probes[0],s.stage.radius,this.sim.playerBody,collider=>{
    const body=collider.parent();
    return collider.solverGroups()!==PED_SOLVER_GROUPS&&(!body||!crowd?.bodyHandles?.has(body.handle))&&!this.isMeleeObject?.(collider.handle);

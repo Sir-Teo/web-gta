@@ -7,6 +7,12 @@ import { MELEE_HIT_LEVELS, type NativeMeleeStage } from '../simulation/nativeMel
 import { PED_ORIGIN_HEIGHT } from '../simulation/nativeSwim';
 import type { PedHitSphere } from './nativePedHitSpheres';
 
+/** RequirePistolWhip (0x617034–148) tests the CPed origin, then the height of its live head. */
+export function inWhipArc(dx: number, dz: number, sin: number, cos: number) {
+  const forward = dx * sin + dz * cos;
+  return dx * dx + dz * dz < 1 && forward > 0 && Math.abs(dx * cos - dz * sin) < forward / Math.sqrt(3);
+}
+
 export const STRIKE_FORWARD = .7; // START_LEVELS, melee.dat
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
@@ -131,7 +137,7 @@ export function* meleeCarContacts(vehicles: Iterable<FleetVehicle | undefined>, 
 }
 
 /** Bystanders don't block this line, but world geometry and props do. */
-export function meleePathClear(world: RAPIER.World, from: RAPIER.Vector, to: RAPIER.Vector, attacker?: RAPIER.RigidBody, targetBody?: RAPIER.RigidBody) {
+export function meleePathClear(world: RAPIER.World, from: RAPIER.Vector, to: RAPIER.Vector, attacker?: RAPIER.RigidBody, targetBody?: Pick<RAPIER.RigidBody, 'handle'>) {
   const x = to.x - from.x, y = to.y - from.y, z = to.z - from.z;
   const distance = Math.hypot(x, y, z);
   if (distance < 1e-4) return true;

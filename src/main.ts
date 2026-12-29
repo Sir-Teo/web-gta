@@ -3546,6 +3546,17 @@ async function boot() {
   const meleeBlock=new MeleeBlock();
   weapons.cameraPosition=()=>render.camera.position;
   weapons.meleeVehicles=()=>playerDriveScan.vehicleScanner.entities;
+  weapons.meleeRiders=function*(){
+   // The walker's scanner view omits seated CPeds but preserves their references.
+   for(const ref of playerWalkScan.references){
+    if(!ref||ref==='player'||!('rider' in ref.body))continue;
+    const r=ref.body,vehicle:unknown=r.car;
+    if(driveScanRefs.get(r)!==ref||r.gone||r.health<=0||r.offset||r.streetExit||!isScriptBike(vehicle)||!vehicle.isBike)continue;
+    const target=weapons.seatedPeds?.(false,vehicle.body.handle).find(t=>t.bike&&(t.rider===r||
+     t.kind==='motorcyclist'&&borrowedTrafficDrivers.get(vehicle)===r));
+    if(target)yield target;
+   }
+  };
   weapons.meleeAttachedTo=vehicle=>playerAttached?.car===vehicle;
   weapons.playerBuild=playerBuild;
   weapons.playerInVehicle=()=>!!playerRide();

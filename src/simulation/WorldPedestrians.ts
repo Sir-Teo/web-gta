@@ -114,7 +114,7 @@ import {playerCollisionWithPedResponse} from '../ped/nativePlayerBump';
 import {NpcFightingControl,fightingRate,FIGHT_CONTROL_ANGLE} from './npcFightingControl';
 import { NATIVE_UNARMED_STAGES, NATIVE_UNARMED_RANGE, NATIVE_MELEE_COMBOS, NATIVE_PISTOL_WHIP_STAGE, MELEE_SWING_CLIPS, attackLineDistance, fightingStyleCombo, giveScriptMeleeAttack, meleeBlockClip, meleeIdleClip, npcMeleeOpener, type NativeMeleeStage, type NpcMeleeMove } from './nativeMelee';
 import { nextChainIndex, resolveStrike, chainCooldown, inStrikeCone } from '../combat/meleeChain';
-import { STRIKE_FORWARD, groundMeleeTargetWithinReach, meleeCarContact, meleeCarContacts, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
+import { STRIKE_FORWARD, inWhipArc, groundMeleeTargetWithinReach, meleeCarContact, meleeCarContacts, meleePathClear, meleeSphereContact, meleeStrikeProbes } from '../combat/meleeContact';
 import { decideDamageResponse, applyDamageResponse } from '../ped/brain';
 import { playerMeleeModifier,playerMeleeDamage,npcMeleePower,npcMeleeDamage,healthAfter,healthAfterFloat32,pedDamageFactor,spendPedArmour,spendPedArmourFloat32 } from '../ped/damage';
 import {copArmour,copGunProfile,type PedVitals} from '../ped/nativeCopVitals';
@@ -3125,9 +3125,7 @@ export class WorldPedestrians {
   const valid=(ped:Pedestrian|'player'|undefined)=>{
    if(!ped||ped==='player'||ped.health<=0||ped.down>0||!ped.body.isEnabled()||!ped.collider.isEnabled()||ped.view.inVehiclePose)return false;
    const q=ped.actor.player.position,dx=q.x-feet.x,dz=q.z-feet.z;
-   if(dx*dx+dz*dz>=1)return false;
-   const forward=dx*sin+dz*cos;
-   if(forward<=0||Math.abs(dx*cos-dz*sin)>=forward/Math.sqrt(3))return false;
+   if(!inWhipArc(dx,dz,sin,cos))return false;
    ped.view.update(ped.actor,1);
    const head=ped.view.headPosition();
    return !!head&&head.y>rootHeight&&head.y<rootHeight+1.5;
@@ -9138,9 +9136,7 @@ export class WorldPedestrians {
    // RequirePistolWhip (0x617034–148) tests the target head and origin.
    const q=rider?riderFeet(rider):foe?foe.actor.player.position:this.pistolWhipPlayerPosition();
    const dx=q.x-feet.x,dz=q.z-feet.z;
-   if(dx*dx+dz*dz>=1)return false;
-   const sin=Math.sin(state.heading),cos=Math.cos(state.heading),forward=dx*sin+dz*cos;
-   if(forward<=0||Math.abs(dx*cos-dz*sin)>=forward/Math.sqrt(3))return false;
+   if(!inWhipArc(dx,dz,Math.sin(state.heading),Math.cos(state.heading)))return false;
    if(foe)foe.view.update(foe.actor,1);
    const head=rider?this.riderMeleeHead?.(rider):foe?foe.view.headPosition():this.playerView()?.headPosition();
    if(head)return head.y>rootHeight&&head.y<rootHeight+1.5;
