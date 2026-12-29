@@ -743,9 +743,16 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
    break;
   }
   case 122:cancelDelay(8311);cancelDelay(11157);break;
-  case 123:cancelDelay(6138);cancelDelay(8506);break;
+  case 123: // FIRETRU +3410, +3457 and +10192
+   // Put the level title and payout on their respective mobile HUD lines.
+   literal('PRINT_BIG',[3410],2,6);
+   literal('PRINT_WITH_NUMBER_BIG',[3457,10430],3,5);
+   cancelDelay(6138);cancelDelay(8506);break;
   case 124: // Vigilante, APK local 170
    literal('ADD_VAL_TO_INT_VAR',[5690],1,36000);
+   // Time bonus and level complete (Android +5643 and +14232).
+   literal('PRINT_WITH_NUMBER_BIG',[5633],3,1);
+   literal('PRINT_WITH_NUMBER_BIG',[14222],3,4);
    cancelDelay(19098);break;
   case 126:cancelDelay(2145,'GOTO',2773);break; // After clearing the freight HUD
   case 127:cancelDelay(37316,'GET_CONTROLLER_MODE',37455);break; // Replaces the desktop release loop

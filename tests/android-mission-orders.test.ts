@@ -338,6 +338,25 @@ test('N.O.E. waits for the Rustler, then sets health before the original heading
  expect(events).toEqual([[1234,2000],[1234,180]]);
 });
 
+test.each([false,true])('Firefighter and Vigilante use the correct result and payout styles (touch %s)',touch=>{
+ for(const [id,offset,key,source,value,ms,desktop,mobile] of [
+  [123,3410,'F_PASS1',0,-1,5000,5,6],
+  [123,3457,'REWARD',79,350,6000,6,5],
+  [123,10430,'REWARD',79,750,6000,7,5],
+  [124,5633,'A_TIME',63,36,4000,6,1],
+  [124,14222,'C_PASS',54,8,5000,5,4],
+ ] as const){
+  const {runtime,t,run}=fixture(id,{},touch);
+  if(source)t.locals.setInt32(source*4,value,true);
+  run(offset);
+  const {big}=runtime.game.messages;
+  const message=big[(touch?mobile:desktop)-1][0];
+  expect(message).toMatchObject({key,visibleTime:ms});
+  expect(message?.numbers[0]).toBe(value);
+  expect(big[(touch?desktop:mobile)-1][0]).toBeUndefined();
+ }
+});
+
 test.each([false,true])('school previews fade in and hand control to the course at the right speed (touch %s)',touch=>{
  for(const [id,preview,exits] of [[71,1713,[3304,3661]],[119,1441,[2136]],[120,734,[1639]]] as const){
   const fade=vi.fn();
