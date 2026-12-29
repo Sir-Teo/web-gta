@@ -74,6 +74,12 @@ export class NativeText {
    if(touch)return 'Swipe the center of the screen to aim. Tap ~k~~PED_FIREWEAPON~ to shoot.';
    if(naming.pad)return 'Use the RIGHT STICK to aim. Press ~k~~PED_FIREWEAPON~ to fire.';
   }
+  // DSKOOL chooses the mobile course when the mission starts. Connecting
+  // a controller or typing on a phone changes button names, not the course.
+  if(naming.touch&&this.mission?.name==='DS'){
+   if(key==='MEC_D2')return (this.mission.table.get(hash)??'').replace(/\b12\b/,'11');
+   if(key==='DS1_29'||key==='DS1_73')return (this.mission.table.get(hash)??'').replace(/\b5\b/,'3');
+  }
   if(touch&&this.mission?.name==='BS'){
    if(key==='BS_C_1')return 'Build up speed, then double-tap and hold GAS to wheelie through the cones.';
    if(key==='BS_D_1')return 'Build up speed, drag up on the left to lean forward, then hold BRAKE for a stoppie.';
@@ -105,8 +111,6 @@ export class NativeText {
      naming.steering==='arrows'?'Use the ARROWS to control the roll.':'Use TILT to control the roll.';
     return 'Do a barrel roll and land upright. Release GAS in the air. '+control;
    }
-   if(table==='DS'&&(key==='DS1_29'||key==='DS1_73'))
-    return (this.mission.table.get(hash)??'').replace(/\b5\b/,'3');
    if(table==='BURGLAR'&&key==='BURG23')return 'Move close to the item to pick it up.';
    if(table==='BURGLAR'&&key==='BURG24')return 'Tap LOAD at the back of the truck to stow the item.';
    if(table==='RYDER1'&&key==='RYD1_93')return 'Tap ~k~~PED_DUCK~ to sneak quietly through the house.';

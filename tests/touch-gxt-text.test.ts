@@ -346,17 +346,20 @@ test('the casino rooftop offers the parachute gesture for touch and the Fire con
  setControlNaming({keys:false,pad:'xbox'});expect(hint()).toBe(keyboard);
 });
 
-test('Burn and Lap instructions and lap numbers match the touch course',()=>{
+test('Driving School keeps the mobile course counts with a keyboard or controller connected',()=>{
  const text=new NativeText(pc);
  text.loadMissionText('DS');
- const read=()=>[text.get('DS1_29'),text.get('DS1_73')];
+ const read=()=>[text.get('MEC_D2'),text.get('DS1_29'),text.get('DS1_73')];
  const desktop=read();
- expect(desktop[0]).toContain('5 laps');
- expect(desktop[1]).toBe('Lap ~1~ of 5');
+ expect(desktop[0]).toContain('12 tests');
+ expect(desktop[1]).toContain('5 laps');
+ expect(desktop[2]).toBe('Lap ~1~ of 5');
+ const mobile=[desktop[0].replace('12','11'),desktop[1].replace('5','3'),desktop[2].replace('5','3')];
  setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
- expect(read()).toEqual(desktop.map(s=>s.replace('5','3')));
- setControlNaming({keys:true});
- expect(read()).toEqual(desktop);
+ expect(read()).toEqual(mobile);
+ setControlNaming({keys:true});expect(read()).toEqual(mobile);
+ setControlNaming({keys:false,pad:'xbox'});expect(read()).toEqual(mobile);
+ useTouchControlNames(false);expect(read()).toEqual(desktop);
 });
 
 test('Alley Oop only advertises pitch with the two-axis stick',()=>{
