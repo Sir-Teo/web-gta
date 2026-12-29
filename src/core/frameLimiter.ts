@@ -9,7 +9,7 @@ export type RadarMode='map'|'blips'|'off';
 /** `resolution`: away from a touch screen, the screen's own density ('high') or one pixel per CSS pixel. `dynamicResolution`:
  * draw fewer pixels while the game falls behind (core/dynamicResolution). A phone keeps its own in the touch settings. */
 export interface DisplaySettings {frameLimiter:boolean;subtitles:boolean;radarMode:RadarMode;resolution:'high'|'standard';dynamicResolution:boolean}
-export const DEFAULT_DISPLAY:DisplaySettings={frameLimiter:true,subtitles:true,radarMode:'map',resolution:'high',dynamicResolution:true};
+export const DEFAULT_DISPLAY:DisplaySettings={frameLimiter:false,subtitles:true,radarMode:'map',resolution:'high',dynamicResolution:true};
 export function parseDisplaySettings(value:unknown):DisplaySettings{
  const data=value&&typeof value==='object'?value as Partial<DisplaySettings>:{};
  return {frameLimiter:typeof data.frameLimiter==='boolean'?data.frameLimiter:DEFAULT_DISPLAY.frameLimiter,subtitles:typeof data.subtitles==='boolean'?data.subtitles:DEFAULT_DISPLAY.subtitles,
