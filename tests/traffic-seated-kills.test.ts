@@ -55,13 +55,23 @@ test.each([true,false])('a fatally shot driver still aboard completes death once
  expect(host.onDriverDeadInSeat).toHaveBeenCalledTimes(stopped?0:1);
  expect(driver.dead).toBe(true);
 });
-test('traffic drivers report accepted hits, not a vehicle warning they ignore or contacts after death',()=>{
+test('traffic drivers report accepted events even without a response, excluding minor collisions and contacts after death',()=>{
  const {car,driver,host}=fixture();
  host.onDriverVehicleEvent=vi.fn();
  host.driverDecisionMaker=()=>2;
  host.random=()=>.99;
- host.tyreShot(driver,'player');
+ driver.fleeScene=false;
+ host.collisionEvent(driver,5,true);
+ host.collisionEvent(driver,20,false);
  expect(host.onDriverVehicleEvent).not.toHaveBeenCalled();
+ host.tyreShot(driver,'player');
+ host.random=()=>.1;
+ host.collisionEvent(driver,20,true);
+ expect(host.onDriverVehicleEvent.mock.calls).toEqual([[car,EVENT.vehicleDamageWeapon],[car,EVENT.vehicleDamageCollision]]);
+ expect(driver.fleeScene).toBe(false);
+ expect(driver.raged).toBeUndefined();
+ expect(driver.chase).toBeUndefined();
+ host.onDriverVehicleEvent.mockClear();
  host.random=()=>0;
  host.tyreShot(driver,'player');
  host.random=()=>.5;

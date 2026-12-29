@@ -37,11 +37,12 @@ test('a gang passenger who sees the driver hit leaves the crew and flees unwound
  }),{timeout:10000}).toEqual({health:73,safe:60,ran:true});
 });
 
-for(const borrowed of [true,false])test(`an ambient driver flees an attack on their passenger (${borrowed?'borrowed':'unborrowed'})`,async({page})=>{
+for(const mode of ['borrowed','unborrowed','no task'])test(`an ambient driver witnesses a hit on their passenger (${mode})`,async({page})=>{
+ const borrowed=mode!=='unborrowed';
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
  await endStoryMission(page);
- const handles=await page.waitForFunction(borrowed=>{
+ const handles=await page.waitForFunction(({borrowed,mode})=>{
   const g=(window as any).__game,m=g.missionForProfiling();
   const d=g.traffic()?.drivers.find((d:any)=>g.traffic().damageResponseDriver(d.car)?.canRespond&&d.car.autopilot&&d.car.scriptPassengerCapacity>0&&
    !m.world.scriptPassengerSeatTaken(d.car,0)&&
@@ -60,10 +61,10 @@ for(const borrowed of [true,false])test(`an ambient driver flees an attack on th
   d.health=82;d.armour=30;
   const decisionSlot=rider?99:g.pedestrians().pedModelStats(g.traffic().driverOf(car).model).decisionMaker;
   const defaultDecision=m.decisionMaker.bind(m);
-  m.decisionMaker=(slot:number)=>slot===decisionSlot?new Map([[9,[{task:911,chances:[100,100,100,100],inVehicle:true,onFoot:false}]]]):defaultDecision(slot);
+  m.decisionMaker=(slot:number)=>slot===decisionSlot?new Map(mode==='no task'?[]:[[9,[{task:911,chances:[100,100,100,100],inVehicle:true,onFoot:false}]]]):defaultDecision(slot);
   if(rider)rider.decisionMaker=99;
   return {vehicle,driver,passenger:w.createCharInsideCar(vehicle,4,7,0)};
- },borrowed,{timeout:45000}).then(handle=>handle.jsonValue());
+ },{borrowed,mode},{timeout:45000}).then(handle=>handle.jsonValue());
  const {driver,passenger,vehicle}=handles!;
  await page.waitForFunction(passenger=>{
   const g=(window as any).__game,m=g.missionForProfiling();
@@ -80,7 +81,8 @@ for(const borrowed of [true,false])test(`an ambient driver flees an attack on th
   g.weapons().onSeatedShot(target,5,28,3,'ped',5);
   return {event:driver===null?null:w.getCharHighestPriorityEvent(driver),left:car.driverOut,victimHurt:victim.health<100,health:ref?.health,armour:ref?.armour};
  },{driver,passenger,vehicle});
- expect(observed).toEqual({event:borrowed?9:null,left:true,victimHurt:true,health:borrowed?82:undefined,armour:borrowed?30:undefined});
+ expect(observed).toEqual({event:borrowed?9:null,left:mode!=='no task',victimHurt:true,health:borrowed?82:undefined,armour:borrowed?30:undefined});
+ if(mode==='no task')return;
  await expect.poll(()=>page.evaluate(({driver,vehicle})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),car=m.vehicles.entity(vehicle);
   const ped=driver===null?g.pedestrians().scanPeds.find((p:any)=>p.lastVehicle===car):m.peds.entity(driver);

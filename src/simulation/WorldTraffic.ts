@@ -1041,7 +1041,7 @@ export class WorldTraffic {
   const car=driver.car;
   if(!byPlayer||rawLoss<=5||car.occupied||!car.autopilot||car.driverOut||car.wrecked||driver.raged||driver.health<=0)return;
   const response=collisionDamageResponse(this.driverDecisionMaker?.(car),RELATIONSHIP.player,this.random);
-  if(response!=='none')this.onDriverVehicleEvent?.(car,EVENT.vehicleDamageCollision);
+  this.onDriverVehicleEvent?.(car,EVENT.vehicleDamageCollision);
   if(driver.occupantDriving)return;
   const fleeScene=()=>{driver.fleeScene=true;driver.cruiseSpeed=FLEE_SCENE_CRUISE_SPEED;driver.avoidCars=true;};
   if(response==='fleeScene')fleeScene();
@@ -1105,9 +1105,9 @@ export class WorldTraffic {
   if(car.occupied||!car.autopilot||car.driverOut||car.wrecked||driver.gone||driver.raged||driver.fled||driver.health<=0)return;
   // IsKillTaskAppropriate checks the weapon's fire type. A gun butt is still a gun.
   const melee=!!hit&&((hit.weapon>=0&&hit.weapon<=15)||hit.weapon===46);
+  this.onDriverVehicleEvent?.(car,EVENT.vehicleDamageWeapon);
   if(melee&&driver.fightWait)return;
   const response=weaponDamageResponse(this.driverDecisionMaker?.(car),relationship,this.random);
-  if(response!=='none')this.onDriverVehicleEvent?.(car,EVENT.vehicleDamageWeapon);
   if(driver.occupantDriving)return;
   const fleeScene=()=>{driver.fightWait=undefined;driver.fleeScene=true;driver.cruiseSpeed=FLEE_SCENE_CRUISE_SPEED;driver.avoidCars=true;};
   if(response==='fleeScene')fleeScene();

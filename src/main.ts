@@ -3046,10 +3046,13 @@ async function boot() {
    if(!driver||!crowd)return;
    const rider=borrowedTrafficDrivers.get(car),stats=crowd.pedModelStats(occupants.driverModel(car));
    const slot=rider?.decisionMaker??driver.escapeDriver?.decisionMaker??stats?.decisionMaker;
-   if(slot===undefined||copied&&!seatedDamageAllowed(rider,weapon,piece,attacker))return rider;
+   if(copied){
+    if(!seatedDamageAllowed(rider,weapon,piece,attacker))return rider;
+    recordRiderVehicleEvent(rider,EVENT.damage);
+   }
+   if(slot===undefined)return rider;
    const task=makeDecision(owner?.decisionMaker(slot)??crowd.defaultDecisionMaker(slot),EVENT.damage,
     crowd.seatedDamageRelationship(rider??{pedType:driver.escapeDriver?.pedType??stats?.pedType},attacker),true,Math.random);
-   if(copied&&task!==TASK.none)recordRiderVehicleEvent(rider,EVENT.damage);
    const handle=rider&&owner?.peds.handleOf(rider),wanted=rider?.wantedByPolice??driver.escapeDriver?.wantedByPolice;
    const notScripted=()=>handle===undefined||owner===mission&&!owner?.hasActiveScriptTask(handle);
    if(!driver.canRespond||!notScripted())return rider;
@@ -3103,11 +3106,12 @@ async function boot() {
    }
    for(const {rider:witness,ride,handle:other} of seatedOccupants(car)){
     if((ride?.seat??witness.seat)===victimSeat||witness===trafficWitness||witness.gone||witness.health<=0||!seatedDamageAllowed(witness,weapon,piece,attacker))continue;
+    // CEventGroup::Add records an accepted occupant copy even when no task runs.
+    recordRiderVehicleEvent(witness,EVENT.damage);
     const slot=witness.decisionMaker??witness.modelDecisionMaker??crowd.pedModelStats(witness.model)?.decisionMaker;
     if(slot===undefined)continue;
     const task=decide(slot,witness);
     if(task===TASK.none)continue;
-    recordRiderVehicleEvent(witness,EVENT.damage);
     const footFlee=seatedFootFlee(task);
     const carFlee=task===TASK.fleeAnyMeans||footFlee&&witness.wantedByPolice&&pedTypeName(attacker??{})==='COP';
     const carPursuit=seatedCarPursuit(task);

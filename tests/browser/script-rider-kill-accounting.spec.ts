@@ -45,7 +45,7 @@ test('mission rider bullets report one native-type kill with creator and player-
  expect(errors).toEqual([]);
 });
 
-test('a player hit notifies only same-car script riders who accept a damage response, without wounding them',async({page})=>{
+test('a player hit reaches eligible script riders even without a response task, without wounding them',async({page})=>{
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true);
@@ -80,6 +80,6 @@ test('a player hit notifies only same-car script riders who accept a damage resp
    try{w.damageSeated(target,25,22,false,3,'ped');}finally{if(mode==='drive-by')rider.driveBy=undefined;}
    return {direct:host.getCharHighestPriorityEvent(victim),witness:host.getCharHighestPriorityEvent(witness),health:other.health,armour:other.armour,victimHit:rider.health<100};
   },{seats,mode});
-  expect(result).toEqual({direct:mode==='drive-by'?0:9,witness:mode==='responds'?9:0,health:100,armour:40,victimHit:true});
+  expect(result).toEqual({direct:mode==='drive-by'?0:9,witness:mode==='responds'||mode==='no task'?9:0,health:100,armour:40,victimHit:true});
  }
 });
