@@ -258,6 +258,8 @@ export interface ScmMissionWorld {
  carRecordingAssets?:ScmRecordingAssets;
  /** Suspend the browser clock until a blocking script load can be retried. */
  suspendForStreaming?(ready:Promise<void>):void;
+ /** A suspended pass must not reenter a world that has been replaced. */
+ isCurrentMission?(mission:ScmMission):boolean;
  carRecordingVehicle?(car:unknown):CarRecordingVehicle|undefined;
  followRecordedCarPath?(car:unknown,drive:RecordedPathSteering):void;
  /** The player's side of commands that name any ped:
@@ -3445,7 +3447,7 @@ export class ScmMission {
    },
    vehicleExists:handle=>handle===PLAYER_VEHICLE_HANDLE?!!this.world.playerPed().vehicle:this.vehicles.exists(handle),
    // A car still being built holds the command that needs it until it is there.
-   awaitVehicle:handle=>{if(handle!==PLAYER_VEHICLE_HANDLE&&this.vehicles.exists(handle)&&!this.vehicles.settledFor(handle))throw new ScmEntityPending(`vehicle ${handle}`);},
+   awaitVehicle:handle=>{if(handle!==PLAYER_VEHICLE_HANDLE&&this.vehicles.exists(handle)&&!this.vehicles.settledFor(handle))throw this.pendingVehicle(handle);},
    // IS_CAR_DEAD (reVC's handler): no vehicle, STATUS_WRECKED, or bIsDrowning. A car still being built is not dead.
    vehicleIsDeadForScript:handle=>{
     if(handle===PLAYER_VEHICLE_HANDLE){const car=this.world.playerPed().vehicle?this.world.playerVehicleEntity?.():undefined;return car===undefined||this.world.scriptVehicleIsDead(car);}
@@ -5887,7 +5889,7 @@ export class ScmMission {
   if(car===undefined){
    // A new locomotive publishes its population driver with the train.
    if(handle!==PLAYER_VEHICLE_HANDLE&&this.locomotive(handle)&&!this.vehicles.settledFor(handle))
-    throw new ScmEntityPending(`vehicle ${handle}`);
+    throw this.pendingVehicle(handle);
    return -1;
   }
   const driver=this.world.scriptVehicleDriverPed?.(car);
@@ -6159,10 +6161,14 @@ export class ScmMission {
   const car=this.liveVehicle(handle) as Partial<TowVehicle>;
   return typeof car.setTowLink==='function'?car as TowVehicle:undefined;
  }
+ private pendingVehicle(handle:number){
+  const ready=this.world.suspendForStreaming&&this.runtime.currentThread?this.vehicles.whenSettled(handle):undefined;
+  return new ScmEntityPending(`vehicle ${handle}`,ready);
+ }
  private liveVehicle(handle:number){
   // The player's own car is not one the script made: the host hands it over while the player drives it.
   const car=handle===PLAYER_VEHICLE_HANDLE?this.world.playerVehicleEntity?.():this.vehicles.entity(handle);
-  if(!car&&handle!==PLAYER_VEHICLE_HANDLE&&this.vehicles.exists(handle)&&!this.vehicles.settledFor(handle))throw new ScmEntityPending(`vehicle ${handle}`);
+  if(!car&&handle!==PLAYER_VEHICLE_HANDLE&&this.vehicles.exists(handle)&&!this.vehicles.settledFor(handle))throw this.pendingVehicle(handle);
   if(!car)throw new UnsupportedScmCommand(-1,0,'A_VEHICLE_THE_BROWSER_DOES_NOT_HOLD',`vehicle ${handle}`);
   return car;
  }
@@ -6551,7 +6557,7 @@ export class ScmMission {
   * liveVehicle does, rather than reading the car as one it cannot board. */
  private awaitTaskVehicles(tasks:readonly ScmScriptedTask[]){
   for(const task of tasks)for(const handle of ['vehicle' in task?task.vehicle:-1,'targetVehicle' in task?task.targetVehicle:-1])
-   if(handle>0&&handle!==PLAYER_VEHICLE_HANDLE&&!this.vehicles.entity(handle)&&this.vehicles.exists(handle)&&!this.vehicles.settledFor(handle))throw new ScmEntityPending(`vehicle ${handle}`);
+   if(handle>0&&handle!==PLAYER_VEHICLE_HANDLE&&!this.vehicles.entity(handle)&&this.vehicles.exists(handle)&&!this.vehicles.settledFor(handle))throw this.pendingVehicle(handle);
  }
  private pedDoor(handle:number){
   return handle===PLAYER_PED_HANDLE?this.world.playerEntryExit?.():this.peds.entryExitOf(handle);
@@ -6578,7 +6584,7 @@ export class ScmMission {
  private livePed(handle:number){
   const ped=this.peds.entity(handle);
   // A ped still being built is waited for; one whose making failed, or a handle naming none, is not there to ask.
-  if(!ped&&this.peds.exists(handle)&&!this.peds.settledFor(handle))throw new ScmEntityPending(`ped ${handle}`);
+  if(!ped&&this.peds.exists(handle)&&!this.peds.settledFor(handle))throw new ScmEntityPending(`ped ${handle}`,this.world.suspendForStreaming&&this.runtime.currentThread?this.peds.whenSettled(handle):undefined);
   if(!ped)throw new UnsupportedScmCommand(-1,0,'A_PED_THE_BROWSER_DOES_NOT_HOLD',`ped ${handle}`);
   return ped;
  }
@@ -7859,7 +7865,7 @@ export class ScmMission {
    if(ped!==undefined)this.world.setScriptPedAttachmentMatrix?.(ped,a.matrix,a.velocity);
   }
  }
- step(nowMs:number,timeStepMs:number){
+ step(nowMs:number,timeStepMs:number):void|Promise<void>{
   const previousMs=this.clockMs;this.clockMs=nowMs;if(timeStepMs>0)this.frameMs=timeStepMs;
   this.clearFrameDrawing();
   if(this.stopped)return;
@@ -7870,9 +7876,27 @@ export class ScmMission {
   // CPad::Update for pad 0 before the scripts run: a PRINT of WUZ1_DA or GAR2_10 (iOS) clears DisablePlayerControls,
   // the script's player-safe bit with it; the CPlayerInfo half of MakePlayerSafe is left as it was.
   {const pads=this.runtime.game.pads;if(pads.releaseControls[0]){pads.releaseControls[0]=false;pads.setPlayerSafe(0,false);this.playerControl=true;}}
+  const previousFailures=this.gaveUp.length;
   try{
-   const previousFailures=this.gaveUp.length;
-   this.serviceCutscene();this.processScriptAttractorActions();this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs);
+   this.serviceCutscene();this.processScriptAttractorActions();
+   const pending=this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs,undefined,this.canResumePass);
+   if(pending){
+    const ready=pending.then(()=>{
+     if(this.canResumePass())this.finishStep(nowMs,timeStepMs,previousMs,previousFailures);
+    }).catch(error=>{if(this.canResumePass())this.failStep(error,timeStepMs);});
+    this.world.suspendForStreaming!(ready);
+    return ready;
+   }
+   this.finishStep(nowMs,timeStepMs,previousMs,previousFailures);
+  }catch(error){this.failStep(error,timeStepMs);}
+ }
+ private readonly canResumePass=()=>!this.stopped&&this.world.isCurrentMission?.(this)!==false;
+ private failStep(error:unknown,timeStepMs:number){
+  if(error instanceof UnsupportedScmCommand)this.stopped={command:error.command,offset:error.offset,detail:error.message};
+  else this.stopped={command:'error',offset:-1,detail:String(error)};
+  if(this.fade===this.ownFade)this.ownFade.process(timeStepMs/1000);
+ }
+ private finishStep(nowMs:number,timeStepMs:number,previousMs:number,previousFailures:number){
    this.removeUnclaimedCarRiders();
    this.world.clearScriptPedEvents?.();this.seatedPedEvents.clear();
    if(this.handBackPending||this.gaveUp.length>previousFailures&&this.runtime.headName===undefined)this.handBack(nowMs);
@@ -7888,11 +7912,7 @@ export class ScmMission {
    this.clearLostEntityBlips();
    const game=this.runtime.game;game.onscreenTimer.process(this.globals,timeStepMs,game.widescreenOn,()=>this.world.frontendAudioEvent?.(33));
    // CAudioEngine::Service after the frame: the beat track's status moves on.
-   game.cutsceneTrack.service(timeStepMs);}
-  catch(error){
-   if(error instanceof UnsupportedScmCommand)this.stopped={command:error.command,offset:error.offset,detail:error.message};
-   else this.stopped={command:'error',offset:-1,detail:String(error)};
-  }
+   game.cutsceneTrack.service(timeStepMs);
   if(this.fade===this.ownFade)this.ownFade.process(timeStepMs/1000);
  }
  /** A mission that gives up on a command the port lacks never reaches its own ending, which is what would hand the

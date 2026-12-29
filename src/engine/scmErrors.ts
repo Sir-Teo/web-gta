@@ -7,9 +7,9 @@ export class UnsupportedScmCommand extends Error {
 /** A decoded command whose handler needs a world adapter the host does not supply. */
 export class MissingWorldAdapter extends UnsupportedScmCommand {}
 
-/** The entity will be available later. The thread retries the same command on its next tick. */
+/** An asset promise can resume this command in the same script pass. Gameplay waits retry on the next tick. */
 export class ScmEntityPending extends UnsupportedScmCommand {
-  constructor(what: string) {
+  constructor(what: string,readonly ready?:Promise<unknown>) {
     super(-1, 0, 'AN_ENTITY_THE_BROWSER_IS_STILL_BUILDING', what);
   }
 }

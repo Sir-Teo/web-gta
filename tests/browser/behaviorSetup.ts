@@ -30,7 +30,7 @@ export async function observeStartup(page:Page,id:number,dir:string){
     return {launches,trace:stop(),gaveUp:m.gaveUp,skipped:[...m.skipped.keys()],
      pending:r.active.some((s:any)=>/^INITI/.test(s.thread.name))};
    };
-   m.step(now,delta);
+   return m.step(now,delta);
   };
  });
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});

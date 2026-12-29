@@ -73,6 +73,17 @@ test('observer snapshots decision and threat changes on foot and in a seat betwe
  expect(states.filter(s=>s.actor===rider).map(s=>s.ignoreWeaponRange)).toEqual([true,false]);
 });
 
+test('the observer samples a streaming frame only after its script pass finishes',async()=>{
+ const {m,body,actor}=fixture();
+ m.step=async()=>{await Promise.resolve();body.health=58;};
+ const stop=observeBehavior(m);
+ const pending=m.step(33,33);
+ expect(pending).toBeInstanceOf(Promise);
+ await pending;
+ const trace=stop();
+ expect(trace.frames).toBe(1);
+ expect(trace.events.find(e=>e.kind==='actor'&&e.state.actor===actor)).toMatchObject({state:{health:58}});
+});
 test('observer records same-frame commands and releases its hooks, even at capacity',()=>{
  const {m,w,actor,tick}=fixture(),give=w.givePedScriptedTask;
  m.step=tick;

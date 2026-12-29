@@ -140,9 +140,13 @@ export function observeBehavior(m:ScmMission,limit=40000){
   }
   for(const actor of last.keys())if(!current.has(actor)){emit({ms,kind:'removed',actor});last.delete(actor);}
  }
- m.step=function(now,delta){
-  step.call(this,now,delta);
+ function sampleFrame(){
   try{sample();}catch(error){issue({ms:time(),reason:'observer error',detail:String(error)});}
+ }
+ m.step=function(now,delta){
+  const pending=step.call(this,now,delta);
+  if(pending)return pending.then(sampleFrame);
+  sampleFrame();
  };
  return ()=>{
   m.step=step;world.warpPedIntoCarAsPassenger=warp;world.givePedScriptedTask=give;world.givePedSequence=sequence;

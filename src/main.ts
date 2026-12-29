@@ -7800,7 +7800,19 @@ async function boot() {
         pedestrians?.updateOfficeWorkers(office?rooms:undefined,area,populate,clock.hours,render.camera.position);
       }
       resumeModelLoad=false;
-      mission.step(gameTimeExact,scriptStepMs);
+      const owner=mission,pending=owner.step(gameTimeExact,scriptStepMs);
+      // Startup binding and campaign restore must run after the entire
+      // scheduler pass, including any resumed asset commands.
+      if(pending){
+       void pending.then(()=>{
+        if(alive&&mission===owner)guard('mission.resume',()=>finishMissionFrame(set,turretTap));
+       });
+      }else finishMissionFrame(set,turretTap);
+    }else finishMissionFrame();
+  }
+  function finishMissionFrame(set?:readonly number[],turretTap?:{reads:number;revision:number}){
+    if(mission&&set){
+      const clock=mission.runtime.game.clock;
       streamMissionCollision(mission);
       playerTasks.releaseFinishedAnimation(render.nativeCharacter);
       const watchOpening=!startupStatsBound||openingHoldAt!==undefined||checkpoint&&!introSkipped;
@@ -7980,6 +7992,19 @@ async function boot() {
     const gunTap=turretTap&&mission?.runtime.game.help.revision===turretTap.revision&&
      mission.runtime.game.pads.reads(0,BUTTON.triangle)===turretTap.reads&&mission.runtime.hasNamedThread('HEIST5');
     input.finishScriptFrame(gunTap?'KeyF':unread);
+    // CTheScripts::Process reads the previous shot before CPed clears its flag.
+    weapons.firingWeapon=false;
+    guard('pedestrians.landing',()=>pedestrians?.resolveLandingImpacts());
+    if(aircraftBailout.active){
+      const released=aircraftBailout.step(playerRide(),gameTimeExact,playerOutOfAction());
+      if(released&&playerPassenger?.car===released)releasePassenger();
+    }
+    // A script can request a transfer partway through a catch-up frame.
+    if(savedTransfer||scriptAreaHold||streamingPaused()||interiorTransfer){
+      if(savedTransfer||scriptAreaHold||interiorTransfer){worldSounds.clear();sim.clearPlayerImpacts();}
+      clock.reset();
+    }
+    else stepWorldFrame();
   }
   function animate(now: number) {
     if (!alive) return;
@@ -9215,19 +9240,6 @@ async function boot() {
           const c=render.camera.position;
           mission?.runtime.game.audioZones.update(false,[c.x,-c.z,c.y],gameFrameCounter);
           stepMissionFrame();
-          // CTheScripts::Process reads the previous shot before CPed clears its flag.
-          weapons.firingWeapon=false;
-          guard('pedestrians.landing',()=>pedestrians?.resolveLandingImpacts());
-          if(aircraftBailout.active){
-            const released=aircraftBailout.step(playerRide(),gameTimeExact,playerOutOfAction());
-            if(released&&playerPassenger?.car===released)releasePassenger();
-          }
-          // A script can request a transfer partway through a catch-up frame.
-          if(savedTransfer||scriptAreaHold||streamingPaused()||interiorTransfer){
-            if(savedTransfer||scriptAreaHold||interiorTransfer){worldSounds.clear();sim.clearPlayerImpacts();}
-            clock.reset();
-          }
-          else stepWorldFrame();
         }
       });
       frameProfile.steps+=performance.now()-tSteps-(frameProfile.population-populationBefore);
@@ -14119,7 +14131,7 @@ async function boot() {
                  // native coordinates and degrees clockwise from north; the browser holds renderer coordinates
                  // and the same yaw the player controller uses, which is those degrees in radians plus π.
                  // CVehicleRecording: carrec.img's files streamed on request, and a script car as a playback moves it.
-                 carRecordingAssets:carRecordings,suspendForStreaming,
+                 carRecordingAssets:carRecordings,suspendForStreaming,isCurrentMission:owner=>alive&&mission===owner,
                  carRecordingVehicle:car=>car instanceof WorldTrain?car.recordingVehicle:
                   car&&typeof car==='object'&&'recordingSlot' in car?recordingVehicle(car as RecordedVehicle,undefined,checkPlaybackCollision):undefined,
                  followRecordedCarPath:(car,drive)=>{if(isScriptDrivable(car))scriptCars.followRecordedPath(car,drive);},
