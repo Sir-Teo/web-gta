@@ -7597,6 +7597,8 @@ async function boot() {
     const approaching=carEntry.active?carEntry.car:bikeApproach?.bike??(bikeMount.active?bikeMount.bike:fleet?.entryPlane??fleet?.entryTrain);
     // CELLFON owns Enter while CJ is talking, even when he walks next to a car.
     const onCall=!!phones.get('player')?.onCall;
+    hud.allowHelpTap=!paused&&!out&&!held&&!inSchoolMenu&&!menuActions.length&&!game?.menus.numInUse&&
+     !game?.miniGameInProgress&&!onCall&&!phones.get('player')?.active&&!asked.includes('PED_ANSWER_PHONE');
     if(onCall||inVehicle||approaching||sim.jetPack||scene||out||sim.player.swimming||sim.climbing||craneOwnsEnter()){
      touchCarry=undefined;touchEntry=undefined;nextEntrySearchMs=0;
     }else if(gameTimeMs>=nextEntrySearchMs||touchEntry?.vehicle.disposed){
@@ -9825,6 +9827,8 @@ async function boot() {
        shownScript.blackjackResult=blackjackResult;
        if(!game.help.statId){
         const [key,number]=(blackjackResult?'BJ_H4':help).split('#');
+        // CWidgetHelpText::AddMessageToQueue gives Android's 0A6D help nine seconds.
+        const duration=game.help.permanent?Infinity:game.help.quick?3000:touch&&key==='HM9_49'?9000:5000;
         hud.help(key?()=>{
          if(controlNaming()==='touch'&&game.miniGameInProgress){
           const table=touchCasinoActions(game.miniGameOwner as ScmThread|undefined);
@@ -9832,7 +9836,7 @@ async function boot() {
           if(prompt)return prompt;
          }
          return gxtHudText(number!==undefined?insertNumbers(gxtText(key,key),Number(number)):gxtText(key,key));
-        }:'',game.help.permanent?1e9:game.help.quick?3000:5000,
+        }:'',duration,
          key==='CLOTHC'||key==='WARDH4'||key==='REMOH2'?'fitting-room':undefined);
        }
        shownScript.help=help;shownScript.helpRevision=revision;

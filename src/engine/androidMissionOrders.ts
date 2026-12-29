@@ -506,6 +506,12 @@ export function androidMissionOrders(id:number,block:Uint8Array,touch=false):Mis
     i.parameters=[{type:3,value:32},{type:5,value:1800}];
    });
    break;
+  case 101: // HEIST9 +11068 uses 0A6D HM9_49 0. Help leaves the dialogue channel free.
+   rules.set(11126,(_,i)=>{
+    if(i.name!=='PRINT_NOW')return;
+    i.name='PRINT_HELP';i.opcode=scmOpcode(i.name);i.parameters.length=1;
+   });
+   break;
   case 103: // MANSIO2 +9163 places the piloted Hydra three metres south on the carrier lift.
    literal('CREATE_CAR',[9130],2,Math.fround(515.36));break;
   case 104: // MANSIO3 tests the scene flag for zero on Android, then sets it to one.

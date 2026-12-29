@@ -185,6 +185,19 @@ export class Hud {
       if (e.shiftKey && at <= 0) { e.preventDefault(); controls[controls.length - 1].focus(); } else if (!e.shiftKey && (at < 0 || at === controls.length - 1)) { e.preventDefault(); controls[0].focus(); }
     });
     this.prompt = this.element.querySelector('.prompt')!;
+    // Android's help widget consumes the touch before a camera drag begins
+    // (CWidgetHelpText::ProcessTopStyle, 0x3644b0). Keep buttons above it.
+    const help = this.element.querySelector<HTMLElement>('.help-box')!;
+    this.element.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'touch' || !this.allowHelpTap || help.hidden || !Number.isFinite(this.helpUntil)) return;
+      if (!(e.target instanceof Element) || !e.target.matches('.touch-look,.touch-stick-zone')) return;
+      const b = help.getBoundingClientRect();
+      if (e.clientX < b.left || e.clientX >= b.right || e.clientY < b.top || e.clientY >= b.bottom) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.helpUntil = 0;
+      help.hidden = true;
+    }, true);
     this.clock = this.element.querySelector('.game-time')!;
     this.money = this.element.querySelector('.cash')!;
     // Each button opens and closes its panel. On a touch screen one is open at a time, as the port's menu shows one page
@@ -360,6 +373,7 @@ export class Hud {
     box.hidden = !text;
     if (text) this.decorateHelp?.(box, text);
   }
+  allowHelpTap = false;
   private helpUntil = 0;
   /** The texts on screen that can ask for a control: the help box's and the prompt line's. */
   shownPrompts(): string[] {
