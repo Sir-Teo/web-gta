@@ -1,6 +1,6 @@
 import type {ObjectClearance} from './nativeObjectIntersection';
 import {scriptPlateText} from '../vehicle/nativeCarPlates';
-import {VehicleScanIndex} from './VehicleScanIndex';
+import {VehicleScanIndex,vehicleSectorCenter} from './VehicleScanIndex';
 import {trainScanContains,trainScanWindow,type TrainScanWindow} from './nativeTrainScan';
 import {VehicleMembers,VehiclePool} from './VehiclePool';
 import {NativeVehicleSlots,VEHICLE_SLOT_CAPACITY} from './nativeVehicleSlots';
@@ -795,7 +795,11 @@ export class WorldFleet {
    // FindObjectsKindaColliding scans world entities. A vehicle waiting for its terrain still occupies the spot.
    const b=vehicle.assets.collision?.bounds;
    if(!b||vehicle.disposed)continue;
-   if(hit(vehicle.car.body.translation(),b.radius,b.min[2],b.max[2]))return true;
+   // FindObjectsKindaColliding uses GetBoundCentre for XY (Android 0x4cf1cc).
+   // CheckForBlockage still measures the box heights from the body origin.
+   const body=vehicle.car.body,p=body.translation();
+   const center=b.center?.some(Boolean)?vehicleSectorCenter(p,body.rotation(),b.center):undefined;
+   if(hit(center?{x:center.x,y:p.y,z:-center.y}:p,b.radius,b.min[2],b.max[2]))return true;
   }
   const player=this.sim.player.position;
   if(hit({x:player.x,y:player.y+1,z:player.z},1,-1,1))return true;
