@@ -117,7 +117,10 @@ for(const [id,name,objective] of [
      if(h.turn++%2)move(2038,-1144,23.45);
      else move(1970,-1144,24.82);
     }
-    else if(h.second)move(h.turn++%2?1982:2042,-1582,12.52);
+    else if(h.second){
+     if(h.turn++%2)move(1982,-1582,12.62);
+     else move(2042,-1582,11.48);
+    }
     else move(h.turn++%2?2002:2064,-1614,12.42);
     h.since=now;
    }else if(!target&&foes.length&&now-h.since>2000){move(p.x+4,p.y+1,p.z-1);h.since=now;}
@@ -131,7 +134,7 @@ for(const [id,name,objective] of [
     }
     else if(id===107&&h.second){
      const x=Math.max(1815,Math.min(2122,a.x-6)),y=Math.max(-1599,Math.min(-1453,-a.z-2));
-     if(h.turn++%2)move(1982,-1582,12.52);
+     if(h.turn++%2)move(1982,-1582,12.62);
      else move(x,y,a.y);
     }
     else if(id===104)move(h.turn++%2?2509:2482,-1673,12.4);
@@ -152,7 +155,7 @@ for(const [id,name,objective] of [
   if(ready&&id===107&&phase===1&&!step&&!h.second){
    // Restock CJ's body armour between fights. Sweet keeps his remaining health.
    w.addArmourToPed(1,100);
-   move(1982,-1582,12.52,90);h.second=now;pic='first-capture';
+   move(1982,-1582,12.62,90);h.second=now;pic='first-capture';
   }
   if(ready&&id===107&&phase===2&&i(54)===1&&!h.home){
    h.sweet=m.peds.healthOf(r.globals.getInt32(131*4,true));move(2507.184,-1672.906,12.382);h.home=now;pic='second-capture';
