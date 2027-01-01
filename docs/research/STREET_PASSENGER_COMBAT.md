@@ -92,6 +92,92 @@ Other browser checks cover [mixed groups](../../tests/browser/mixed-group-slots.
 Exit animation timing and the later behavior of a ped denied a seat still
 need comparison on a running Android device.
 
+## Choosing a passenger door
+
+PC `TaskCarAccessories.cpp` 183–216 and 350–405 ask for a free seat at
+a clear door. When possible the passenger picks a door that no one
+is entering through. If all suitable doors are busy, the passenger
+approaches one and waits. `TaskCarUtils.cpp` 2433–2550 compares
+horizontal distances and uses the same clearance test as an exit.
+
+The [automatic seat selector](../../src/simulation/CarEntry.ts)
+uses the [seat ray, door sphere and vertical checks](../../src/simulation/nativeCarExit.ts).
+A second car can obstruct the doorway. Occupants keep their seats.
+The [browser test](../../tests/browser/script-enter-car.spec.ts)
+uses a four-door car and checks the busy front door with and without
+a rear seat available. It then places a vehicle collider at the door
+and checks that only rear seats remain eligible. Named seat requests
+keep their own approach and timeout behavior.
+
+## Passenger windows under group orders
+
+The group allocator used the attacker’s bearing to assign each shooter
+a window. A front passenger and a recruit in the left rear seat could
+both get the right-hand animation. The [seat lookup](../../src/simulation/passengerDriveBy.ts)
+uses the same rule as the player passenger at 0x61EF64. Script seats
+0 and 2 use the right window and seat 1 uses the left. Street passenger
+indices start at 1 and need conversion first. The target still selects
+the aim direction. Explicit script drive-by orders retain their own
+handedness.
+
+The [mixed crew test](../../tests/browser/group-drive-by.spec.ts)
+moves one attacker from right to left. It checks the weapon models,
+the animations on both gun hands and the position of each spine in
+vehicle space. The script passenger rides in the front of the
+Greenwood and the rear of the Admiral.
+
+| Passenger | Attacker on the right | Attacker on the left |
+| --- | --- | --- |
+| Script right | `gang_drivebyrhs` | `gang_drivebytop_rhs` |
+| Recruited rear left | `gang_drivebytop_lhs` | `gang_drivebylhs` |
+
+The [threat scanner checks](../../tests/browser/rider-threat-drive-by.spec.ts)
+also inspect seat choice when a rider spots an enemy or a driver alerts
+the group. In the earlier build, switching aim to the left moved the
+rear-left shooter's spine 9.8 cm to the right of the Greenwood centre
+and 7.6 cm to the right of the Admiral centre. He appeared through
+the roof in both cars. In Chromium and WebKit the left shooter's
+spine stayed 46.4 cm left of the Greenwood centre and 48.6 cm left
+of the Admiral centre in that pose. Both torsos stayed on their own
+side through both poses. Other vehicles still need comparison.
+
+## CJ as the passenger target
+
+The attack crew used to lose CJ as soon as he boarded a car as a
+passenger. Boarding disabled his on-foot collider, and the attacker's
+line-of-sight check only received the vehicle if CJ was driving.
+In a staged check the passenger stayed in seat 0 for 3.2 seconds.
+The shooter fired zero rounds.
+
+The [host](../../src/main.ts) now gives [gang attackers](../../src/simulation/GangDriveBy.ts)
+the vehicle CJ is riding in, including the passenger seat. The attack
+uses the rendered spine as the aim point and the occupied vehicle's
+velocity for dispersion. A clear line to an exposed passenger can end
+without hitting a vehicle collider. The ordinary shot still tests
+obstructions, tyres, skinned riders and vehicle occupants in order.
+
+The [browser checks](../../tests/browser/gang-wave-drive.spec.ts)
+stage a stationary target with a driver and CJ in seat 0. Midpoint
+random draws remove dispersion. Three Micro SMG rounds directed at
+the spine cost the model 492 sedan 60 health and left CJ unharmed.
+On the model 461 motorcycle three rounds left the vehicle unharmed
+and cost CJ 19.8 health. Clearing the passenger's can-be-shot flag
+during that burst prevented further wounds on the next two shots.
+Both checks passed in Chromium and WebKit. Moving passengers, boat
+and aircraft body hits, and matched PC timings need separate checks.
+
+### Terrain under frozen vehicles
+
+Both browsers reported that the new terrain could not support the
+frozen motorcycle. The [terrain test](../../tests/browser/script-teleport-terrain.spec.ts)
+isolates this by boarding each vehicle at a scripted height above
+the street. Previously each caused two terrain overrides. Automatic
+exterior changes now check hull clearance while the script holds
+the vehicle. The [clearance test](../../tests/bike-terrain-support.test.ts)
+also covers a beam intersecting the bike. In both browsers the frozen
+body stayed at its original height with zero overrides, then landed
+on the installed street after release.
+
 ## Weapon slots and magazines
 
 Before this fix, a street recruit given a Tec-9 and two rounds fired eleven

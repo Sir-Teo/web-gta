@@ -2,9 +2,16 @@
 import { replayFromGrove } from './ryder-replay.mjs';
 
 await replayFromGrove(
-  { passes: 9, last: 'SWEET_6', mission: 'GUNS1', bindings: { vehicle: 102, passenger: 98, log: 'home' } },
+  {
+    passes: 9,
+    last: 'SWEET_6',
+    alternatives: [{ passes: 16, last: 'CRASH_3' }],
+    mission: 'GUNS1',
+    bindings: { vehicle: 102, passenger: 98, log: 'home' },
+  },
   async ({
     page,
+    saveRyderProgress,
     input,
     before,
     walk,
@@ -176,7 +183,7 @@ await replayFromGrove(
     const bay = [2741.24, -2011.27];
     // Start the Boxville's turn east of the bay. Steering from the marker
     // itself carries the truck past the opening to the closed garages.
-    const entrance = [[2747, -1996], [2741, -2002], bay];
+    const entrance = [[2747, -1996], [bay[0], -2002], [bay[0], -2005], bay];
     const route = [
       [2838, -1179],
       [2845, -1195],
@@ -255,13 +262,67 @@ await replayFromGrove(
       );
       final = [[2741, -1995], bay];
     }
-    await drive('to-bay', final, (s) => dist(s, bay) < 8 && !s.control, false, true);
-    await until(
+    const parked = (s) => dist(s, bay) < 8 && !s.control;
+    // A short reverse at the jamb leaves the Boxville too close to turn.
+    // Back straight across the street and brake before steering forward.
+    const blocked = (s) => s.control && s.car?.speed < 0.55 &&
+      s.ride === s.target?.id && s.passenger === s.ride &&
+      Math.abs(s.p.x - bay[0]) < 4 && s.p.y < -2000 && s.p.y > -2005;
+    for (let attempt = 0; ; attempt++) {
+      const stop = await drive('to-bay', final, (s) => parked(s) || blocked(s), false, true);
+      if (parked(stop)) break;
+      if (attempt === 2) throw Error('Boxville blocked at the lockup');
+      await until(
+        'align-bay',
+        (s) => s.p.y > -1993 && s.car?.speed < 1,
+        async (s) => {
+          if (!s.control || !s.car || s.loading || s.fade || s.scene) return input.drive([], false);
+          if (s.ride !== stop.ride || s.passenger !== s.ride) throw Error('Lost the crew at the lockup');
+          await input.drive([s.p.y > -1993 ? 'Space' : 'KeyS'], true);
+        },
+        9000,
+      );
+      final = [[bay[0], -2004], bay];
+    }
+    const result = await until(
       'home-invasion-pass',
       (s) => s.passes === before.passes + 1 && !s.mission && s.control && !s.fade && s.ground,
       undefined,
       150000,
     );
+    const checkPass = async (s) => {
+      const stage = await page.evaluate(() =>
+        window.__game.missionForProfiling().runtime.globals.getInt32(453 * 4, true),
+      );
+      if (s.last !== 'RYDER_1' || s.passes !== before.passes + 1 ||
+          s.respect !== before.respect + 3 || stage !== 1 || s.wanted !== 0)
+        throw Error('Unexpected Home Invasion result ' + JSON.stringify({ stage, ...s }));
+    };
+    await checkPass(result);
     await shot('complete');
+    if (!process.argv.includes('--save')) return;
+
+    // Follow the street from the lockup back to Grove. Use a second slot so
+    // the original handoff remains available after the menu reload.
+    const home = [
+      [2741, -1994],
+      [2768, -1994],
+      [2769, -1940],
+      [2769, -1891],
+      [2711, -1889],
+      [2679, -1876],
+      [2655, -1850],
+      [2644, -1816],
+      [2643, -1732],
+      [2510, -1732],
+      [2414, -1732],
+      [2343, -1732],
+      [2343, -1659],
+      [2468, -1659],
+      [2484, -1667],
+      [2495, -1675],
+    ];
+    for (const pt of home) await walk('grove-' + pt.join('_'), pt, 1.5, true);
+    await saveRyderProgress('after-home-invasion.json', result, checkPass);
   },
 );

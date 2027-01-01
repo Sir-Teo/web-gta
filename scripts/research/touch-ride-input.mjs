@@ -1,7 +1,7 @@
 // Drive through Chrome's touch input pipeline. Only house() stages the
 // journey to the first contact. The full replay uses the street route.
 import { appendFileSync, writeFileSync } from 'node:fs';
-export async function touchRideInput(page, dir) {
+export async function touchRideInput(page, dir, { motorcycle = false } = {}) {
   const session = await page.context().newCDPSession(page);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const tap = (name) => button(name).tap({ timeout: 8000 });
@@ -10,6 +10,7 @@ export async function touchRideInput(page, dir) {
     ControlLeft: 'Bunny hop',
     KeyS: 'Brake',
     Space: 'H-brake',
+    KeyH: 'Horn',
     ArrowLeft: 'Steer left',
     ArrowRight: 'Steer right',
   };
@@ -23,7 +24,10 @@ export async function touchRideInput(page, dir) {
     // The tutorial asks the player to tap Gas repeatedly to pedal faster.
     const pedal = mounted && keys.includes('ShiftLeft') && names.includes('KeyW');
     if (active === next && !pedal) return;
-    if (active) await touch('touchEnd', []);
+    // CDP lifts every finger when the set of buttons changes. Completing
+    // Gas as a tap on each correction would trigger the 330 ms wheelie
+    // gesture. Cancel that chord when riding with neutral weight.
+    if (active) await touch(motorcycle && mounted ? 'touchCancel' : 'touchEnd', []);
     active = '';
     if (!next) return;
     if (!mounted) {
@@ -77,14 +81,68 @@ export async function touchRideInput(page, dir) {
     ]);
   }
   // Drag across the world in the empty area above the movement and fire controls.
-  async function look(dx, dy = 0) {
+  async function look(dx, dy = 0, quick = false) {
     const { width, height } = page.viewportSize();
     const point = (t) => [{ x: width * 0.66 + dx * t, y: height * 0.36 + dy * t, id: 7 }];
     await touch('touchStart', point(0));
     try {
-      for (let i = 1; i <= 6; i++) {
-        await touch('touchMove', point(i / 6));
-        await page.waitForTimeout(24);
+      // Short corrections while tracking a moving opponent use a faster swipe.
+      const steps = quick ? 3 : 6;
+      for (let i = 1; i <= steps; i++) {
+        await touch('touchMove', point(i / steps));
+        await page.waitForTimeout(quick ? 10 : 24);
+      }
+    } finally {
+      await touch('touchEnd', []);
+    }
+  }
+  // The free-aim sight is 53% across and 40% down. In first person
+  // both the mounted rifle and the handheld camera use the centre
+  // of the lens and scale both axes by FOV / 80.
+  async function aimDelta(target, tolerance) {
+    const [dx, dy, scale] = await page.evaluate(([x, y, z]) => {
+      const render = window.__game.render(),
+        cam = render.camera,
+        p = cam.position.clone().set(x, z, -y).applyMatrix4(cam.matrixWorldInverse),
+        v = render.firstPerson ? 0 : Math.tan((cam.fov * Math.PI) / 360);
+      return [
+        Math.atan2(p.x, -p.z) - Math.atan(0.06 * v * cam.aspect),
+        Math.atan(0.2 * v) - Math.atan2(p.y, Math.hypot(p.z, p.x)),
+        render.firstPerson ? render.zoom.fov / 80 : 0,
+      ];
+    }, target);
+
+    if (Math.abs(dx) < tolerance && Math.abs(dy) < tolerance) return;
+    const yaw = scale ? 0.012 * scale : 0.0048;
+    const pitch = scale ? 0.0096 * scale : 0.0032;
+    return { x: dx / yaw, y: dy / pitch };
+  }
+  async function aimAt(target, tolerance, quick = false) {
+    const delta = await aimDelta(target, tolerance);
+    if (!delta) return true;
+    await look(Math.max(-240, Math.min(172, delta.x)), Math.max(-95, Math.min(110, delta.y)), quick);
+    return false;
+  }
+  // Fire accepts swipes on both the foot and scope pads. Track with the
+  // same thumb until it disappears or we need to lift at the screen edge.
+  async function trackFire(target, duration) {
+    const box = await button('Fire').boundingBox();
+    if (!box) throw Error('Missing Fire control');
+    const { width, height } = page.viewportSize();
+    const finger = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 4 };
+    await touch('touchStart', [finger]);
+    try {
+      const end = Date.now() + duration;
+      while (Date.now() < end) {
+        await page.waitForTimeout(76);
+        const point = await target();
+        if (!point) break;
+        const delta = await aimDelta(point, 0.012);
+        if (!delta) continue;
+        finger.x += delta.x;
+        finger.y += delta.y;
+        if (finger.x < 8 || finger.y < 8 || finger.x > width - 8 || finger.y > height - 8) break;
+        await touch('touchMove', [finger]);
       }
     } finally {
       await touch('touchEnd', []);
@@ -152,5 +210,5 @@ export async function touchRideInput(page, dir) {
       await shot(name);
     }
   }
-  return { drive, stick, house, tap, hold, look, capture, sampleTutorial };
+  return { drive, stick, aimAt, trackFire, house, tap, hold, look, capture, sampleTutorial };
 }

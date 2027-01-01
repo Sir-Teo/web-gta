@@ -57,3 +57,100 @@ Run the ride against a development server on port 5391. The controller tests run
 node scripts/research/keyboard-ride.mjs 5391 passenger-pin --touch --full --compact --regroup --health --incidents --pass-traffic --ryder
 npx playwright test tests/browser/{bike-escort,bicycle-escort-turn,driveby-foot-source,fixed-clock,get-up-under-car,native-player-idles}.spec.ts --workers=1 --retries=0
 ```
+
+## Seated gunners during the tanker pursuit
+
+The local PC matching source in Task/TaskAttack.cpp separates three steps.
+
+- LookForTarget at 6067–6226 uses the entity matrix and the script offset for
+  range, sector and building visibility. The first left or right window of
+  a START_FROM order can face away from the target. The rear clip uses an
+  inclusive OR at 6214, so any wrapped angle passes that particular test.
+- ManageAnim and ProcessPed at 5931–6001 and 6290–6344 let the initial pose
+  reach 0.2667 seconds. The fire marker is at 0.3 and the loop ends at
+  0.4333. Switching windows returns to aim with a 100 ms timer and a new
+  clip blending at four per second. Resuming the clip also requires more
+  than 90 percent blend. The old burst cannot fire through the new window.
+  The last round of a burst finishes its loop before the next attack delay.
+  An empty magazine replaces that delay with the two-second reload hold.
+- FireGun and AimGun at 6345–6514 use the transformed script offset when
+  supplied. For a plain ped target, AimGun follows SPINE1. The
+  [car passenger](../../../src/simulation/scriptDriveBy.ts) now uses the
+  [same incremental torso rotation](../../../src/simulation/passengerDriveBy.ts)
+  as the player, leaving recoil in the sampled arm. The muzzle clearance
+  calculation still projects toward the entity matrix.
+
+The [scripted tests](../../../tests/script-driveby-native-collision.test.ts)
+follow a moving target between bursts, test explicit offsets and measure the
+window change at 30, 50 and 60 Hz. The [gang tests](../../../tests/npc-seated-shot.test.ts)
+check both attack frequencies with a four-round clip. At 60 Hz a reload
+separates firing markers by 130 steps. The [live attack](../../../tests/browser/driveby-attack.spec.ts)
+checks a sitting passenger on approach, the drawn gun and torso at the
+first shot, the target taking damage and both occupant views.
+
+The browser uses a continuous timer for marker spacing. Exact native frame
+rounding still needs a frame-by-frame comparison.
+
+## Passenger windows and returning to the seat
+
+In the supplied PC TaskAttack.cpp at 5895–5917 the first three car
+passengers use the right front, left rear and right rear doors in order.
+The seat picks the animation bank. The target picks the firing direction.
+Vehicle.cpp at 5428–5440 marks the door atomics. RemoveWindowAlphaCB
+(PC 0x4C83B0) skips materials whose original alpha is below 255.
+The [car installer](../../../src/simulation/installNativeCar.ts) swaps only
+the affected draw slots, including damaged door geometry. The
+[car test](../../../tests/browser/script-drive-by.spec.ts) checks the
+other three doors and the remaining opaque parts. The window stays open
+when the shooter sits down.
+
+The [traffic test](../../../tests/browser/traffic-windows.spec.ts) follows a
+driver and front passenger in a Landstalker. TaskCar.cpp at 3533–3554 and
+3657–3677 sets the flag on each occupied door in dry weather. An eligible
+rider closes all four in rain. The two empty rear seats stay closed when
+the rain stops. This excludes police, mission characters and cars driven
+by CJ. Arm and head movement to the radio beat remain separate work.
+
+When the target dies or leaves the abort radius, ProcessPed and ManageAnim
+at 5947–5953 and 6040–6051 wait for the animation to end. The callback at
+6536–6543 clears the association. The [shared return](../../../src/simulation/passengerDriveBy.ts)
+runs the rest of the active clip and blends back to the seat at four per
+second. The [wave test](../../../tests/browser/gang-wave-drive.spec.ts)
+checks that a gunner who comes back into range during this transition
+keeps the same shot count and ammo.
+
+For a motorcycle, AimGun at 6446–6507 takes the horizontal position of the
+rider and the height of the right upper arm. It adjusts pitch for bike lean
+and the grade of the road. A quad uses its own animation block and keeps
+zero pitch. The [rear-seat test](../../../tests/browser/script-bike-rider.spec.ts)
+samples the animated pitch and the return to bikes_passenger. The unit
+tests separate lean from the target height. Exact pose matching in
+banked turns still needs a synchronized capture.
+
+## Shotgun fire from a vehicle
+
+The supplied PC TaskAttack.cpp at 6345–6439 calls CWeapon::Fire with the
+adjusted start point. Weapon.cpp at 0x742495 sends shotguns through
+FireInstantHit. The supplied iOS build calls SetUpPelletCol at
+0x100495b48, counts contacts at 0x100495c08–34 and sends the negative
+total on the final contact at 0x100495c74. The ped branch at
+0x100499ab8–cc multiplies by that count. The vehicle branch at
+0x100499c58–ca0 reads base weapon damage on each contact.
+
+Catalina receives weapon 25 at PC MAIN 1280069. Passenger shots previously
+applied one bullet even for this shotgun. The [shared NPC
+trace](../../../src/weapons/npcBullet.ts) now checks the same first victim
+on foot and in a vehicle. A direct hit on an exposed rider counts only
+contacts on that rider. A tyre or a transfer to the head of an enclosed
+occupant keeps its single response. Only one shell leaves the magazine.
+
+Each [vehicle contact](../../../src/weapons/shotgunObject.ts) uses the
+nearest shape of that vehicle's collision model. Helper colliders for the
+suspension are excluded. The browser applies damage and impulse separately
+at each point. A player only gains practice while the target qualifies.
+The [multipart test](../../../tests/multipart-shotgun.test.ts) hits one
+sphere and the adjacent box 14 times, with only three qualifying contacts.
+The [passenger test](../../../tests/browser/script-drive-by.spec.ts)
+observes the individual weapon-25 hits without changing the shot pattern.
+Ped spread outside the vehicle model still uses rays from the muzzle.
+Exact animated body contacts and first-person camera exceptions remain open.

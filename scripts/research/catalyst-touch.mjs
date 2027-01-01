@@ -1,10 +1,11 @@
-// Replay a ten-pass afternoon save through the ten catches. The optional getaway expects a bridge exit.
+// Replay either Home Invasion save through the ten catches. The optional getaway expects a bridge exit.
 import { replayFromGrove } from './ryder-replay.mjs';
 
 await replayFromGrove(
   {
     passes: 10,
     last: 'RYDER_1',
+    alternatives: [{ passes: 17, last: 'RYDER_1' }],
     mission: 'RYDER3',
     bindings: { vehicle: 108, passenger: 132, globalPassenger: true, log: 'rail' },
   },
@@ -12,6 +13,7 @@ await replayFromGrove(
     page,
     input,
     before,
+    saveRyderProgress,
     read,
     walk,
     walkStep,
@@ -51,10 +53,27 @@ await replayFromGrove(
     await until('tracks', (s) => !s.ride && settled(0)(s), undefined, 22000);
     const checkWeapon = () => page.evaluate(() => window.__game.weapons().inventory.selected);
     if (await page.evaluate(() => window.__game.weapons().aiming)) await input.tap('Aim');
-    for (let i = 0; i < 4 && (await checkWeapon()) !== 28; i++) {
-      await page.locator('.weapon-slot').tap({ timeout: 2500 });
-      await wait(520);
-    }
+    // The docks route carries a rifle instead of the earlier save's SMG.
+    // Use the HUD to cycle only as far as a loaded weapon in this save.
+    const preferred = await page.evaluate(() => {
+      const inventory = window.__game.weapons().inventory;
+      return [28, 31, 22].find((id) => {
+        const ammo = inventory.ammo.get(id);
+        return inventory.owned.has(id) && ammo && ammo.clip + ammo.reserve > 0;
+      });
+    });
+    if (!preferred) throw Error('No loaded weapon at the train');
+    // A tap during the exit can leave the selection unchanged. Observe
+    // the active weapon on each frame and stop cycling as soon as it equips.
+    let nextTap = 0;
+    await until('select-weapon', (s) => s.control && !s.ride && s.weapon === preferred, async (s) => {
+      if (s.control && !s.fade && !s.ride && s.labels.includes('Aim') && s.ms >= nextTap) {
+        console.log('cycle', s.ms, s.weapon, preferred);
+        await page.locator('.weapon-slot').tap({ timeout: 2500 });
+        nextTap = s.ms + 520;
+      }
+    }, 10000);
+    if ((await checkWeapon()) !== preferred) throw Error('Could not select weapon ' + preferred);
     console.log('selected', await checkWeapon());
     const team = async () =>
       page.evaluate(() => {
@@ -236,8 +255,8 @@ await replayFromGrove(
       await shot('ten-catches');
     }
 
-    // The train keeps moving during the throws. Only try the measured bridge exit
-    // when the last catch happens on this stretch of track.
+    // The train keeps moving during the throws. Start on the part of the
+    // rail bridge reached at the actual handoff.
     if (process.argv.includes('--through-getaway')) {
       const get = await until(
         'getaway',
@@ -252,6 +271,15 @@ await replayFromGrove(
         65000,
       );
       const along = [
+        // Between the two rails in tracks.dat and tracks4.dat. A quick
+        // tenth catch can return the Picador north of the first curve.
+        [2286, -1412],
+        [2284, -1444],
+        [2281, -1459],
+        [2276, -1479],
+        [2269, -1506],
+        [2258, -1531],
+        [2246, -1560],
         [2233, -1589],
         [2221, -1618],
         [2211, -1647],
@@ -264,9 +292,15 @@ await replayFromGrove(
         [2082, -1794],
         [2082, -1829],
       ];
-      if (get.p.y > -1559 || get.p.y < -1710)
+      // Past the crossing, a concrete wall blocks a direct turn west.
+      // Reverse up the rails to leave enough room for the Picador to turn.
+      const past = get.p.y < -1726;
+      if (get.p.y > -1384 || get.p.y < -1755 || (past && Math.abs(get.p.x - 2200) > 8))
         throw Error('Unmeasured train exit at ' + JSON.stringify(get.p));
-      const startAt = along.findIndex(([, y]) => y < get.p.y - 5);
+      if (past)
+        await drive('back-to-crossing', [[2200, -1721]], (s) => s.p.y > -1726, true, true, get.ride);
+      const startAt = past ? along.findIndex(([x]) => x === 2186)
+        : along.findIndex(([, y]) => y < get.p.y - 5);
       const start = await read('spray-start');
       await drive(
         'repair',
@@ -312,19 +346,27 @@ await replayFromGrove(
       );
       await until(
         'catalyst-pass',
-        (s) => !s.mission && s.passes === 11 && s.control && !s.fade,
+        (s) => !s.mission && s.passes === before.passes + 1 && s.control && !s.fade,
         undefined,
         130000,
       );
       const passed = await read('complete');
-      if (
-        passed.last !== 'RYDER_3' ||
-        passed.respect !== before.respect + 7 ||
-        passed.wanted ||
-        passed.recoveries !== before.recoveries
-      )
-        throw Error('Unexpected Catalyst result');
+      async function checkPass(s) {
+        const stage = await page.evaluate(() =>
+          window.__game.missionForProfiling().runtime.globals.getInt32(453 * 4, true),
+        );
+        if (s.last !== 'RYDER_3' || s.passes !== before.passes + 1 ||
+            s.respect !== before.respect + 7 || stage !== 2 || s.wanted || s.money !== repaired.money)
+          throw Error('Unexpected Catalyst result ' + JSON.stringify({ stage, ...s }));
+      }
+      await checkPass(passed);
+      if (passed.recoveries !== before.recoveries) throw Error('Unexpected vehicle recovery');
       await shot('catalyst-complete');
+      if (process.argv.includes('--save')) {
+        await walk('grove-road', [2474, -1675], 1);
+        await walk('grove-street', [2495, -1675], 1);
+        await saveRyderProgress('after-catalyst.json', passed, checkPass);
+      }
     }
   },
 );

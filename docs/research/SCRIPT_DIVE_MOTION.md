@@ -22,24 +22,33 @@ the remaining third of a second has no horizontal movement. Constant-speed trave
 
 ## Integration and limits
 
-The existing reaction binding extracts X/Y and retains vertical root motion in the pose. Its moving
-shift is transformed using the same ped basis as other root-driven reactions. NPCs feed the frame's
-shift to their character controller. The player has an explicit reaction shift, which remains active
-while the knockdown suppresses the pad and walking animation. Both paths retain collision handling;
-death rejects motion, and invalid values cannot advance the simulation.
+In the supplied gta-reversed revision `0076f9017b4aeef7433957ac2bd8b6988e9df166`,
+`Animation/AnimAssocDescriptions.h` lines 133–134 mark both EV_STEP and EV_DIVE as partial
+associations with velocity extraction. Neither sets the separate X velocity flag. The
+[reaction binding](../../src/render/NativeCharacter.ts) leaves X and Z on the skeleton.
+Both simple tasks request blend speed 8. The [controller](../../src/animation/pedReactionMotion.ts)
+weights the forward delta by the blend at the end of the step. At 60 Hz the dive covers
+1.273 units in the first half second and 6.622 in total on unobstructed ground.
+
+EV_STEP faces against the escape direction. The 1.067-second clip backs up, then comes partway
+forward. At 60 Hz the [standing actor check](../../tests/ped-get-up-vehicles.test.ts)
+reaches about 1.355 units back at two thirds of a second and returns 0.448 by the end.
+The earlier constant speed covered only 0.257 units in the first 16 ticks.
+Both reactions move through capsule collision. During CJ's dive the knockdown suppresses
+ordinary walking and pad input. Death rejects motion and invalid values cannot advance the simulation.
 
 The player task keeps sequence ownership while it loads, turns, dives and recovers. Replacement
 invalidates an outstanding animation load. After its pause, the player's existing get-up path tests
 for a car over him with the quarter turn already applied. Teleports and a different fall clear the
 dive state. Ordinary falls and hits do not acquire root movement from this path.
 
-Native association blending, changes to reaction speed/current time while the dive runs, general
+Overlapping association blends, changes to reaction speed/current time while the dive runs, general
 task abort/event arbitration and separate aiming-rotation state remain incomplete. The player still
 uses the existing knockdown clock for dive/pause/get-up timing; this is not full native task parity.
 Vehicle-attached NPC dives now have a separate [turn/detach runner](ATTACHED_DIVE.md); player and
-object-attachment cases remain unsupported. EV_STEP retains its existing distance-based response.
+object-attachment cases remain unsupported.
 
-Four added units cover the installed clip's nonlinear motion and lateral shift, capsule collision,
+[Unit tests](../../tests/script-dive-motion.test.ts) cover the installed clip's forward curve, capsule collision,
 pad suppression, death/invalid motion, turn-before-dive sequence ownership and stale loading. The live
 script-dive browser check verifies both NPC and player travel, the player's final quarter-turn heading
 and completed task status. The evasive and under-car get-up regressions exercise the shared paths.

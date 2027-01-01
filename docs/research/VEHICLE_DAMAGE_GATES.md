@@ -6,7 +6,7 @@ The common script queries consequently could not identify CJ's hit on an aircraf
 including SYN6's later HAS_CAR_BEEN_DAMAGED_BY_CHAR check.
 
 The weapon paths now honor bCanBeDamaged, the player-only gate and the five physical
-proofs, retaining their existing occupied-vehicle scaling, aircraft scaling and
+proofs, retaining their aircraft scaling and
 destruction timers. Accepted damage records its weapon and attacker before scaling.
 Cars also retain the previous attacker when a subsequent hit has no source: the
 native routine updates the reference only for a non-null attacker. A known other
@@ -89,3 +89,67 @@ a static prop is destroyed by the
 its temporary solver impact does not enter the record. When a prop uproots,
 the existing two-body response supplies the intensity in place of its static
 solver impulse. The thresholds and health multipliers are unchanged.
+
+## Automobile contacts
+
+The pedestrian controller resolves contact outside Rapier's solver.
+It already pushed the car and reported the pedestrian's injury, but
+the automobile never received the corresponding damage record.
+The car now retains the struck collision piece, contact point, normal
+and signed displacement from the pedestrian's forward animation.
+The record competes with solid contacts once and cannot carry over
+to an empty step.
+
+[CAutomobile::VehicleDamage](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Automobile.cpp#L1815-L1867)
+applies two adjustments after the strongest contact is known.
+
+- For a standing pedestrian it adds the negative component of the
+  walking displacement along the vehicle contact normal times the
+  pedestrian's mass. In the [regression](../../tests/car-last-damage.test.ts)
+  a raw 30 wins over a wall hit of 29. Subtracting 7 leaves 23,
+  below the 1,500 kg car's damage threshold of 25.
+- In an interior, another vehicle's impact is scaled by 0.333 when
+  the absolute forward dot product exceeds 0.4. The test's impulse
+  of 100 still appears in the damage record. The resulting health
+  loss drops from 11.25 to 1.245. Walls, side impacts and the exact
+  boundary retain 11.25.
+
+The [street test](../../tests/browser/native-car-ped.spec.ts) samples
+the winning record during the physics step and checks car speed and
+the pedestrian's state. It uses a staged pedestrian in front of the
+moving starter car. Capsule contact geometry, the mobile player
+multiplier and timing against PC 1.0 remain comparison gaps.
+
+## PC completion reward
+
+The supplied PC 1.0 routines check STATUS_PLAYER and progress of at least 100%.
+Vehicle.cpp:1771 halves weapon damage. Automobile.cpp:1858 halves collision intensity
+before the threshold. Bike.cpp:538 keeps the original impact for ejection, while
+Boat.cpp:499 tests the threshold before halving power. A phone running the web game
+uses the same PC rules. The mobile 0.95 and 0.42 factors and the iOS strap3
+exception belong to separate builds.
+
+The [browser test](../../tests/browser/vehicle-damage-flags.spec.ts) applies three
+20-point hits to one Greenwood. Fully completed but empty, it falls from 1,000
+to 980. With CJ driving at 186 progress points it falls to 960, then to 950
+at 187. The [rotor test](../../tests/browser/heli-moving-impact.spec.ts)
+separately measures the collision threshold on a piloted Maverick.
+
+## Active police vehicles
+
+PC `Vehicle.cpp` line 1944 reads the active law flag after processing a hit.
+Direct player damage raises wanted to at least one star. The flag can survive
+a fire and clears on destruction. The nominal model alone cannot identify an
+officer's current vehicle. The [patrol test](../../tests/browser/police.spec.ts)
+checks the flag across exit and re-entry. The [bike test](../../tests/browser/police-bike-crash.spec.ts)
+checks wanted before and after the rider leaves. [Boat coverage](../../tests/bike-boat-weapon-damage.test.ts)
+checks the weapon path directly. A [live marine patrol](NATIVE_POLICE.md#marine-pursuit)
+now acquires the same flag at dispatch.
+
+PC `Automobile.cpp` line 1869 uses the body occupied by the player, including
+when riding as a passenger. The patrol car must be active, above the impulse
+threshold, neither abandoned nor wrecked. At 50 native units of time per second
+the player's speed must exceed 5 m/s and reach or exceed the patrol car's speed.
+[Car, bike and passenger tests](../../tests/car-last-damage.test.ts) cover the
+boundaries. [Aircraft tests](../../tests/aircraft-impact-counterpart.test.ts)
+also check remote control and the speed after collision response.

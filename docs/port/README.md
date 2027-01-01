@@ -125,6 +125,18 @@ assists input. Use the [school](../../tests/browser/school-touch.spec.ts)
 and [tournament](../../tests/browser/race-touch.spec.ts) tests for actual
 on-screen button taps in mobile Chromium.
 
+### Using the tow truck or tractor
+
+Drag **Hoist** up to lower the hook, then release the control and
+reverse toward the front bumper of a parked car. The hook must be
+within half a unit horizontally. Drag down to lift the car. To drop it,
+lower the arm fully and drive clear. The same inputs are up and down
+on the right stick, or 8 and 2 on the numeric keypad.
+
+A script can reserve a vehicle even when its doors are unlocked.
+The tractor also takes the farm trailer. A semi-truck uses its fixed
+bar instead. Back it under the trailer until the hitch connects.
+
 ### Vehicle side jobs on touch screens
 
 The [side job tests](../../tests/browser/side-missions.spec.ts) stage a vehicle
@@ -171,13 +183,18 @@ SWEEP_BEHAVIOR_DIR="$root/house-full" \
   npx playwright test tests/browser/mission-sweep.spec.ts --project=parallel --workers=1 --retries=0
 ```
 
-For the separate touchscreen replay, use an evening save inside the Johnson
-house with nine missions passed and SWEET_6 as the last pass. Start the
-server with `PLAYWRIGHT_TEST=5446 npm run dev -- --port 5446 --strictPort`.
+The [touchscreen replay](../research/CLOSEST_STEALABLE_OBJECT.md#home-invasion-after-gray-imports)
+accepts a Johnson house slot after SWEET_6 (9 passes) or CRASH_3
+(16 passes). It reads either the raw slot or the Playwright storage
+export from [Gray Imports](../research/gameplay-audit/crash-checkpoints.md#replaying-the-linked-saves).
+Start the server with
+`PLAYWRIGHT_TEST=5446 npm run dev -- --host 127.0.0.1 --port 5446 --strictPort`.
 In another terminal run
-`node scripts/research/home-invasion-touch.mjs 5446 <evening-slot.json> <output-directory>`.
-This driver uses touch controls for the route from the house, including
-steering the van, climbing the stairs and returning with the crates.
+`node scripts/research/home-invasion-touch.mjs 5446 <save.json> <output-directory>`.
+The driver steers the van, climbs the stairs and returns with the crates
+using touch controls. Append `--save` to walk back to Grove Street,
+save in slot 2 and verify the result through Load Game. The replay
+writes the raw slot to `after-home-invasion.json` after leaving the house.
 
 ### Reading the comparison
 
@@ -211,17 +228,90 @@ Assisted travel also covers the warehouse ramp, mountain rendezvous, aircraft ju
 
 The focused scenarios run the opening and closing movies with extra wall time. Set `DRIV2_TOUCH=1` for the four courier pickups with the on-screen Grab button. Choose a second recording directory to keep the keyboard and touch runs together under the same replay root. CASINO4 stages player travel and pursuit damage. CASINO5 simulates ambulance hits and waits for the driver to leave before boarding. SYN6 stages firing positions and ZERO1 automates aim. Staged tests check the script transitions they reach. Use ordinary playthroughs to validate driving, combat balance and any movement or damage that was supplied by a fixture.
 
+### Club dancing on touch screens
+
+Tap the matching arrow as each cue reaches the ring. Release between
+moves, including repeated directions. Press and hold **Hold to quit** until the
+two choices appear. **Back to dance** resumes at the same score.
+**Quit** ends the round with zero points. Step away from the floor and
+return to [dance again](../research/CLUB_DANCE.md).
+
+In the [lowrider contest](../research/CLUB_DANCE.md#lowrider-contest),
+tap Bet − or Bet + to adjust the starting wager. Hold to repeat.
+Tap Place bet to confirm. Drag Hydraulics in the direction of the arrow as it reaches the ring.
+Lift between moves. The vehicle exit button forfeits the round.
+
+For [another round at Unity Station](../research/CLUB_DANCE.md#repeat-challenge-at-unity-station),
+approach the organizer on foot and tap Yes. Drive a lowrider with
+hydraulics into the marker with at least $50. The repeat challenge
+also offers Forfeit while choosing a stake. It costs the full wager.
+
+### BMX and NRG-500 challenges
+
+Ride the parked BMX at the Los Santos skate park or the NRG-500 at
+the San Fierro dry dock. If the BMX challenge requires more cycling
+skill, practice riding a bicycle. Tap Skip during the preview to start
+early. Ride through the rings to add time. If you get off, tap Enter
+beside the same bike before the [return countdown](../research/STUNT_CHALLENGES.md#leaving-the-bike)
+expires.
+
+### Gym workouts on touch screens
+
+Tap Enter near a machine, choose the weight or level and tap Select.
+At the [bench or dumbbells](../research/GYM_WORKOUTS.md), tap Lift 1
+and Lift 2 in turn. Release one before tapping the other. End set puts
+the weights down.
+
+For the exercise bike or treadmill, move your thumb in circles on the
+lower left control. Use the arrows to change the level and tap X to
+quit. On the treadmill, keep moving once you start. Running out of
+power makes CJ fall.
+
+### Basketball on touch screens
+
+Tap Enter beside the ball. Use the stick to dribble or stop to try
+either trick. Hold Shoot and release at the top of the jump. For a dunk,
+run toward the basket and tap Shoot as you approach the rim. Walk up to
+a loose ball to pick it up. On a full court, Challenge starts a timed
+game. Shoot from the red marker to score and earn extra time. End
+challenge returns to free play and Exit leaves the
+[court](../research/BASKETBALL.md).
+
+### Casino machines on touch screens
+
+Tap Add Coin to change the wager and Deal to buy the hand. Tap the cards
+to hold or release them, then Deal to replace the rest. Continue collects
+the result. A slot machine takes the stake on entry and finishes its spin
+automatically. At Inside Track tap a horse and add amounts to the bet.
+Tap $0 to clear the stake or Back to refund it and choose another horse.
+See the [machine replays](../research/CASINO_MACHINES.md)
+for the payout checks and the different Resume points.
+
 ### Table games on touch screens
 
 ```sh
 npx playwright test tests/browser/{touch-casino,dealer-speech,casino-reaction}.spec.ts --workers=2 --retries=0
+npx playwright test tests/browser/casino-limits.spec.ts --workers=1 --retries=0
 ```
 
 The [table fixture](../../tests/browser/casinoTable.ts) unlocks the city, stages travel and guarantees a staffed low-stakes table. The [touch checks](../../tests/browser/touch-casino.spec.ts) join blackjack, the wheel and roulette, adjust the wager, play a round, then leave with a refund of the next uncommitted stake. Three staged blackjack deals check Hit and Stand, Double, and playing both hands after a Split. The wheel and roulette checks follow the script’s random spin and compare the wallet with the reported payout. [Keyboard checks](../../tests/browser/dealer-speech.spec.ts) cover joining, the dealer’s voice and facial movement, and leaving.
 
+The [high-limit replays](../../tests/browser/casino-limits.spec.ts) stage
+gambling skill 1,000 and $3 million at entry. A sustained press raises the
+stake to $1 million at each table. Blackjack starts at $10,000. The wheel
+increases the step as the stake grows. Roulette takes fifty $20,000 chips.
+Another tap at the cap leaves the wallet unchanged. Blackjack uses a fixed
+19 against 17, and both spins remain random. Each test checks the amount
+wagered and the final balance after leaving the table. The 568 × 320 runs
+use touch in Chrome and a mouse for the sustained press in WebKit.
+
 The web scripts read pad buttons for actions that Android 2.11.311 handles through dedicated widgets. Generic touch prompts previously put two sets of arrows over the actions. [Table controls](../../src/input/casinoControls.ts) follow the owner script and phase. Blackjack only offers Exit between hands. The roulette help sits clear of the selected number in 568 × 320 and 844 × 390 browser checks.
 
 The [roulette speech check](../../tests/browser/casino-reaction.spec.ts) fixes the two winning numbers and selects CJ’s response branches. It checks the actual script payout, the timing of the response on Continue and the bytes decoded for each selected phrase. The ordinary touch rounds leave the wheel and roulette draws random.
+
+The [credit checks](../research/CASINO_CREDIT.md) follow a loss with
+an empty wallet, Resume at the same dealer and repayment from a win.
+A separate replay answers two collection calls and checks the chase.
 
 ### Check the casino entrance and disguise
 
@@ -465,7 +555,7 @@ Pine disc and reload. To stop at the first Catalina contact, substitute
 
 ```sh
 npx vitest run tests/campaign-checkpoint.test.ts tests/native-scene.test.ts tests/scm-garages.test.ts tests/stored-vehicles.test.ts tests/progression.test.ts
-npx playwright test garage-doorway.spec.ts pay-n-spray.spec.ts vehicle-damage-flags.spec.ts tuning-garage.spec.ts bomb-shop.spec.ts --workers=1 --retries=0
+npx playwright test garage-doorway.spec.ts hangar-doors.spec.ts pay-n-spray.spec.ts temple-respray.spec.ts vehicle-damage-flags.spec.ts tuning-garage.spec.ts bomb-shop.spec.ts --workers=1 --retries=0
 npx playwright test garage-upgrades.spec.ts vehicle-paintjob.spec.ts vehicle-upgrades.spec.ts script-vehicle-upgrades.spec.ts --workers=1 --retries=0
 npx playwright test campaign-vehicles.spec.ts safehouse-garage.spec.ts script-player-vehicle-teleport.spec.ts --workers=1 --retries=0
 ```
@@ -1589,6 +1679,10 @@ script control is held), then used the numpad on `LOWGAME`'s actual cues. The ch
 `$452`, set `$195`, and restored outdoor player control. This verifies the staged competition
 and its rewards, not the garage-to-contest drive. To require the same result, use
 `SWEEP_VERIFY_SWEET6=1 SWEEP_STAGE_LATE_SWEET_TRAVEL=1`.
+For [touch input from wager through payout](../research/CLUB_DANCE.md#wager-and-payout),
+use `SWEEP_VERIFY_SWEET6=1 SWEEP_TOUCH=1`. The driver takes the road
+unless the staging flag is set. The test adjusts the stake to $51
+and checks the $102 reward and the restored HUD.
 A separate Sweet 7 replay seeded respect before direct launch, recruited two Grove members, seated both in
 the original car, and started the funeral trip (`55@=20` at 656536). Its driver stalled at the storm-drain
 ramp near `(1974, -1493)` without reaching the cemetery gate at 657846. With
@@ -1744,6 +1838,41 @@ in the same run. The launched thread registered `CRASH_1`, increased stat 147 an
 wanted level. Only the approach to the molotov pickup and the house was staged;
 no actor was repositioned during the escort or drive home. This does not verify
 unassisted starting travel or the campaign contact.
+
+The separate [Burning Desire and first date replay](../research/FOOD_DATES.md#burning-desire-and-the-first-save)
+adds `SWEEP_CRASH1_DATE=1` to the two staging options. It starts from a
+branched Explore save with 12 passes, crosses the donut shop contact with
+the touch stick and lets MAIN launch the mission. After the rescue it
+checks both Johnson house disc saves, one before the first date and one
+after it. A separate browser test answers the incoming call and checks
+that Sweet's new contact still starts Doberman after reload.
+
+The [Glen Park replay](../research/STORY_TERRITORY.md#doberman-at-glen-park)
+continues from the pending grant with `SWEEP_DOBERMAN=date`. It stages
+travel and assists combat, pauses to check Brief after the three waves,
+finishes Doberman and checks territory income after the next disc save.
+It then starts Los Sepulcros by walking into Sweet's marker. A separate
+[touch test](../../tests/browser/los-sepulcros.spec.ts) checks that the
+four occupants board the Greenwood before the countdown begins.
+Sweet closes the open front door as he gets in. The
+[extended replay](../research/STORY_TERRITORY.md#the-cemetery-and-the-return-to-grove-street)
+checks the wall climb, assisted combat, the getaway and a 15-pass reload.
+With `SWEEP_SWEET7=streets` it drives to the cemetery, steers through
+the east gate, pays for a respray and drives home. The
+[mixed crew test](../research/STREET_PASSENGER_COMBAT.md#passenger-windows-under-group-orders)
+checks both shooters' windows in the Greenwood and Admiral.
+
+The [Gray Imports replay](../research/gameplay-audit/crash-checkpoints.md#gray-imports-after-los-sepulcros)
+now continues from that save. The restored donut shop contact launches
+the mission. Both the staged arrival and the assisted drive reached
+the keypad, cleared the warehouse and reloaded 16 passes. With
+[`SWEEP_DRUGS3_CHASE=1`](../research/gameplay-audit/crash-checkpoints.md#recording-342)
+the replay waits for the dealer to drive more than 30 metres on
+recording 342 before assisting the interception. The
+[linked route](../research/gameplay-audit/crash-checkpoints.md#replaying-the-linked-saves)
+passed the full opening, drive, chase and next save in one run of
+Gray Imports. The earlier isolated runs below show where the replay
+previously stalled.
 
 The isolated Gray Imports launch (block 23, `DRUGS3`) completed its opening scene skip and
 started the drive to the original dock marker. CJ's assisted driver stopped near `(1660, -1453)`,

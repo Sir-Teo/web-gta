@@ -46,8 +46,15 @@ checks the same pedestrian before and after moving the van.
 
 ## Scripted ammunition changes
 
-Badlands sets camera ammunition to zero after the proof. Small Town
-Bank sets shotgun ammunition to 48 in three branches. The PC
+Badlands empties the camera at the proof marker, registers the pass and
+returns 36 shots in the common cleanup if CJ still has the camera. The
+[script regression](../../tests/story-territory.test.ts) starts at 1203391
+with 59,999 shots. It follows the jump to 1204380 and the return through
+1190789 into the cleanup at 1204451. Both counts are zero at 27 passes.
+By the time 1204522 runs, CJ has 28 passes. The new film goes into
+reserve because the clip was emptied at the marker.
+
+Small Town Bank sets shotgun ammunition to 48 in three branches. The PC
 [command handler](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script2.cpp#L412-L416)
 calls CPed::SetAmmo. The implementations disagree about the clip.
 [gta-reversed](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Ped/Ped.cpp#L1098-L1113)

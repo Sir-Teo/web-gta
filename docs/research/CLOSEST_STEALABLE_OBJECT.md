@@ -217,6 +217,37 @@ proximity pickup and a single Load tap. Both runs check the empty counter on
 re-entry and the $20 payout. Separate phone cases cancel inside and outside
 the house, verify the timer clears and check that CJ can return to the street.
 
+### Home Invasion after Gray Imports
+
+The [touch replay](../../scripts/research/home-invasion-touch.mjs)
+starts in the Johnson house with the [Gray Imports save](gameplay-audit/crash-checkpoints.md#replaying-the-linked-saves).
+Earlier missions in this route used assisted travel and combat.
+From this save the replay reads game state to steer with simulated
+touches. It walks to Ryder, plays the opening, drives the Boxville
+and enters the house through the front door.
+
+Inside, the stick travels 44% of its range. CJ carries one crate from
+downstairs, one from the landing and one from the far balcony. Each
+pickup checks the mask, attachment to CJ and the carry animation.
+After each trip the replay checks that approaching the truck advances
+the delivered count (`35@ - 1`) by one. It boards the same truck and
+drives it into the lockup. Chromium registered `RYDER_1` at 788652
+as pass 17 with 99 mission respect, $400 and no wanted stars. This
+route exercises both stair descents without placing CJ or the cargo.
+
+The first extended run reached the garage at an angle and caught
+the Boxville on the doorpost. The driver now targets the centre of
+the opening before the final stop. A separate practice run tested
+backing across the street and braking to retry from two angles.
+The [extended replay](gameplay-audit/crash-checkpoints.md#continuing-to-home-invasion)
+entered directly at (2741.01, −2009.25). CJ walked from the lockup
+to the Johnson house, saved in slot 2 and reloaded through Load Game.
+The mission count, $400, 99 respect and Ryder stage 1 survived the
+reload and the street exit. All 6,753 samples showed zero automatic
+vehicle recoveries.
+
+Human steering, device performance and matching PC footage remain open.
+
 ## Balaclava and footsteps
 
 Android 2.11.311 equips `BALACLAVA` in slot 17 with `GIVE_PLAYER_CLOTHES_OUTSIDE_SHOP`
@@ -278,8 +309,28 @@ before releasing a marked item, with either hand. This reaches a following
 put-down or repeated drop with an empty hand stays quiet. The bundled
 explicit CJ drop sites use zero. The [command tests](../../tests/script-drop-noise.test.ts)
 and [live hand checks](../../tests/browser/held-object-noise.spec.ts) also
-exercise nonzero arguments. Light items still settle directly on the
-ground in the browser.
+exercise nonzero arguments.
+
+For a movable item, the [drop handler](../../src/simulation/ScmMission.ts)
+follows PC DropEntity (0x6930F0). It waits for the model's collision
+geometry before consuming either random sample or posting the sound.
+The collision test uses the current hand pose and excludes the holder.
+A clear drop adds 1.5–3 m/s forward, −1.5 to 1.5 m/s to the right
+and 0.5 m/s up in the holder's axes. An obstructed drop clears linear
+velocity and seats the item at the holder's feet using the base offset.
+With argument zero the script instead releases the item at its current
+pose with its existing velocity and no extra impulse.
+The [unit tests](../../tests/script-object-intersection.test.ts) exercise
+both outcomes and a tilted holder with an existing item velocity.
+
+The [browser test](../../tests/browser/script-held-object.spec.ts)
+checks release and descent. One Chromium run measured 2.025 m/s forward,
+1.188 m/s to the right and 0.5 m/s up with no change of position at
+release. The masked left-hand test caught an extra 30 dB impact when
+the controller still pushed against the object. The character sweeps
+and support queries now honour the same collision exception as the
+solver. The [movement test](../../tests/player-uses-collision.test.ts)
+checks that the prop blocks CJ again when the exception ends.
 
 When CJ wears the balaclava, Android's collision scanner reads the strongest
 impact from the preceding physics update (0x4a1040–84, 0x5b0430–0x5b05b4).

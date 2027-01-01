@@ -54,6 +54,35 @@ passengers. During an ordinary return to CJ, a separate line from his origin
 clips the camera to blocking scenery and reduces the near plane to 0.05 m for
 that frame. The line skips stairs zones, traffic and pedestrians.
 
+### Object modes
+
+[Object camera collision](../../src/simulation/objectCamera.ts) reads the
+effective camera byte when the engine creates a scripted prop, hanging
+object or moving door, or uproots a map prop. A settled prop retains the
+same rule when its body returns to the fixed scenery index. An untouched
+map dummy keeps the ordinary scenery test.
+
+| Effective byte | On foot | In a slow car |
+| --- | --- | --- |
+| 0 or unrecognized | Ignore | Ignore |
+| 1 | Block | Ignore |
+| 2 | Block | Block |
+| 3 | Ignore | Block |
+
+Garage doors keep blocking in both columns. The speed gate above still
+applies. The [PC object loader](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/ObjectData.cpp#L109-L126)
+shares defaults for mass 99999, damage multiplier 1, no damage effect and
+response 0 or 4. For these entries a zero in the file selects byte 2,
+and a nonzero value selects byte 0. The [PC camera test](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/World.cpp#L635-L650)
+and Android 2.11.311 at 0x3be71c and 0x4cb128 agree on the table.
+The browser uses current vehicle occupancy for the camera data index
+split at 10. Transitions, bicycles and fixed shots that inherit the previous
+camera's settings can differ.
+
+The [scene tests](../../tests/native-scene.test.ts) check all four bytes,
+shared defaults, doors and settling. The [Mule test](RYDER2_LOADING.md#ryder-in-the-cargo-bay)
+checks the cast through an attached prop from the driver's viewpoint.
+
 ## Checks
 
 | Check | What it measures |
@@ -71,3 +100,19 @@ The web port uses Rapier geometry and its shared vehicle filters. Native per-mod
 exclusions, remembered contacts and some follow-camera behavior are approximate.
 Script excerpts isolate particular shots. They do not establish visual parity
 for every frame or completion of the whole campaign.
+
+### Two restores in one update
+
+The supplied PC `CCamera::CamControl` (Core/Camera.cpp, lines
+14644–14677) consumes `m_bRestoreByJumpCut` independently of the
+most recent switch type. It installs the requested mode and clears
+the transition. At the end of [Management Issues](gameplay-audit/crash-checkpoints.md#from-the-house-to-a-dry-landing)
+the subsequent mission cleanup requests interpolation while that
+flag is still set. Using only the switch type let the old camera
+travel from a position below the pier through its deck.
+
+[ScriptCameraTransition](../../src/render/scriptCameraTransition.ts)
+reads the pending cut before accepting the switch. This also resets
+the sampled vector speeds. [On-foot and car cases](../../tests/script-camera-transition.test.ts)
+check the live pose on that update and a new interpolated shot on
+the next one. An ordinary restore on its own retains the wall check.

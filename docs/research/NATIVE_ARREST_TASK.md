@@ -224,6 +224,17 @@ someone in seat 7. An open or missing shared door takes a separate path
 that skips the passenger pullout. The arrest order stays on the original
 suspect.
 
+A [locked Bus replay](../../tests/browser/arrest-shared-exit.spec.ts)
+exposed a stall on the way back from the driver door. After the front
+passenger's protection cleared, the officer stopped at the bumper at
+(2496.85, −1673.69) for more than 13 seconds. Computing a new corner
+on every step lost the chosen path. Arrest now uses the same
+[door route](../../src/ped/nativeWalkRoundCar.ts) as boarding. It
+keeps the corner order until the capsule clears the vehicle or the
+door moves by 0.1 units. Other vehicles can still block the next leg.
+The [unit test](../../tests/script-arrest-doors.test.ts) checks route
+retention across approach steps.
+
 An officer doing only the removal waits in task 829. When CJ takes a
 vehicle as its driver, he starts GetIn (807) as the Coach or Rhino driver
 steps out. If the left side is blocked, CJ can board through the shared
@@ -291,6 +302,49 @@ The arresting officer can still keep the suspect down.
 See the [browser checks and capture notes](../../artifacts/apk-checks/arrest-bike/README.md)
 for the motorcycle, BMX, quad, paired-officer and passenger cases.
 
+### Following a suspect into a vehicle
+
+PC `TaskPolice.cpp` lines 345–381 and 484–515 distinguish the first
+selection from the switch out of foot combat. A scripted rifle officer
+outside the closest two pursuit slots opens the driver door for an
+initially seated suspect. When the suspect boards during the chase,
+the officer attacks the vehicle instead. The [door transition test](../../tests/browser/arrest-door-transitions.spec.ts)
+saw 25 vehicle damage with a pistol, no door claim and CJ still driving.
+
+The same test stages three armed street officers in a foot pursuit at
+Grove Street. All three originally headed for the driver door. Now the
+two closest officers approach it and the third targets the car's centre.
+Moving the third closer than both openers after boarding leaves the
+attack in progress. Placing CJ back on foot releases that target.
+This covers the selection and its lifetime in the street pursuit.
+The street officers still use their ordinary gun combat for the shots.
+
+For a boat, the initial arrest switches a melee officer to an owned
+shotgun or pistol. If neither exact weapon is available the officer
+gets a pistol with ten rounds. A different handgun in that slot does
+not satisfy the check. A later boarding only selects an existing gun.
+The [inventory tests](../../tests/scm-npc-weapon-slots.test.ts) cover
+both shotgun types and replacement of a Desert Eagle. An officer who
+already has a firearm keeps it.
+
+The [06E4 boat test](../../tests/browser/script-boat-arrest.spec.ts)
+stages a fixed Speeder broadside at Grove Street. In Chromium and WebKit
+the officer fired on the hull with either CJ or an NPC at the helm.
+The first hit took 25 health and left nine rounds. When the driver
+was placed back on foot, the same order kept its target and dropped
+the hull attack. This isolates task selection from wave motion and
+the shore approach.
+
+The [aircraft test](../../tests/browser/arrest-aircraft.spec.ts) gives
+the officer a pistol and then a nightstick. During foot combat, an NPC
+boards a Maverick or CJ boards a Hydra. Before the fix the NPC order
+ended and CJ's officer kept the nightstick. In both browsers the
+officer now selects the stored pistol, keeps the same order and hits
+the aircraft for ten damage. The aircraft are held over Grove Street.
+The test covers boarding during foot combat. Starting an arrest against
+an already seated pilot and pursuing an aircraft in flight require
+separate checks.
+
 ### Scope
 
 The staged tests cover ordinary cars, the Bus, Coach, Rhino, NRG-500,
@@ -298,7 +352,8 @@ BMX and Quadbike. The Android comparison is static. Frame order,
 collision surfaces and exact hand and foot contact can still differ in
 the browser. The quad capture still shows the rider's legs overlapping
 the rear tyres. Other pursuit-roster transitions, the special frontal
-approach by a running civilian, and boats need separate checks.
+approach by a running civilian, and ambient arrests near moving boats
+need separate checks.
 
 ## Validation
 

@@ -109,6 +109,37 @@ A legacy case removes the new table from a fresh slot. A separate test
 runs RYDER2's switch instruction and verifies the disabled Picador and
 plate through a short story save.
 
+## Farm traffic during the day
+
+[PC cargen.cpp](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/cargen.cpp#L328-L370)
+checks the spawned vehicle's model. From 07:00 through 21:59 a tractor
+or combine can acquire a worker driver. The nearest land node must
+score strictly below 20 using both the height-weighted position and
+the distance to a connecting segment. The first adjacency must be
+loaded. A closed road is still eligible. If either check fails the
+vehicle stays parked. The constants are in
+[cargen.h](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/cargen.h#L63-L66).
+
+The [route tests](../../tests/traffic-route.test.ts) check a score of
+exactly 20 and a missing first neighbour. [WorldTraffic](../../src/simulation/WorldTraffic.ts)
+starts the driver at cruise speed 7. The vehicle counts towards random
+traffic. [WorldFleet](../../src/simulation/WorldFleet.ts) retains the
+generator ID to prevent duplicate spawns and uses the 255-unit extended
+removal range. The generator waits for the player to leave.
+
+The [farm replay](../../tests/browser/farm-generators.spec.ts) stages
+the time and enables the original generator after the paths load.
+In Chromium, the combine at global 11472 took link 76 to 72 in area
+18 at 07:00 and moved 12.8 m in 4.5 seconds. The tractor at 11452
+started on link 104 to 92 at 21:00 and moved 9.4 m. At 22:00 and
+06:00 respectively they stayed unoccupied and moved less than 5 cm
+as the suspension settled. With the camera multiplier fixed at one,
+the browser test then moves the vehicles just inside and outside each
+removal range. The parked ones survived at 169 units but disappeared
+at 171. Both driven vehicles survived at 254 and disappeared at 256.
+A full circuit and a player taking the vehicle after a long chase
+still need testing.
+
 ## Taking a parked vehicle
 
 The [PC generator loop](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/cargen.cpp#L419-L455)

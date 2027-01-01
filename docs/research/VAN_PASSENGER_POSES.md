@@ -21,6 +21,40 @@ head-position fallback rotates its offset by that facing too. The Enforcer's
 rear seated death pose uses CAR_DEAD_RHS, as DieInCar selects for all passengers,
 while its driver uses CAR_DEAD_LHS.
 
+## Getting into the Burrito
+
+The [scripted boarding test](../../tests/browser/driver-selection.spec.ts)
+uses model 482. The animation row for group 13 in the supplied
+`handling.cfg` selects standard clips at the front. At the rear,
+[the animation table](../../src/assets/vehicleAnimGroups.ts) maps
+slots 6–7, 10–11 and 18–19 to the left and right `VAN_open_back`,
+`VAN_getin_back` and `VAN_close_back` clips. The door approach uses
+the final get-in translation with zero sideways seat offset. The
+seated transform above takes over once the passenger boards.
+
+The test tries a locked handle, retries with the door unlocked and
+checks both rear doors moving at once. It samples the left and right
+get-in clips on the actors and checks that both doors close before
+the seats fill. A separate case checks the front passenger. This
+does not measure clearance between actors at the rear opening or
+the transition into the seated pose against PC footage.
+
+### Suspension rebound while loading
+
+A repeated test hit an intermittent failure before the first pose.
+The van had four grounded wheels but was moving upwards at 2.69 m/s.
+With two physics steps in the same frame, the second step applied
+the exit-speed check while the clip promise was pending. This
+cancelled the order before the actor tried the locked handle.
+
+The [entry task](../../src/simulation/WorldPedestrians.ts) now waits
+for a phase before testing whether the vehicle is moving too fast.
+The speed checks during the actual animation still apply. The
+regression sets the measured vertical velocity for two steps, restores
+it and checks that the door stays reserved, the handle rattles and
+the actor finishes outside. Five paired Chromium repeats covered the
+rebound case and simultaneous boarding.
+
 Focused algorithm checks cover the native offsets and groups, fallback aim and
 head-ray intersections, and Enforcer rendering/target binding. The live native
 Burrito check measures actual character-root positions and forward vectors for

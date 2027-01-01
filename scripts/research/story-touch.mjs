@@ -1,13 +1,18 @@
 // Observe the running mission. All movement and interaction go through touch.
 import { appendFileSync, writeFileSync } from 'node:fs';
-export function storyTouch(page, phone, dir, bindings) {
+export function storyTouch(page, phone, dir, bindings, sampleMs = 92) {
   const file = dir + '/' + bindings.log + '.jsonl';
   writeFileSync(file, '');
   const wait = (ms) => page.waitForTimeout(ms);
   const shot = (label) => page.screenshot({ path: dir + '/' + label + '.jpg' });
   const dist = (s, [x, y]) => Math.hypot(x - s.p.x, y - s.p.y);
   const release = () => phone.drive([], false);
+  let pageError;
+  page.on('pageerror', (error) => {
+    pageError ??= error;
+  });
   async function read(phase = 'manual') {
+    if (pageError) throw new Error('Browser error during ' + phase, { cause: pageError });
     const sample = await page.evaluate(
       ({
         phase,
@@ -51,6 +56,7 @@ export function storyTouch(page, phone, dir, bindings) {
           .map((e) => [e.name, (e.rect[0] + e.rect[2]) / 2, (e.rect[1] + e.rect[3]) / 2]);
         return {
           ...(localSeats && {
+            weapon: g.weapons().inventory.selected,
             resprays: r.game.stats.get(138),
             repairBudget: r.game.stats.get(16),
             recoveries: g.scriptCars().unstuck,
@@ -72,6 +78,8 @@ export function storyTouch(page, phone, dir, bindings) {
           }),
           prompt: document.querySelector('.prompt')?.textContent,
           ms: g.gameTimeMs(),
+          clockMinutes: g.sim.timeMinutes,
+          busy: r.playerOnAMission(),
           phase,
           p,
           control: m.playerControl,
@@ -84,6 +92,7 @@ export function storyTouch(page, phone, dir, bindings) {
           ground: s.player.grounded,
           heading: g.sim.player.heading,
           climbing: !!g.sim.climbing,
+          down: g.sim.knockdown > 0,
           hp: g.sim.player.health,
           wanted: s.wanted.level,
           passes: r.game.stats.get(147),
@@ -108,7 +117,24 @@ export function storyTouch(page, phone, dir, bindings) {
             rate: body.angvel().y,
             speed: Math.hypot(v.x, v.z),
             health: car.health,
+            visibleDamage: car.visiblyDamaged,
+            lastWeapon: car.lastWeaponDamage,
+            attacker:
+              typeof car.lastDamagedBy?.ped?.model === 'string'
+                ? car.lastDamagedBy.ped.model
+                : car.lastDamagedBy?.ped?.id,
+            driveBy: s.driveby?.units?.map(({ shooter, shots }) => [shooter, shots]),
             scriptDriven: car.scriptDriven,
+            ...(phase === 'barn' && {
+              tyres: car.damageState?.wheels,
+              nearby: [...g.fleet().cars].flatMap((other) => {
+                if (other === car || other.disposed || !other.car.body.isEnabled()) return [];
+                const at = other.car.body.translation();
+                const x = at.x - p.x,
+                  y = -at.z - p.y;
+                return x * x + y * y < 100 ? [{ model: other.modelId, x, y }] : [];
+              }),
+            }),
           },
           target: truck?.car
             ? {
@@ -119,7 +145,92 @@ export function storyTouch(page, phone, dir, bindings) {
               }
             : undefined,
           passengerHealth: rider > 0 && w.pedExists(rider) ? w.pedHealth?.(rider) : undefined,
+          ...(phase.endsWith('-passenger') &&
+            rider > 1 &&
+            w.pedExists(rider) &&
+            !w.pedVehicle(rider) && {
+              boarding: (() => {
+                const actor = m.peds.entity(rider),
+                  order = actor?.order,
+                  route = order?.detour ?? order?.doorRoute,
+                  target = actor?.actor && truck?.car && g.pedestrians()?.resolveScriptVehicle?.(h),
+                  from = actor?.actor?.player.position;
+                const door = target && driverDoor && target.doorPoint(0, from);
+                const seatPed = door && m.peds.occupantOf(h, 0);
+                return {
+                  position: w.pedPosition(rider),
+                  action: order?.kind,
+                  boardingVehicle: order?.boardingVehicle,
+                  door: door && [door.x, -door.z, door.y],
+                  available: door ? (target.seatFor(-1, from, actor) ?? null) : undefined,
+                  occupied: door ? g.carEntry().passengerSeatTaken(truck, 1) : undefined,
+                  seatPed,
+                  seatModel: seatPed === undefined ? undefined : m.peds.entity(seatPed)?.modelRef,
+                  street:
+                    door && g.carEntry().passengerCar === truck
+                      ? g
+                          .carEntry()
+                          .passengers.map(({ modelRef, seat, follow }) => ({ modelRef, seat, follow }))
+                      : undefined,
+                  busy: door ? g.carEntry().isSeatDoorInUse(truck, 0) : undefined,
+                  approach: order?.approach?.point,
+                  step: route?.at,
+                  path: route?.points,
+                  waiting: order?.waitingSeat,
+                  clip: actor?.escapeBoarding?.phase,
+                  blocked: actor?.blocked,
+                  down: actor?.down,
+                  group: m.playerGroup.isFollower(rider),
+                  vehicle: m.groupCar,
+                  request: m.groupBoarding.get(rider),
+                };
+              })(),
+            }),
+          ...(mission?.name === 'SMOKE2' && {
+            runner: (() => {
+              // CREATE_CHAR at 890440 assigns LSV1 to local 41. The
+              // cutaway and the chase use the same nested sequence.
+              const h = mission.locals.getInt32(41 * 4, true);
+              if (h <= 1 || !w.pedExists(h)) return;
+              const e = m.peds.entity(h);
+              return {
+                ...w.pedPosition(h),
+                hp: w.pedHealth(h),
+                order: e?.order?.kind,
+                gait: e?.view.gaitClip?.name,
+                speed: e?.actor.player.speed,
+                rate: e?.view.snapshot()?.playbackSpeed,
+                step: w.getSequenceProgressRecursive(h),
+                climbing: !!e?.climb,
+                late: mission.locals.getInt32(175 * 4, true),
+              };
+            })(),
+          }),
+          ...(mission?.name === 'RYDER2' &&
+            phase === 'emmet' && {
+              pursuers: [96, 97].map((i) => {
+                const handle = mission.locals.getInt32(i * 4, true),
+                  unit = handle > 0 && w.vehicleExists(handle) && m.vehicles.entity(handle);
+                return unit && !unit.disposed ? { ...w.vehiclePosition(handle), health: unit.health } : null;
+              }),
+              // 281 is the hand. Slots 282..291 track the boxes in flight.
+              cargo: Array.from({ length: 11 }, (_, i) => {
+                const handle = mission.locals.getInt32((281 + i) * 4, true);
+                if (!r.game.objects.exists(handle)) return null;
+                const box = r.game.objects.at(handle);
+                return { handle, held: box.heldBy?.ped, position: { ...box.position } };
+              }),
+              remaining: mission.locals.getInt32(304 * 4, true),
+              throwStage: mission.locals.getInt32(279 * 4, true),
+              canThrow:
+                mission.locals.getInt32(293 * 4, true) === 0 &&
+                mission.locals.getInt32(292 * 4, true) === 1 &&
+                mission.locals.getInt32(280 * 4, true) === 0,
+              wheels: car?.wheelsOnGround,
+            }),
           pursued: pursued && m.vehicles.entity(pursued) ? w.vehiclePosition(pursued) : undefined,
+          entryPhase: s.carEntry?.phase,
+          entryCancelled: s.carEntry?.cancelReason,
           enterName: document
             .querySelector('.touch-controls [aria-label="Enter"]')
             ?.getAttribute('aria-description'),
@@ -183,7 +294,7 @@ export function storyTouch(page, phone, dir, bindings) {
         if (s.hp <= 0) throw Error('Player died during ' + phase);
         if (s.brief === 'M_FAIL') throw Error('Mission failed during ' + phase);
         await action?.(s);
-        await wait(92);
+        await wait(sampleMs);
       }
       throw Error('Timeout during ' + phase);
     } finally {
@@ -191,7 +302,7 @@ export function storyTouch(page, phone, dir, bindings) {
       await shot(phase);
     }
   }
-  const walkStep = async (s, target, radius = 0.38, sprint = false) => {
+  const walkStep = async (s, target, radius = 0.38, sprint = false, jump = false) => {
     if (!s.control || s.ride || s.fade || s.loading || s.scene || s.menu || !target) return release();
     const dx = target[0] - s.p.x,
       dz = s.p.y - target[1];
@@ -200,18 +311,23 @@ export function storyTouch(page, phone, dir, bindings) {
       dx * Math.cos(s.camera) - dz * Math.sin(s.camera),
       -dx * Math.sin(s.camera) - dz * Math.cos(s.camera),
     );
+    if (jump && s.labels.includes('Jump')) return phone.stick(angle, 'Jump');
     return phone.stick(angle, sprint && s.labels.includes('Sprint') ? 'Sprint' : undefined);
   };
-  async function drive(phase, route, done, reverse = false, pursuit = false, soloRide) {
+  async function drive(phase, route, done, reverse = false, pursuit = false, soloRide, extraInput) {
     let i = 0,
       stuckAt,
       progress,
       backUntil = 0,
       escape = [],
-      backups = 0;
+      backups = 0,
+      unjammedAt = -Infinity;
     return until(
       phase,
       (s) => {
+        // A fatal explosion clears the vehicle in the same frame. Let
+        // until() report the death even when the vehicle is already gone.
+        if (s.hp <= 0) return false;
         if (done(s)) return true;
         if (!s.control || s.scene || s.fade || s.loading) return false;
         if (!s.car || s.ride !== (soloRide ?? s.target?.id))
@@ -224,7 +340,33 @@ export function storyTouch(page, phone, dir, bindings) {
         if (!s.control || !s.car || s.loading || s.fade || s.scene) return release();
         const { fx, fy, rate, speed } = s.car;
         if (s.ms < backUntil) return phone.drive(escape, true);
-        while (i < route.length - 1 && dist(s, route[i]) < 5.2) i++;
+        while (i < route.length - 1) {
+          // Allow the wide turning circle in the farmyard. Keep the
+          // original tolerance for the narrow crossing by the barn.
+          const radius = phase === 'barn' && route[i][1] > -1400 ? 8 : 5.2;
+          if (dist(s, route[i]) < radius) {
+            i++;
+            continue;
+          }
+          // A ram can push the cab across the waypoint without entering
+          // its radius. Keep going when already on the outgoing stretch.
+          if ((phase !== 'delivery' && phase !== 'barn') || reverse) break;
+          const [x, y] = route[i],
+            dx = route[i + 1][0] - x,
+            dy = route[i + 1][1] - y,
+            length = Math.hypot(dx, dy),
+            px = s.p.x - x,
+            py = s.p.y - y;
+          if (
+            !length ||
+            fx * dx + fy * dy <= 0 ||
+            px * dx + py * dy < 0 ||
+            Math.abs(px * dy - py * dx) > 6 * length ||
+            Math.hypot(px, py) > length + 5
+          )
+            break;
+          i++;
+        }
         let [tx, ty] = route[i],
           dx = tx - s.p.x,
           dy = ty - s.p.y;
@@ -233,7 +375,7 @@ export function storyTouch(page, phone, dir, bindings) {
         // retries by progress toward this waypoint as well as by wheel speed.
         if (!progress || i !== progress.i || distance < progress.distance - 1)
           progress = { i, distance, ms: s.ms };
-        else if (s.ms - progress.ms > 18000)
+        else if (s.ms - progress.ms > (phase === 'barn' ? 32000 : 18000))
           throw Error('No progress toward ' + route[i] + ' during ' + phase);
         // Look along the current street on long straight sections. If
         // traffic stops the truck, reverse briefly and steer clear.
@@ -258,6 +400,20 @@ export function storyTouch(page, phone, dir, bindings) {
         if (i === route.length - 1) limit = Math.min(limit, Math.max(0, distance - 1));
         if (speed > limit + 1.3) keys.push('Space');
         else if (speed < limit) keys.push(rev ? 'KeyS' : 'KeyW');
+        // A tractor trapped across the cutter can drag the combine
+        // sideways at walking speed. Back away before trying the turn again.
+        if (
+          s.car.nearby?.some((v) => v.model === 531 && v.x * fx + v.y * fy > 0) &&
+          s.ms - progress.ms > 3500 &&
+          s.ms - unjammedAt > 7000 &&
+          speed < 6
+        ) {
+          unjammedAt = s.ms;
+          escape = ['KeyS', steer > 0 ? 'ArrowRight' : 'ArrowLeft'];
+          backUntil = s.ms + 2100;
+          console.log('clear cutter', s.ms, s.p, route[i], s.car.nearby);
+          return phone.drive(escape, true);
+        }
         if (speed < 0.55 && limit > 1) {
           stuckAt ??= s.ms;
           if (s.ms - stuckAt > (pursuit ? 700 : 2000)) {
@@ -267,8 +423,21 @@ export function storyTouch(page, phone, dir, bindings) {
             stuckAt = undefined;
           }
         } else stuckAt = undefined;
-        if ((await phone.drive(keys, true)) === false)
+        if (extraInput && (await extraInput(s, keys, i)) === 'recovered') {
+          // Hitch recovery has its own progress window. Read the cab
+          // again before steering toward the interrupted waypoint.
+          progress = stuckAt = undefined;
+          backUntil = 0;
+          return release();
+        }
+        if ((await phone.drive(keys, true)) === false) {
+          // A mission marker can take control between sampling the car
+          // and pressing the next button. Verify the handoff on a fresh frame.
+          const next = await read(phase);
+          if (next.hp <= 0) throw Error('Player died during ' + phase);
+          if (!next.control || next.scene || next.loading || next.fade) return release();
           throw Error('Unavailable driving control during ' + phase);
+        }
       },
       Math.max(160000, route.length * 9000),
     );
@@ -312,7 +481,7 @@ export function storyTouch(page, phone, dir, bindings) {
     await wait(500);
     return seated;
   }
-  async function board(label = 'truck') {
+  async function board(label = 'truck', { driverSide = false, waitForPassenger = true } = {}) {
     const arrived = await until(
       label + '-approach',
       (s) =>
@@ -320,37 +489,81 @@ export function storyTouch(page, phone, dir, bindings) {
         (s.target &&
           s.target.selected !== false &&
           s.labels.includes('Enter') &&
+          (!driverSide || (s.target.door && dist(s, s.target.door) < 1.7)) &&
           dist(s, [s.target.x, s.target.y]) < 5.8),
       (s) => (s.target ? walkStep(s, s.target.door ?? [s.target.x, s.target.y]) : release()),
     );
     if (!arrived.ride) await phone.tap('Enter');
+    let retry = arrived.ms + 1800;
     await until(
       label + '-board',
       (s) => s.ride && s.ride === s.target?.id && s.car && s.control && s.labels.includes('Gas'),
-      undefined,
+      async (s) => {
+        if (
+          s.ms < retry ||
+          s.entryCancelled !== 'blocked' ||
+          s.entryPhase ||
+          s.ride ||
+          !s.control ||
+          !s.ground ||
+          !s.target?.selected ||
+          !s.labels.includes('Enter')
+        )
+          return;
+        await phone.tap('Enter');
+        retry = s.ms + 1800;
+      },
       24000,
     );
     if (await page.getByRole('button', { name: 'Arrows', exact: true }).isVisible())
       await phone.tap('Arrows');
     await wait(800);
-    await until(label + '-passenger', (s) => s.passenger && s.passenger === s.ride, undefined, 20000);
+    if (waitForPassenger)
+      await until(label + '-passenger', (s) => s.passenger && s.passenger === s.ride, undefined, 20000);
   }
 
-  const walk = (phase, target, r = 0.9, sprint = false) => {
+  const walk = (phase, target, r = 0.9, sprint = false, vault = false) => {
     let best = Infinity,
+      jumpUntil = 0,
+      attempts = 0,
       progress;
     return until(
       phase,
       (s) => dist(s, target) < r,
       (s) => {
         const d = dist(s, target);
+        // A knockdown and get-up can outlast the blocked-path timer.
+        // Resume steering when the player can move again. The overall
+        // deadline still bounds repeated impacts or a blocked get-up.
+        if (s.down) {
+          progress = s.ms;
+          best = d;
+          jumpUntil = 0;
+          attempts = 0;
+          return release();
+        }
         if (d < best - 0.32 || !s.control || s.playerTask || s.scene || s.fade || s.loading) {
           best = d;
           progress = s.ms;
         }
+        // A parked car may block a clear route on the return walk.
+        // Hold Jump with the second thumb. A wall approach may need
+        // a second press after the previous input has been released.
+        if (
+          attempts < Number(vault) &&
+          s.ms > jumpUntil + 300 &&
+          s.ms - progress > 1500 &&
+          s.ground &&
+          s.labels.includes('Jump')
+        ) {
+          attempts++;
+          jumpUntil = s.ms + 900;
+          progress = s.ms;
+          console.log('vault', phase, s.ms, s.enterName);
+        }
         if (s.ms - progress > 3500)
           throw Error('Walking stalled during ' + phase + ' at ' + JSON.stringify(s.p));
-        return walkStep(s, target, 0.38, sprint);
+        return walkStep(s, target, 0.38, sprint, s.ms < jumpUntil);
       },
     );
   };

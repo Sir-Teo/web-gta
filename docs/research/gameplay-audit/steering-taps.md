@@ -1,5 +1,31 @@
 # Short pedal taps and vehicle rendering on the opening ride
 
+## First steering choice after rotation
+
+The first ride at 568 × 320 placed the steering prompt across the
+rider's head. At 320 × 568 the bottom edge of the prompt also covered
+his head. The [layout](../../../src/style.css) now places the compact
+landscape panel beside the radar, clear of the Camera view button.
+In portrait the panel sits higher. The [opening check](../../../tests/browser/opening-input.spec.ts)
+examines six viewports from 480 × 270 to 844 × 390 in landscape and
+320 × 568 to 390 × 844 in portrait. Each steering option must be at
+least 40 pixels across and respond at its centre.
+
+The [control check](../../../tests/browser/touch-pointer-ownership.spec.ts)
+caught an earlier frame than the screenshots. After rotating from
+375 × 320 to 390 × 844 in WebKit, the dialog moved but Brake still
+started at y=253.56. It briefly covered part of the dialog. On another
+resize, the right edge of Brake was at x=744.84 in a 568 pixel viewport.
+The [controls](../../../src/input/TouchControls.ts) now compare the
+viewport with the one used to measure the safe area and recalculate
+the available space when the dimensions change. The resize observer
+continues to handle changes to insets without a rotation.
+
+The test reads the brake rectangle immediately after applying the new
+settings. It failed three times before the change and passed three
+times afterward in WebKit. Physical rotation and browser toolbar
+changes on a device remain open.
+
 ## What happened to a short press
 
 In the original [input layer](../../../src/input/Input.ts), keyboard movement used a set of held keys. A key pressed and released between redraws disappeared before physics sampled it. The mission could still see a press. Touch and controller taps had the opposite problem. Physics retained them long enough to sample, but a second tap on the next tick could look like a continuation of the first. Repeating a hold also reset its start tick.

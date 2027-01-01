@@ -130,6 +130,15 @@ SMOKE4. The web script calls it DRUGS1. Both use the same target-free
 
 ### Controls and ownership
 
+The two fire bindings in the original Just Business help both mapped to
+one touch button. On touch, the first prompt now explains how to drag to
+aim and hold Fire. The second describes the temporary rear view. Using
+the vehicle action keeps the prompt from adding a second Look back
+button beside the eye icon. The [browser test](../../tests/browser/smoke4-passenger-fire.spec.ts)
+runs both PRINT_HELP commands, taps Fire, holds Look back and checks
+that releasing it restores the previous aim. The [text tests](../../tests/touch-gxt-text.test.ts)
+also check keyboard and controller wording.
+
 * Drag to aim and use Ctrl or a stationary left click to shoot. On touch,
   drag in the right-hand look area and press Fire separately. Hold Look
   back for a temporary rear view. On desktop, hold Q and E together for

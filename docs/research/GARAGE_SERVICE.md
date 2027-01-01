@@ -77,3 +77,66 @@ sets health to 1,000 after the class repair. The [browser test](../../tests/brow
 checks a Landstalker, PCJ-600, Quadbike and BMX. The [shooting and strip tests](MOTORCYCLE_TYRES.md)
 cover weapon hits, cover and a moving rider. Handling at speed still needs
 a direct comparison.
+
+## The adjacent doors in Temple
+
+The Temple and Idlewood spray shops share the name `sprLAe`. In
+Temple, the TransFender entrance near (1041.35, −1025.93) is closer
+to the centre of the spray shop than to the centre of the much larger
+mod shop. The old search assigned both doors to Pay ’n’ Spray.
+TransFender opened along with it.
+
+The [PC assignment routine](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/garages.cpp#L2984-L3009)
+checks the oriented garage box first, with a seven-unit margin on all
+sides including the floor and ceiling. Overlapping boxes compete by
+3D distance to the centre of each floor. The [door pair](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/garages.cpp#L2724-L2766)
+is then chosen by horizontal distance within a garage.
+
+The [Temple check](../../tests/browser/temple-respray.spec.ts)
+stages a colour-locked Elegant at 675 health outside the bay and
+drives in with the keyboard. Chromium and WebKit assigned
+`lawnspraydoor1` to the spray shop and `garagdoor1_lawn` to
+`bodLAwN`. The repair restored 1,000 health for $100, kept the
+paint and advanced the respray counter once. Idlewood's service
+flag stayed clear.
+
+## Door travel and collision
+
+The [object update](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/garages.cpp#L3059-L3105)
+starts from the map placement each time. Door height is the vertical
+extent of the collision box less 0.1. A rotating door rises 48% of
+that height at full travel. Flag 2 reverses the turn. A plain door
+rises by its height divided by 1.1. The two hangars are special.
+Type 44 lowers the door by its height. Type 45 moves along world X
+by −14 times the X component of the door's right vector.
+
+The [garage update](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/garages.cpp#L470-L492)
+samples collision before moving the door. An open rotating door
+or one opening past 40% has collision off. Closing restores collision.
+The [unit checks](../../tests/scm-garages.test.ts) cover the threshold,
+inversion, both hangar axes, overlapping garages and search margins.
+The Idlewood check measures the raised and shut heights and reads the
+object's collision flag.
+
+### Airfield doors and blocked hideouts
+
+The [airfield replay](../../tests/browser/hangar-doors.spec.ts)
+activates the two hangars and checks the live objects partway through
+travel and fully open. At the abandoned airfield the doors stayed shut
+with CJ on foot eight metres from the box. A Maverick staged there
+opened both leaves. The placements in `countn2_stream2.ipl` moved
+14 units apart on each side to X 383.477 and 426.117. At Las Venturas
+an approach on foot lowered the AT-400 door from Z 19.75 to 0.408.
+These checks read the game objects. Physical clearance for a taxiing
+aircraft and the rendered view from the cockpit remain open.
+
+The [forced close](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/garages.cpp#L1171-L1193)
+applies when a blocking vehicle has kept the garage open and CJ is
+more than 70 metres away. The [vehicle search](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/garages.cpp#L1833-L1858)
+goes backwards through the pool. It removes at most one unlocked,
+deletable vehicle touching the garage with its centre outside.
+The browser uses the storage pool of cars, bikes and aircraft.
+The [Johnson doorway test](../../tests/browser/garage-doorway.spec.ts)
+puts three bikes across the threshold. The last slot is mission-owned,
+so only the middle bike is cleared. A unit test checks 70 and 70.01
+metres and verifies that an ordinary close leaves the vehicles alone.

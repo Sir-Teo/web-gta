@@ -27,7 +27,9 @@ The pinned gta-reversed revision is
   previous-speed expression in CDoor uses the unadjusted point offset.
   The adapter preserves that asymmetry.
 
-The published constructor names axis Y. The selected iOS arm64 constructor
+The older gta-reversed constructor names axis Y. The later PC 1.0
+reconstruction in `Vehicles/boat.cpp` lines 147–150 uses axis Z.
+The selected iOS arm64 constructor
 at `0x10045ae8c`, initialization block `0x10045b068..0x10045b0ac`, stores axis
 **Z** for both Marquis and ordinary boats. Its Marquis limits are
 ±0.3141592741012573, direction 4 and axis 2. The actual boom therefore turns

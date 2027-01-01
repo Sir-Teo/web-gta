@@ -592,14 +592,10 @@ counted. Dispatch still observes the native wanted-specific pursuit-car budget.
 A live-world scenario retains twelve actual civilian cars and raises the wanted
 level through keyboard input, verifying that a police crew can still arrive.
 
-Pursuit selection now follows the pinned `FindPoliceCarMissionForWantedLevel`:
-blocking at zero/one star; otherwise a handbrake stop on the highest quarter,
-half, or three quarters of rolls at two, three, or four-plus stars. The old
-selector substituted ramming for that stop. Both initial dispatch and a driver
-resuming pursuit use the corrected selection. The existing blocking-steering
-adapter resumes when the suspect moves away; distant responders return to road
-pursuit instead of remaining parked. Explicit ram missions still use their
-existing collision/reverse handling.
+[Police pursuit selection](NATIVE_POLICE.md#pursuit-selection-speed-and-stopping)
+uses the supplied PC and Android mission numbers. Dispatch and returning
+drivers start in far blocking or far ramming. A blocker uses the handbrake
+when it reaches the predicted intercept. A rammer reverses after contact.
 
 ### Population types and encounters
 
@@ -1285,7 +1281,7 @@ Browser tests chain both standard fists and boxing against a civilian, follow th
 - **Ambient gang passenger witnesses.** A living drive-by passenger rolls the seated `GangMbr.ped` damage decision against the attacker's relationship when someone else in the car is wounded. If the selected response is foot flee, the passenger stops firing, leaves through the existing crew exit, retains health, and then runs from the attacker. The staged Chrome case selects this response explicitly; it does not establish its frequency under retail decision tables.
 - **Scripted rider vests.** `CEventDamage::AffectsPed` rejects instant-hit torso and buttock contacts for a ped wearing a vest, including copied vehicle witness events with the original hit piece. Scripted riders retain the vest flag across the seat-to-street transfer. A limb contact remains eligible, and the copied event still does not spend armour.
 
-- **Seated flight and pursuit by car.** `CTaskComplexFleeAnyMeans::CreateFirstSubTask` selects `MISSION_CRUISE`, `PLOUGH_THROUGH`, and cruise speed 40 for a seated ped. `ComputePersonalityResponseToDamage` instead maps both explicit `CarDriveMissionKillPed` and `CarDriveMissionFleeScene` selections to `MISSION_KILLPED_FARAWAY`, targeting the attacker ped. The PC far and close missions both switch at `distance >= FindSwitchDistanceFar`, so they can alternate outside the boundary. The port preserves that comparison and tracks the ped across scripted seat changes. `SteerAICarWithPhysics_OnlyMission` delegates to retail; the port approximates its steering with the existing road and direct-target controllers. A passenger can set up the shared car mission. The port limits this to idle scripted automobile occupants with an available scripted driver: it does not take over CJ's controls or an active script driving task. The vehicle restores its previous settings when the response ends unless another mission has already taken over.
+- **Seated flight and pursuit by car.** `CTaskComplexFleeAnyMeans::CreateFirstSubTask` selects `MISSION_CRUISE`, `PLOUGH_THROUGH`, and cruise speed 40 for a seated ped. `ComputePersonalityResponseToDamage` instead maps both explicit `CarDriveMissionKillPed` and `CarDriveMissionFleeScene` selections to `MISSION_KILLPED_FARAWAY`, targeting the attacker ped. The supplied PC `Control/carai.cpp` lines 1155–1187 switch to direct pursuit inside the straight-line distance and rejoin the road beyond the larger far distance. The driver keeps the current order at either boundary. The older reversed transcription alternated orders beyond the far distance. The browser tracks the actual ped across seat changes. For direct pursuit it steers at the current position as in `Control/carctrl.cpp` lines 5466–5472. A passenger can set up the shared car mission. The port limits this to idle scripted automobile occupants with an available scripted driver: it does not take over CJ's controls or an active script driving task. The vehicle restores its previous settings when the response ends unless another mission has already taken over.
 
 - **Ambient driver damage responses.** A traffic driver can receive an eligible passenger's copied damage event without a script borrowing the driver first. Nearby drivers who survive a direct hit from an identified attacker use the same seated decision, with the real attacker's relationship rather than always using the player column. A `FleeEntity` or `SmartFleeEntity` decision releases the driver through the normal traffic exit and starts a 60-unit tracked flee on foot. A nearby car can also hand over steering to the seated pursuit or `FleeAnyMeans` cruise response, then rejoin ordinary traffic when the response ends. An unarmed driver's unsuitable `KillPedOnFoot` selection against a gunman can fall back to the native avoid-cars cruise. Actual on-foot retaliation, offscreen driving responses, and the legacy fallback for unidentified attacks are not aligned by this change. These reactions do not replace an existing emergency, chase, parking or script driving task. Borrowed driver handles survive the handoff without copying the passenger's health or armour loss.
 
@@ -1587,8 +1583,10 @@ Known differences:
 
 ## Pedestrians in the path of a vehicle
 
-Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166, with the Vice City
-reimplementation (reVC, `src/control/CarCtrl.cpp`) for the stubbed scan.
+PC [the danger scan](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L2407-L2439)
+and [the warning](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/carctrl.cpp#L2490-L2616) agree with
+the iOS executable at 0x1001949b0 and 0x1001941b8. The response follows
+gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
 
 - `CEventHandler::ComputeVehiclePotentialCollisionResponse` (0x4C0C80) is fully
   reversed and needs no decision maker. For a vehicle faster than 0.05 units
@@ -1600,26 +1598,42 @@ reimplementation (reVC, `src/control/CarCtrl.cpp`) for the stubbed scan.
     passes, then mostly an evasive step and sometimes a dive.
   - Beyond 2 s, a honking player sends 2.5 percent of street peds running
     (not cops), 7.5 percent turn and shake a fist, and 10 percent turn to look.
+    The next 20 percent glance while keeping their current task. Both
+    looks target the vehicle for 1,300 ms with a 500 ms blend. A fresh
+    request preserves the blend and refreshes the deadline. The
+    [event tests](../../tests/ped-event-history.test.ts) check retargeting,
+    visibility, camera range and loss of the vehicle.
 - `CTaskComplexEvasiveStep` turns to face against the avoid direction and plays
-  `EV_step`, which backs about a unit away. `CTaskComplexEvasiveDiveAndGetUp`
-  turns to the dive direction, plays `EV_dive` (about 6.8 units forward, a
-  front animation), turns a quarter and gets up with `GETUP_FRONT`.
-- `CVehiclePotentialCollisionScanner` (0x603720) is a retail stub. The browser
-  raises the event every frame with the test of its Vice City ancestor,
-  `CCarCtrl::SlowCarDownForPedsSectorList`: inside an 11-unit box, within
-  4 units of height, ahead of the leading edge, due to be reached within 4 s,
-  and no further aside than half the width plus 0.5.
-- `CPedGeometryAnalyser::ComputeMoveDirToAvoidEntity` is a stub too. The avoid
-  direction points straight out of the path, on the ped's side.
-
-Known differences:
-
-- The scanner's interval is unknown, so the per-frame rolls may make peds
-  react more often than the original.
-- The clips' root motion is applied at a constant speed over the clip.
-- Cops are left out, so they neither dodge nor register the speeding and
-  vehicle damage crimes that `CTaskSimpleEvasiveDive` reports for them. The
-  dodge line is not voiced.
+  `EV_step`, which backs away 1.36 units and comes forward 0.45 at 60 Hz.
+  `CTaskComplexEvasiveDiveAndGetUp` turns to the dive direction, plays
+  `EV_dive` (6.62 units forward), turns a quarter and gets up with
+  `GETUP_FRONT`. Both use [forward root motion](SCRIPT_DIVE_MOTION.md).
+- The [warning](../../src/ped/nativeGetRunOver.ts) uses a 44-unit
+  half-width around CJ's ride and 11 around other vehicles. A traffic
+  speed scan uses 14. The pedestrian's origin must be within six units
+  vertically and within three of the slope. A sounding horn on CJ's
+  vehicle warns pedestrians within seven units. A moving vehicle warns
+  pedestrians beyond the front extent in the direction of travel,
+  less than one second away and within the right extent plus 0.35.
+- [ComputeMoveDirToAvoidEntity](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/PedGeometryAnalyser.cpp#L1151-L1168)
+  uses the signed distances to sides 1 and 3. The [projected
+  footprint](../../src/ped/nativeAttachedDive.ts) includes the centre
+  offset, pitch, roll and 0.35 padding. Ties go to side 3. The same
+  corners supply the leading face midpoint for the two-second test.
+  A combine's header is wider than the machine is long. A pedestrian
+  directly ahead gets a direction parallel to travel in that case.
+- [CMentalState](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/PedIntelligence.cpp#L2287-L2311)
+  shares a [three-second timer](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Peds/PedIntelligence.h#L329-L341)
+  between bumps with CJ (+1) and imminent vehicle collisions with CJ
+  driving (+2). A horn alone adds nothing. [Threshold checks](../../tests/native-ped-anger.test.ts)
+  cover levels above three and six, unsigned byte overflow and priorities
+  33 and 34. The events use the neutral decision column. A higher priority
+  task can prevent a response.
+- [Browser checks](../../tests/browser/native-evasive.spec.ts) include
+  a civilian, a beat cop, a pedestrian already fighting and the combine.
+  [Repeated contacts](../../tests/browser/bump-temper.spec.ts) check the
+  cooldown using staged sweeps. Exact scan order between multiple vehicles,
+  speech and the motion curve during the dodge still need comparison.
 
 ## Dragged out of a car and seeking a fallen suspect
 

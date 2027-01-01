@@ -32,7 +32,7 @@ Two failed downloads of the first scene used to send a new player straight to th
 
 Checking every actor uncovered a dropped prop in the second family scene. The bouquet names both the bone and its numeric tag. The [binding code](../../../src/animation/bind.ts) now accepts a tagged name if the tag identifies a unique frame with the matching name. Literal names and explicit IDs still take precedence. Two later models also have different names in their clips and their exported skeletons. Only those two models use the additional frame aliases.
 
-The [cast check](../../../scripts/research/check-cutscene-cast.mjs) bound and sampled all 805 non-player entries in 147 published scenes at the start, midpoint and end. This included all 212 entries in the 40 scenes checked for the early story. It excludes 146 player slots that depend on the current outfit. It does not load textures, render the results or assess whether the poses look right.
+The [cast check](../../../scripts/research/check-cutscene-cast.mjs) bound and sampled all 805 non-player entries in 147 published scenes at the start, midpoint and end. This included all 212 entries in the 40 scenes checked for the early story. The [food date audit](../FOOD_DATES.md) adds 80 script-selected combinations, four of them static props. The check excludes 146 player slots that depend on the current outfit. It does not load textures, render the results or assess whether the poses look right.
 
 ## Getting back to the next objective
 
@@ -299,6 +299,11 @@ inside the stop box at (2741.11, −2009.23). At 533.78 seconds RYDER_1 was the
 last pass, the count was ten and respect had risen from 34 to 37. Control
 returned on foot outside the garage with no stars.
 
+The [later campaign route](crash-checkpoints.md#continuing-to-home-invasion)
+uses a separate 16-pass save after Gray Imports. This reaches the
+same mission from a different campaign branch. The earlier missions
+in that branch include assisted travel, weapons and combat.
+
 ## Catalyst
 
 The player walked from the save point to Ryder. RYDER3A played for 86 seconds with nine cast members and track 720. The player drove the Picador to the train and exited with fists selected. The test spent multiple attempts punching the air before selecting the SMG via the HUD.
@@ -317,7 +322,16 @@ A second fresh run caught ten crates with 62.775 seconds remaining. The player w
 
 The player walked back inside and saved through the menu. The exported save records RYDER_3, 11 passes, 26 attempts and 44 respect.
 
-The optional `--through-getaway` driver follows that route. The train moves throughout the throws. When the last catch happens outside the measured bridge stretch the driver stops. The fight, crate and getaway inputs were run in sequence in the same browser. The combined command with the corrected seat check has only had a syntax check.
+The optional `--through-getaway` driver follows that route. The
+train keeps moving during the throws. The original driver stopped
+outside the measured bridge stretch. The [17-pass continuation](crash-checkpoints.md#starting-catalyst-from-slot-2)
+reached ten catches with 53.535 seconds remaining, then handed back
+the Picador near (2200.58, −1748.66). A wall blocks the direct turn
+west there. In a separate staged check, reversing north to y = −1726
+gave the Picador enough room to turn west through the crossing and
+reach the street. The driver still stops on an unmeasured rail exit.
+Append `--save` to `--through-getaway` to walk back to the disc and
+check the pass through Load Game after the getaway.
 
 ## Clean New Game follow-up
 

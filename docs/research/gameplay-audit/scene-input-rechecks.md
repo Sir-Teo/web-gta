@@ -13,6 +13,22 @@ Both failures ended PROLOG1 and set global 5353 to 1 before the intended skip. T
 
 The [opening replay](../../../tests/browser/opening-input.spec.ts) checks real script progression with emulated touch and controller input, along with an ordinary mouse click and a short Space press. The [controller tests](../../../tests/gamepad-input.test.ts) cover switching pads without a gap. A physical phone and controller remain untested.
 
+## Mouse drags in WebKit
+
+In the [on-foot camera test](../../../tests/browser/on-foot-camera.spec.ts),
+WebKit delivered six moves from (720, 450) to (870, 450) with the left
+button pressed. Each reported zero relative movement. The camera stayed
+still and the click detector counted no travel.
+
+[Mouse input](../../../src/input/Input.ts) uses the change in client
+position when both relative values are zero on an unlocked pointer.
+The same displacement feeds camera movement, the drag threshold for
+scene skips and the script's mouse sample. The [input tests](../../../tests/script-mouse-input.test.ts)
+cover left drag, right aim and pointer lock. The [pool replay](../../../tests/browser/pool-stroke.spec.ts)
+also passed in WebKit with the buttons released. The cue moved 1.16 m,
+all 16 balls moved, the opponent took a shot and the script gave CJ
+another turn.
+
 ## Cleaning the Hood
 
 The [earlier replay](hood-rechecks.md) left nine actors waiting on unloaded collision. In a staged replay, the script assigned those nine to area 5. Ryder left with the player. Each row below follows the original nine by identity.

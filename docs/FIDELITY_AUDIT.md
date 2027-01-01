@@ -9,6 +9,313 @@ Target selected by the user on September 17, 2026: one-to-one original PC 1.0 be
 - Algorithm research: gta-reversed revision `0076f9017b4aeef7433957ac2bd8b6988e9df166`, verified against the local checkout. Routines still calling the retail executable are not available implementations.
 - Original-game input traces and matched captures: **not established by this audit**.
 
+## Glen Park and Sweet’s next job (December 31, 2026)
+
+The [Doberman replay](research/STORY_TERRITORY.md#doberman-at-glen-park)
+takes Glen Park through street kills, three waves and the final target.
+Gang-war notices now wait behind mission text and show up in Brief.
+Chromium continued from the first dinner and call through a third
+safehouse save to Los Sepulcros. WebKit started after the call and
+reloaded the captured district with one income site. Combat, equipment
+and travel are assisted.
+
+The [recruitment check](research/STORY_TERRITORY.md#recruiting-at-grove-street)
+uses Aim, Recruit and Enter. Both browser engines reached the timed
+drive after Sweet and the two recruits boarded. The opening scene is
+skipped and walking is assisted. Fast staged approaches exposed a
+one-time door unlock check. The touch help now distinguishes
+Recruit from the later group orders. Sweet closes the Greenwood’s
+passenger door during boarding.
+
+The [rear-door checks](research/STORY_TERRITORY.md#rear-passenger-seats)
+cover a locked door, two simultaneous passengers and two orders
+competing for one seat. The original failure let the next passenger
+claim a door before the first passenger took the seat. The reservation
+now lasts through the seat transfer. The [Burrito tests](research/VAN_PASSENGER_POSES.md#getting-into-the-burrito)
+also cover van-specific back doors and cancellation during suspension
+rebound while loading the clips. Exact animation timing and additional
+vehicle groups remain open.
+
+The [cemetery replay](research/STORY_TERRITORY.md#the-cemetery-and-the-return-to-grove-street)
+checks Jump at the wall, defeats Kane and the defenders with assisted
+combat, waits for Sweet to unlock the getaway and returns to Grove
+Street. The next Johnson house reload retains 15 passes, 96 mission
+respect and the first date. Chromium completed both drives in one run, cleared
+two stars at Pay ’n’ Spray and saved with $400. A separate
+[passenger check](research/STREET_PASSENGER_COMBAT.md#passenger-windows-under-group-orders)
+caught and corrected the rear-left recruit leaning through the roof.
+Travel is assisted. Manual play and a timing comparison against PC
+remain open.
+
+[Gray Imports](research/gameplay-audit/crash-checkpoints.md#gray-imports-after-los-sepulcros)
+launches from the resulting save. Chromium broke the keypad, cleared
+the mission with assisted combat and reloaded 16 passes with C.R.A.S.H.
+stage 2. Both the staged arrival and the assisted drive passed.
+The [linked replay](research/gameplay-audit/crash-checkpoints.md#replaying-the-linked-saves)
+combined the full opening, the drive to the docks and 35.7 metres of
+dealer movement on recording 342 before an assisted interception. The full pursuit under player
+control remains open.
+
+From that 16-pass disc save, [Home Invasion](research/CLOSEST_STEALABLE_OBJECT.md#home-invasion-after-gray-imports)
+reached pass 17 and 99 mission respect using automated touch input
+through both drives and all three crate deliveries. The walk back to
+Grove Street, slot 2 save, reload and street exit retained the pass,
+Ryder stage 1 and $400. The replay reads
+game state for navigation. Earlier legs include staged weapons,
+assisted driving and combat.
+
+The [Catalyst continuation](research/gameplay-audit/crash-checkpoints.md#the-train-and-the-return-to-grove-street)
+cleared both guard waves, delivered ten crates and reached the spray
+shop with three stars. One run passed and saved with 18 passes, $300
+and 106 mission respect. A police car blocked the other attempt.
+Reloading the successful export started Robbing Uncle Sam at the street
+marker. The [docks replay](research/gameplay-audit/crash-checkpoints.md#robbing-uncle-sam-after-the-save)
+reached the warehouse through both keypad shots, loaded six physical
+crates and escaped through the service alley to Emmet's yard.
+A [second assisted pass](research/gameplay-audit/crash-checkpoints.md#the-service-alley-and-the-return-walk)
+continued to the Johnson house save disc. Slot 2 retained all 19 passes,
+111 mission respect and $300 through reload and exit. The [handoff tests](research/RYDER2_LOADING.md#releasing-the-mule)
+cover the truck lifting off the ground on release and a disabled hit
+volume that prevented Ryder taking scripted damage. The [object camera
+checks](research/SCRIPT_CAMERA_TRANSITIONS.md#object-modes) also cover the
+view through the cargo bay. The [throw check](research/RYDER2_LOADING.md#throwing-a-crate)
+follows Ryder's hand through release, flight and the original
+explosion branch against a stationary truck. [Drop checks](research/CLOSEST_STEALABLE_OBJECT.md#forced-drops-and-collisions)
+cover clearance at the hand, the release velocity and the holder's
+collision exception. [Gang passengers](research/RYDER2_LOADING.md#gunfire-on-the-road)
+now fire from the animated weapon across four directions and hold
+their aim between bursts. The [passenger checks](research/STREET_PASSENGER_COMBAT.md#cj-as-the-passenger-target)
+cover CJ in a sedan and on a motorcycle, protection during a burst
+and terrain changes while the script holds each vehicle.
+
+[Running Dog](research/gameplay-audit/crash-checkpoints.md#running-dog)
+continued from that 19-pass save. The runner now follows the script's
+changes to the active run cycle. The assisted chase, return walk, save
+and exit reached 20 passes, 114 mission respect and $300.
+
+[Wrong Side of the Tracks](research/gameplay-audit/crash-checkpoints.md#wrong-side-of-the-tracks)
+continued from that save. Smoke cleared all four riders, CJ returned
+on the Sanchez and the save reloaded at 21 passes, 119 mission respect
+and $300. The chase used automated touch steering with live train and
+bike positions. A separate [Sanchez test](research/PLAYABLE_BIKES.md#steering-on-the-rear-wheel)
+checks steering while only one wheel has support.
+
+[Just Business](research/gameplay-audit/crash-checkpoints.md#just-business)
+reached 22 passes and 129 mission respect from that slot. CJ drove
+to the plaza, cleared both fights with Smoke and fired from the back
+of the bike. He returned on foot and reloaded at the Johnson house.
+The replay assists travel and aim. The bike's health follows the
+mobile settings. Chrome and WebKit also checked the guard placements
+and the [passenger controls](research/PLAYER_BIKE_PASSENGERS.md#controls-and-ownership).
+
+[Management Issues](research/gameplay-audit/crash-checkpoints.md#management-issues)
+started from the 22-pass slot. Street replays exposed a walking camera
+that stopped turning near a wall. The [camera checks](research/gameplay-audit/crash-checkpoints.md#turning-at-the-storefront)
+now compare the same stick movement in the open and against a wall.
+The [bumper tests](research/gameplay-audit/crash-checkpoints.md#approaching-the-elegant)
+keep the chosen door while CJ crosses the front of the car.
+Two [touch drives from the house](research/gameplay-audit/crash-checkpoints.md#from-the-house-to-a-dry-landing)
+passed after CJ jumped onto the pier. In one, CJ returned on foot
+and saved. Reloading and stepping outside kept STRAP_3, 23 passes,
+134 mission respect, $300 and no stars. On the second walk a car
+blocked the return. The [camera check](research/SCRIPT_CAMERA_TRANSITIONS.md#two-restores-in-one-update)
+covers the cut back to CJ on the first frame of the pass.
+
+[House Party](research/gameplay-audit/crash-checkpoints.md#house-party)
+exposed an [entry timeout during a sprint stop](research/gameplay-audit/crash-checkpoints.md#a-sprint-stop-at-burger-shot).
+The automated touch replay drove from home to Burger Shot and back,
+answered OG Loc's call and cleared all three waves. Sweet retained
+100 health. The slot reloaded with STRAP_4, 24 passes, 144 mission
+respect, $300 and no stars. Combat uses live target and ally positions
+to steer the touch reticle. Chromium and WebKit checked the call and
+both evening scenes separately.
+
+The [César drive](research/gameplay-audit/crash-checkpoints.md#high-stakes-low-rider)
+exposed the loss of a parked lowrider across a cutscene. After the
+ownership fix, CJ returned to the same car and drove to the six-car
+grid from the Johnson house save. Two automated touch drives from
+the House Party slot won in 100 and 93 seconds. On the second drive
+CJ returned from the pier, saved at home and reloaded with first
+place, 93 seconds, CESAR_1, 25 passes, 144 mission respect and $1,300.
+The next visit to Sweet started Reuniting the Families.
+
+The [motel stair test](research/gameplay-audit/crash-checkpoints.md#the-motel-stairs)
+checks both flights while crouched. An ordinary run could get up
+the first flight before the fix. The crouched approach used in
+the mission stalled at a 20 cm lip.
+
+The [vent descent check](research/gameplay-audit/crash-checkpoints.md#the-motel-vent)
+covers a second obstacle. A wounded officer used to lose his scripted
+descent and stay above the hall. Both browser engines now read the
+last frame the mission needs before placing him on the floor.
+
+The [touch run from the race save](research/gameplay-audit/crash-checkpoints.md#reuniting-the-families-from-the-race-save)
+cleared the motel, roof and both passenger shooting sequences.
+Chromium and WebKit resumed at the freeway exit with 115 health.
+The house save restored 26 passes, 159 mission respect, $1,326
+and the Green Sabre contact. The replay uses live actor positions
+to guide aim. Manual play on a phone remains open.
+
+The [Green Sabre touch replay](research/gameplay-audit/crash-checkpoints.md#the-green-sabre-from-the-rescue-save)
+reached Sweet twice from that house slot and cleared both fights.
+The first Angel Pine disc save reloaded with 27 passes, $1,326,
+159 mission respect and 125 health. Resume from the mission autosave
+kept CJ's 92 health and 30,000 camera shots. The old income script
+removed its pickup when the saved timer expired.
+
+At the [Badlands cabin](research/gameplay-audit/angel-pine.md#the-cabin-doorway-in-badlands)
+the witness could spend over a minute walking into a low collision
+face across the exit. After the movement change the script took him
+through the doorway and into the getaway car in Chromium and WebKit.
+Those checks staged travel and the guards' deaths.
+A [touch replay from the 27-pass save](research/gameplay-audit/angel-pine.md#badlands-from-the-green-sabre-disc-save)
+made both rides, photographed the witness and delivered the proof.
+Resuming the resulting autosave and answering the call opened Catalina.
+A second run went straight from the hand-in through the call and disc save.
+Both Angel Pine slots reloaded with 28 passes and the new marker.
+
+The [airfield and doorway tests](research/GARAGE_SERVICE.md#airfield-doors-and-blocked-hideouts)
+measure door travel during an approach on foot and by helicopter.
+They also check which bike is removed when CJ leaves a blocked
+garage behind. Both Chromium and WebKit passed.
+
+## Automobile contact damage (December 31, 2026)
+
+Cars now record [pedestrian impacts](research/VEHICLE_DAMAGE_GATES.md#automobile-contacts)
+alongside other contacts. The largest impulse wins before the
+pedestrian's walking motion reduces the damage. Front and rear
+collisions with other vehicles receive the PC indoor adjustment.
+The controller still uses a capsule for the injury probe and the
+player's damage multiplier follows the mobile build.
+
+## Waiting to leave a moving vehicle (December 31, 2026)
+
+PC `CVehicle::CanPedJumpOutCar` applies the 10% slowdown per check
+on aircraft and on recently tipped automobiles. The browser used a
+fractional power of 0.9 on every physics step. The [shared slowdown](../src/simulation/nativeVehicleExitSpeed.ts)
+now uses the game clock. A car or quad tipped below 0.3 on the up
+axis loses its exception at one second after impact. A pilot can
+still jump at any altitude once planar speed squared reaches 0.1
+in native units.
+
+The [unit checks](../tests/vehicle-exit-speed.test.ts) cover 25 and 60
+checks per second. The [helicopter check](../tests/browser/rotorcraft.spec.ts)
+starts each of two physics steps with the same 5 m/s drift. Only
+the second has a game tick. On that tick the fixed reduction takes
+speed to 3.67 m/s. Chromium and WebKit also reached the ordinary
+step-out state. Two-wheeled bikes retain the separate Android
+low-speed rule. Original PC traces remain open.
+
+## Food dates and passenger boarding (December 31, 2026)
+
+The [Denise replays](research/FOOD_DATES.md) cover seven entrances and
+all six dinner settings. The earlier checks missed an empty diner seat
+and a view of the sky during DATE5B. The renderer now takes the extra
+cast from the script, uses the final offset for the camera and models,
+and preserves the orientation of the Burger Shot trays. The food date
+flag commits the door while both actors stay at street coordinates.
+
+Chromium and WebKit replays cover ratings of 20 and 10 from an initial
+15, the corresponding date counters and recovery after suspension.
+[Gift and kiss replays](research/FOOD_DATES.md#action-at-pickup) add a
+single touch after a script poll. They check the two animation clocks,
+the flower transfer and a saved rating of 21. A loaded animation now
+starts on the next task update even during a catch-up frame.
+The skip replay checks Denise follows CJ into a staged car, crosses
+the bridge with him, gets out and follows him to the restaurant.
+They return in the same car and walk to the home marker.
+This trip stages the unlock and uses script tasks to drive and walk.
+
+A [separate replay](research/FOOD_DATES.md#burning-desire-and-the-first-save)
+crosses the donut shop marker from a branched save, earns the unlock
+through Burning Desire and checks a Johnson house save on either side
+of the first dinner. It stages two approaches, skips the opening scene
+and assists combat and travel. Both browsers also start from a pending
+grant, answer the Doberman call and launch the mission after reloading.
+The guard against a call interrupting the date result is inferred.
+Continuous progression from New Game remains open.
+Manual controls, physical phones and matched PC captures remain open.
+
+## BMX and NRG-500 challenges (December 31, 2026)
+
+[Chromium and WebKit runs](research/STUNT_CHALLENGES.md) use the parked
+bikes and check the BMX skill threshold, both preview paths, time
+bonuses, new records, $1,000 payouts and two timeout paths. The BMX
+test holds the pedal through one ring after setting the heading.
+The other positions are staged. The current mobile countdown and
+bonus differ from the PC script. Full rides and PC timing remain open.
+
+## Gym workouts (December 31, 2026)
+
+The [Ganton replays](research/GYM_WORKOUTS.md) cover all four machines
+on Chromium and WebKit with staged access. Both weight exercises
+check two reps and a personal best. The player now keeps the prior
+pose during consecutive lift commands and both props follow the
+rendered hands. The cardio tests change levels, build power and
+measure distance. The bike test quits and the treadmill test checks
+a fall and recovery. Long workouts and physical-device timing remain
+open.
+
+## Club and beach dancing (December 31, 2026)
+
+The [dance replays](research/CLUB_DANCE.md) exercise the four on-screen
+arrows, hold-to-quit confirmation, paused poses and progression checks.
+The partner can now finish a move between script ticks and start the
+next one. A single visit passed all three club thresholds. The
+[lowrider check](research/CLUB_DANCE.md#lowrider-contest) covers all
+eight hydraulic directions, timed scoring and early exit. A direct
+SWEET6 launch also checked a changed wager, attached passenger, all
+75 cues, the $102 payout and the challenge unlock. A separate
+[Unity Station replay](research/CLUB_DANCE.md#repeat-challenge-at-unity-station)
+stages that unlock, talks to the organizer and checks three ineligible
+entries, forfeiture and a win. A [connected run](research/CLUB_DANCE.md#returning-in-the-story-car)
+enters the repeat challenge with the actual story unlock, Savanna and cash.
+The beach
+replay verifies the scripted garage drive and
+mission pass on touch and keyboard. Travel and input timing are assisted.
+Physical phone latency and matched PC 1.0 visuals remain unverified.
+
+## Basketball (December 31, 2026)
+
+The [court replays](research/BASKETBALL.md) cover both idle tricks,
+one- and two-point shots, rebounding under the fixed camera, and a
+challenge score recorded on exit. Chromium also checks the two-contact
+running dunk through attachment, travel to the rim and landing.
+The replays stage the unlock and approach and time the shot against
+the animation. Physical device checks and PC comparisons remain open.
+
+## Casino machines (December 31, 2026)
+
+The [machine replays](research/CASINO_MACHINES.md) exercise a slot spin
+and two video poker hands with the touch controls. The poker replay
+selects the maximum coin and fixes two deck orders to check a royal
+flush, a loss and the eight-digit cash display. The slot replay checks
+a random outcome against the three reel positions. Both keyboard
+replays check the wallet and fresh input after Resume. Travel and city
+access are staged.
+
+The [table checks](port/README.md#table-games-on-touch-screens) now
+reach the million-dollar limit with skill and cash staged. The
+[Inside Track replay](research/CASINO_MACHINES.md#inside-track)
+uses the shop terminal, checks a refund and re-entry, and follows a $255
+ticket through a race and settlement using touch input. A
+[credit replay](research/CASINO_CREDIT.md) carries blackjack debt and
+earned skill through Resume. A separate staged debt triggers two
+collection calls, a pursuit and cleanup on repayment.
+
+## Shooting range (December 31, 2026)
+
+The [range replay](research/SHOOTING_RANGE.md) checks three shooting
+directions, camera clearance, aim and exit. A fresh campaign passed all
+six available rounds. With city access staged, Chrome played all twelve
+rounds and restored the four weapon skills, range progress, $10,000 award
+and inventory after Resume. The attachment test checks the shotgun and
+rifle against the camera direction after the scripted weapon changes.
+Matched captures are still needed for poses, camera motion, competitor
+pacing and alternate weapon ammunition. Chrome and WebKit recovered
+from a [dropped clerk request](research/SHOOTING_RANGE.md#shop-loading-and-recovery).
+Intermittent WebKit stalls before Start Game remain open.
+
 ## Gameplay and APK comparison (December 24, 2026)
 
 Base revision `7126fbc3` with local changes. The modified Android 2.11.311
@@ -877,14 +1184,13 @@ still under the set-out task. Regression: `tests/browser/car-exit-still.spec.ts`
 
 ## Gang members' weapons
 
-A gang party carried at most one pistol, on strong turf in an armed or wanted pursuit (authored). CPopulation::AddPed
-gives a third of the gang members it creates (CGeneral::RandomBool(33)) a random one of their gang's three weapon
-choices that are not unarmed (CGangInfo::GetRandomWeapon): CGangs::Initialise sets Ballas pistol and Micro SMG,
-Families and Vagos pistol, Da Nang Boys and Aztecas pistol and Micro SMG, Mafia Desert Eagle, Triad pistol and AK-47,
-and the script's SET_GANG_WEAPONS overrides them (main.scm's MAIN thread gives the Families a Desert Eagle, an MP5 and a
-knife; Ryder's second mission a pistol and Tec-9). The browser draws the same way for every party member
-(`src/simulation/nativeGangWeapons.ts`, `pedestrians.gangWeaponRandom` for probes). Authored: a melee choice the ped
-catalog cannot arm (the knife) leaves the member unarmed; drive-by crews and war attackers keep their own guns.
+The [PC population constructor](research/FORCED_RANDOM_CAR_MODEL.md#passenger-weapons)
+uses a 33% arming chance, then draws from the configured slots. The browser uses that rule
+for gang parties on foot and the shooter in an ambient attack car. Ballas, Da Nang Boys and
+Aztecas start with pistol and Micro SMG choices, Families and Vagos with a pistol, Mafia with
+a Desert Eagle, Triads with a pistol and AK-47. SET_GANG_WEAPONS overrides the choices.
+The hundred-tag reward changes the Families' weapons to a Desert Eagle, an MP5 and a knife.
+A melee weapon cannot start a drive-by. The gang war wave still issues its own Micro SMG.
 
 ## Roadblock crews
 
@@ -1075,13 +1381,12 @@ dresses each member in a resident model. The browser keeps the same mask and cur
 drive-by crews take resident models (the whole group only while nothing is resident), and the dev state's
 `pedestrians.gangs` lists what each gang has streamed.
 
-Traffic never carried gang cars. The same streamer keeps one random cargrp.dat model per active gang resident
-(`ms_loadedGangCars`, groups 18 to 27 of the file), CPopCycle::Update gives gangs their share of the zone's cars
-(the popcycle gang column scaled by the zone's summed gang strength over 100, capped at a half) and gang cars carry
-gang members. CCarCtrl::ChooseModel, which decides when a spawned car is a gang car, is a retail stub, so the browser
-draws each traffic car against that share (authored) from the dominant gang (PickGangToCreateMembersOf) with a
-resident gang model at the wheel; the dragged-out driver keeps his gang. Drive-by crews arrive in the gang's resident
-car rather than any traffic model. `fleet.gangCars` in the dev state lists the resident gang cars.
+Traffic keeps one random cargrp.dat model per active gang resident (groups 18 to 27).
+The browser applies the popcycle share and then [weights the choice of gang by zone
+strength](research/FORCED_RANDOM_CAR_MODEL.md#gang-traffic). A blocked or missing gang car ends
+that attempt. The driver keeps the gang on ejection. The dev state lists the resident
+models under `fleet.gangCars`. An ambient attack also needs a free traffic slot and a
+successful passenger draw. Scripted gang war waves keep their mandatory passenger.
 
 Every traffic car took a zone roster driver. CPopulation::FindSpecificDriverModelForCar_ToUse seats a fixed driver
 in some cars first: the Stretch's chauffeur (`wmych`), a cab driver in the Taxi and Cabbie (two per city,
@@ -1893,12 +2198,17 @@ mission objects. [Map and mission props now share the calculation](../src/simula
   `EV_dive` and get up, raise their hands or shake a fist, and a honking
   player makes more of them move or turn. Before this they walked into cars
   without reacting. See [the combat notes](research/COMBAT_AND_POPULATION.md).
-- The scan that raises the event is a retail stub, so its Vice City ancestor
-  stands in.
-- Verification: seven unit tests cover the scan and the response. A browser
-  test drives the empty car at a ped with the horn on and checks that it
-  dodges out of the lane. It and the car-kills-ped test passed five repeats
-  each. The street life and traffic tests pass.
+- The warning follows the PC vehicle scan. The dodge uses the
+  [projected sides](../src/ped/nativeAttachedDive.ts), including a
+  vehicle's centre offset and the width of a combine's header.
+  [Repeated contacts](../tests/native-ped-anger.test.ts) distinguish
+  an imminent collision from the horn and share the anger timer with
+  a bump on foot.
+- [Live cases](../tests/browser/native-evasive.spec.ts) cover a civilian,
+  a cop, a pedestrian fighting CJ and a civilian in front of a combine.
+  The idling-car test holds the horn key and checks the rendered head
+  target, blend and expiry without a turn or dodge. Both evasive clips
+  now use [forward extraction and an entry blend](research/SCRIPT_DIVE_MOTION.md).
 
 ## HUD ammo readout
 
@@ -1971,19 +2281,48 @@ mission objects. [Map and mission props now share the calculation](../src/simula
 
 ## Cars on their roofs
 
-- A car on its roof used to stay there unharmed. `CAutomobile::VehicleDamage`
-  (reversed) takes 4 health per frame from any upside-down car that is not the
-  player's, so it catches fire below 250 and blows up about five seconds later.
-- The player's own car is handled by `CPlayerInfo::Process`, a retail stub.
-  The browser uses its Vice City ancestor: every 32 frames at 30 fps it adds 2
-  for a car on its roof or 1 on its side, while the car is slower than 0.05
-  units per frame and out of water, and clears the count otherwise. Past 6 it
-  caps health at 249, which sets the car alight.
-- Known difference: the Vice City rule also marks the engine as damaged, and
-  the browser does not track engine status.
-- Verification: two browser tests flip the Greenwood. Empty, it drops below
-  250 and is wrecked. With CJ inside, it keeps its health for two seconds and
-  is capped at 249 soon after. The other car browser tests pass.
+- [CAutomobile::VehicleDamage](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Automobile.cpp#L1773-L1802)
+  normally takes 4 health per native time step from an inverted car outside
+  the player's ride. Below 250 it catches fire and blows up about five seconds
+  later. A remote-controlled car, a submerged car and a script-protected car
+  skip both the drain and the recorded impact while inverted. The
+  [rollover tests](../tests/car-upside-down-flag.test.ts) also check that
+  an upright car still takes the impact and a passenger seat counts as CJ's
+  ride. Water damage and remote detonation run separately.
+- PC [CPlayerInfo::Process](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/player.cpp#L1488-L1518)
+  agrees with iOS 2.01 (0x1002541a8–0x1002542b0). [The player
+  counter](../src/simulation/nativeCarDamage.ts) samples every 32 game
+  frames, including when CJ rides as a passenger. A sample resets the
+  count unless CJ is aboard an inverted automobile or boat, clear of
+  submersion and moving at less than 2.5 m/s in three dimensions.
+  A vertical up component below −0.5 adds two. Other negative values
+  add one. Above six the game caps damageable vehicles at 249 health.
+  Switching seats between samples preserves the count.
+- The automobile branch (iOS 0x10025562c) also sets the engine status
+  to 225 and clears the fire creator. The player check includes the
+  quad and aircraft, which inherit the automobile base class.
+- [Greenwood flips](../tests/browser/native-upside-down.spec.ts) check
+  the empty car burns down and explodes, while a car carrying CJ stays
+  healthy for the first two seconds before the cap. The [remote
+  Bandit](../tests/browser/remote-control.spec.ts) stays intact on its roof.
+
+## Engine fire and mission checks
+
+- [IS_CAR_ON_FIRE](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/script6.cpp#L1005-L1019) accepts
+  an attached fire, automobile engine damage of at least 225, or
+  health below 250. [The Greenwood test](../tests/browser/car-entry-fire.spec.ts)
+  checks same-tick script attachment and removal, weapon ignition,
+  a health write, script takeover and repair. Entry tests still use
+  the attached fire alone.
+- [VehicleDamage](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Automobile.cpp#L2222-L2245)
+  sets 225 once on ignition, resetting the timer. The BF Injection
+  has smoke bands at 600 and 400. [StartFire](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/Fire.cpp#L251-L257)
+  rejects a burning engine. [StartScriptFire](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/Fire.cpp#L682-L693)
+  and [ExtinguishCarFire](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Vehicle.cpp#L2638-L2652) lower
+  a burning engine to 215. [Area cleanup](../tests/native-all-vehicle-damage.test.ts)
+  also resets automobile timers, including quads.
+- Still to compare are aircraft crash paths, garage restoration,
+  passenger speech and fire attribution to scenery.
 
 ## Car component groups
 
@@ -2440,8 +2779,8 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   - One cruiser in eight also takes a 400 ms reverse when its movement clock crosses 30 seconds and the bridge is open.
     Offscreen obstacle retirement waits 31 seconds so the native recovery can run first.
   - A temporary action keeps the jam check off until the steering clears it
-    as it runs out, which restarts the jam clock (and, for `TEMPACT_BRAKE`,
-    the movement clock). The port had let the frame a pedestrian's wait ended
+    as it runs out. Both `TEMPACT_WAIT` and `TEMPACT_BRAKE` restart
+    the jam and movement clocks (iOS 0x10019881c jumps to 0x100198c64). The port had let the frame a pedestrian's wait ended
     count as a jam, which turned most cars that had waited to
     `DRIVINGSTYLE_AVOID_CARS`.
   - A car on its roof (up.z under −0.7) waits (`TEMPACT_WAIT`) for 1000 ms,
@@ -2566,27 +2905,16 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   - `_1` heads for the destination and becomes `_2` within 1.5 units.
     `_2`'s crew leaves the car and it stops for good once the player is
     within 13 or beyond 70, or no longer wanted.
-  - That mission's steering is in the unreversed `SteerAICarWithPhysics`.
-    The cars drive straight at the destination, then at the player.
-  - `BLOCKPLAYER_FORWARDANDBACK` steering is unreversed too, so those cars
-    ram like `RAMPLAYER_CLOSE`.
-- Cops on foot are the level's default cop with a pistol, on the ground at
-  the spawn point, facing the target. `CTaskComplexBeCop`'s run to the
-  target first is not ported; they join the pursuit where they stand.
-- gta-reversed's conditions for the cop pieces and the two-quick-car pieces
-  (`wanted < 1 && vehicle`) would send police at a player with no stars.
-  The one-car pieces' `||` is read for them too.
-- Verification: unit tests cover each type's conditions, the 4 s hold, the
-  frame slicing and the retail count. A browser test stands a one-star
-  player in the set piece west of Grove Street and sees its two cops
-  arrive.
-
-- Set-piece cops (2026-09-20): `CSetPiece::TryToGenerateCopPed` gives the cop `CTaskComplexBeCop` with a
-  `CTaskComplexGoToPointAndStandStill` (run, radius 0.5) to its target; `CTaskComplexWanderCop` runs that go-to only
-  while `ShouldPursuePlayer` is false (a clean wanted level), otherwise the pursuit starts at once. The browser now
-  sends a cop spawned at wanted level 0 running to its target (`sendOfficer` with an arrival radius), then it stands
-  and wanders as a cop; at any wanted level it joins the pursuit where it stands, as before. `CWanted::
-  CanCopJoinPursuit` is not ported.
+  - [PC set-piece checks](research/NATIVE_POLICE.md#set-piece-dispatch)
+    cover the strict 1.5, 13 and 70 unit cutoffs. A quick blocker holds its
+    line with the wheels straight until the player exits or moves away.
+- A foot ambush needs at least one star and a player on foot. If the second
+  officer cannot spawn, the first is removed and the next slice can retry.
+  Officers who join pursuit act immediately. A cop can run to the helper
+  point if the player loses the wanted level during loading.
+- The [dispatch tests](../tests/native-set-pieces.test.ts) cover all eight
+  types, batches, cooldown and retail count. [Browser checks](../tests/browser/native-set-pieces.spec.ts)
+  cover the pair west of Grove Street and both car approaches.
 
 ## Police reaching a player on foot
 
@@ -2645,23 +2973,68 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   their browser checks. The texture and model workshops also passed all 26
   browser checks, including keyboard navigation and narrow viewports.
 
+### Trucking at Flint County
+
+- The [drive from Angel Pine](research/TANKER_COMMANDER.md#from-the-badlands-save-to-flint)
+  used synthetic touch and position feedback through the Dillimore firefight
+  and Flint delivery. The tanker stayed linked in all 202 road samples.
+  Resume restored the 29-pass autosave and $6,326 at the depot. CJ reached
+  the first trucking job on foot.
+
+- [Touch deliveries](research/TANKER_COMMANDER.md#first-trucking-delivery)
+  cover the first late and on-time fees, the second job's damage allowance
+  and [a three-star pursuit](research/TANKER_COMMANDER.md#third-delivery-under-pursuit)
+  with a reload at three jobs and $4,485 in earnings. A late
+  [fourth delivery](research/TANKER_COMMANDER.md#fourth-delivery-to-angel-pine)
+  restored four jobs and $5,985. The on-time run restored $7,485. The
+  [San Fierro delivery](research/TANKER_COMMANDER.md#fifth-delivery-to-san-fierro)
+  exposed a [support leg crash](research/TANKER_COMMANDER.md#trailer-contact-at-full-reach).
+  After the fix the run restored five jobs and $11,285. The
+  [sixth delivery](research/TANKER_COMMANDER.md#sixth-dispatch-and-trailer-recovery)
+  restored six jobs and $16,285 after a three-star chase. The next
+  attempt correctly required Las Venturas. Transferring those trucking
+  counters to a later story save let the [seventh drive](research/TANKER_COMMANDER.md#northern-dispatches)
+  reach the fenced yard and restore seven deliveries and $23,215.
+  Travel to the contact and back to the save disc was staged. The
+  [eighth job](research/TANKER_COMMANDER.md#eighth-delivery-and-depot-handoff)
+  earned four stars on departure. With the middle of the trip staged,
+  the last junction and depot scene restored eight jobs, $33,215 earned
+  and the $2,000 Flint asset. A [recovery test](research/TANKER_COMMANDER.md#recovering-a-detached-trailer)
+  exposed a parked trailer that stopped deploying its legs. After the fix,
+  a five-metre separation at the depot led to a successful touch-controlled
+  reconnection, timer reset, payout and reload. A [continuous coastal drive](research/TANKER_COMMANDER.md#continuous-eighth-drive-by-the-coast)
+  kept the trailer attached across 632 samples and reached the destination
+  with 290 health. The same payment, counters and asset survived reload.
+  The inland route and remaining alternate destinations still need checks.
+
 ### Police pursuit of a suspect in a car
 
-- PC `CarAI.cpp` (`FindPoliceCarMissionForWantedLevel`, `UpdateCarAI`, and
-  `MellowOutChaseSpeed`), pinned at `7beed6d04dc4a113dcce06e096c1d432882896de`:
-  regular pursuers select far blocking or a handbrake stop, not random ramming.
-  The stop share is 0 through one star, 1/4 at two, 1/2 at three, and
-  3/4 at four or above. This corrects the older browser ram/block claim.
-  The existing blocking-steering adapter also enters the stop after reaching
-  its intercept and resumes when the suspect moves away. At two stars, an active close mission's
-  cruise drops from 34 to 30 inside 20 units and to 27 inside 10, by 3D distance.
+- [Scripted arrests](research/NATIVE_ARREST_TASK.md#following-a-suspect-into-a-vehicle)
+  distinguish an initially seated driver from one boarding during a foot
+  chase. A boat arrest keeps the suspect's handle across disembarkation.
+  Chromium and WebKit covered both CJ and a scripted Speeder driver.
+- The [pursuit comparison](research/NATIVE_POLICE.md#pursuit-selection-speed-and-stopping)
+  supersedes the selector in gta-reversed 7beed6d. PC `carai.cpp` and
+  Android 0x3c668c select far blocking or far ramming. The ram share is
+  zero through one star, 1/4 at two, 1/2 at three and 3/4 at four or above.
+  Blockers brake after reaching the intercept. Both close missions use
+  3D distance for the speed adjustment. Police bikes have a separate
+  20,000 ms dismount timer. The PC project marks UpdateCarAI as a draft.
+  A matched original PC drive remains open.
 - PC `CarCtrl.cpp` (`SteerAICarWithPhysics_OnlyMission`): the shared ram target
   uses relative 3D speed to decide when to turn in. A close police rammer that
   touched the suspect's chassis on the last physics step reverses for 800 ms
   if the suspect is slow, or 50 ms otherwise, unless a ram turn is active.
   The contact does not have to win the damage record.
-- Native road rejoin decisions and the warning to
-  the suspect's passenger are not part of this port.
+- [Pursuit routing](research/NATIVE_POLICE.md#end-of-a-far-mission-route)
+  now checks the rural detour, switch-frame aim and success of road
+  reentry. [Reversing checks](research/NATIVE_POLICE.md#reversing-after-a-collision)
+  cover forward speed cutoffs, turning limits and the last frame of
+  contact recovery. The [pursuit warning](research/NATIVE_POLICE.md#passenger-pursuit-warning)
+  reaches the passenger speech handler. Playback needs the missing
+  context 38 recordings. [Overtaking and oncoming tests](research/NATIVE_POLICE.md#overtaking-and-oncoming-vehicles)
+  cover waiting, acceleration, steering and turns on the handbrake. A [two-car test](../tests/browser/script-car-drive.spec.ts)
+  checks 3D gaps and planar speeds in the follow mission.
 
 ## Crimes against pedestrians
 
@@ -2835,8 +3208,8 @@ ancestor (reVC), in `weapons/nativeFirstPerson.ts`.
   - The ped turns with the camera. Jumping is refused. The walk keys strafe on
     the GunMove clips, because with a mouse
     `CPad::GetPedWalkUpDown(ped)` reads the left stick.
-  - Weapon cycling is ignored in these modes (VC `ProcessWeaponSwitch`; SA's
-    is a stub).
+  - PC `CPlayerPed::ProcessWeaponSwitch` blocks manual cycling in these
+    modes. The camera permits automatic replacement when film runs out.
 - Cameras:
   - Rockets follow `CCam::Process_Rocket` (0x511B50, reversed): FOV 70, the
     head bone plus 0.1 up, `ClipAlpha`'s −85.5° to 60°, and a 0.15 near
@@ -7325,7 +7698,14 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
   - a fresh pick longer than 8 units (the bounding box's y extent) is dropped, to be picked again next time;
   - the first car's colours are kept with the model for the later cars, until the player takes one;
   - a fresh pick starts from colours −1, whatever the IPL row says.
-- **Not ported:** the tractor, combine and hot-dog behaviours.
+- [Farm generators](research/COUNTRYSIDE_SAVES.md#farm-traffic-during-the-day)
+  assign tractors and combines a driver at eligible daytime road links.
+  The [hot-dog test](../tests/browser/hotdog-van.spec.ts) covers the vendor
+  and purchase. [Combine tests](research/COUNTRYSIDE_RETURN.md#why-the-combine-missed-the-crop)
+  cover animated blades, plant damage, occupant removal, vehicle audio
+  and the 20-frame debris sequence. The farm tests distinguish the
+  170- and 255-unit removal ranges with fixed camera settings. Check
+  the remaining farms and removal during a sustained drive.
 
 ## World objects audit
 
@@ -7387,7 +7767,19 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 ## Player weapons audit
 
 - **Held weapons:** the inventory tracks the weapons the player holds (CPed::m_aWeapons). Explore starts with the whole arsenal, a port choice. Busted or Wasted leaves only fists, and the saved game keeps what is held.
-- **Cycling:** the weapon wheel walks the held weapons in slot order. Before, it walked every weapon in the game, so a busted player could still pick a katana. The switch rules themselves (ProcessWeaponSwitch) are unreversed.
+- **Cycling** follows slot order and skips unusable weapons according to
+  `CWeapon::HasWeaponAmmoToBeUsed`. Empty weapons stay in their slots.
+  The supplied matching `PlayerPed.cpp` uses a separate test after the
+  last round. [Inventory](../src/weapons/Inventory.ts) looks down through
+  lower slots for a positive total, even on a melee weapon, then falls
+  back to the occupant of slot zero. An empty detonator tries the satchel
+  slot first. [Unit cases](../tests/weapon-reload.test.ts) cover both scans.
+  The [browser checks](../tests/browser/empty-weapon.spec.ts) use the final
+  SMG shot and five first-person modes. The [minigun check](../tests/browser/minigun-spin.spec.ts)
+  keeps the empty gun spinning until the trigger is released. Chromium
+  and WebKit also verified that a manual switch is ignored while free
+  aiming and queued during a reload. Co-op, frenzy restrictions and
+  switch timing during other tasks remain unverified.
 - **CPed::GiveWeapon:** a weapon not held takes its slot. Whatever else sat there is dropped, and its total ammo carries over for the shotgun, SMG and rifle slots. Topping up a held weapon reloads its clip at once (CWeapon::Reload).
 - **Millisecond counters:** the climb's give-up timer and the jump's forward push count GetTimeStepInMS truncated once a 30 fps frame (33, or 990 a second). They used to count per 60 Hz step (16, or 960).
 - **Cops and gunshots:** CEventGunShot excludes cops only while they pursue. The published Cop.ped has no EVENT_SHOT_FIRED row, though, so a cop that heard would do nothing. The port's exclusion stays, since the fallback would make it flee.
@@ -7755,13 +8147,12 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
   clock. Road traffic, scripted cars and police use that clock for the native recovery timing above. `canJumpOut`
   also reads the collision record.
 - **Dying driver:** PreparePedVehicleForPedDeath sets TEMPACT_HANDBRAKESTRAIGHT for 2000 ms, so the car skids straight on the handbrake. What the action does is VC's, since the SA steerer is a stub. It also keeps the jam check off while the driver dies.
-- **Flipped cars:** a car with up.z at or under −0.7 keeps TEMPACT_REVERSE for 1000 ms, refreshed every frame.
+- **Flipped cars:** a car with up.z strictly below −0.7 keeps TEMPACT_WAIT for 1000 ms, refreshed every frame.
 - **Two rules on one frame:** when the short jam and the one-in-eight 30 s rule fire on the same frame, the 30 s rule's
   400 ms reverse replaces the 700 ms one. The short recovery still sounds the horn.
 - **Horn counter:** the counter and the siren chirp now count down once a 30 fps game frame, not inside the audio frame. Without sound, a honking car had kept its counter at 45 forever.
 - [Hard frontal impacts](research/gameplay-audit/vehicle-impacts.md) now start TEMPACT_HEADON_COLLISION for 4000 ms on ordinary traffic drivers under physics. Script action 19 uses the same pedals.
-- **Not done:**
-  - The police temp actions around the player: REVERSE after a ram, WAIT and BOOST ahead of him, and HANDBRAKETURN head-on.
+- Police [reverse after a ram](research/NATIVE_POLICE.md#reversing-after-a-collision), [wait or boost ahead of the player and turn on the handbrake head-on](research/NATIVE_POLICE.md#overtaking-and-oncoming-vehicles). [Quick ambushes](research/NATIVE_POLICE.md#temporary-driving-controls) start at half throttle.
 
 ## Insane stunt bonus (HJ)
 
@@ -8192,7 +8583,9 @@ the first ones now implemented:
   - The ped runs to the seat's door as CTaskComplexGoToCarDoorAndStandStill does: PEDMOVE_RUN, 0.5 target radius,
     walking inside 4 units, giving up after 30 s of seeking. The door point is GetPositionToOpenCarDoor's, from
     ped_frontseat or ped_backseat and the car's get-in clip, and is re-read each frame as the car moves.
-  - There it is set in the seat. The open-door, get-in and close-door clips are not played for script peds.
+  - A script passenger reaching an [open right-front door](research/STORY_TERRITORY.md#sweets-passenger-door)
+    plays alignment, get-in and close-inside before taking the seat. Standard and low cars also play
+    open or locked for a closed front passenger door. Rear passenger entry remains incomplete.
   - The Timed form's CTaskSimpleCarSetPedInAs… sets a ped still on its way in when its time runs out.
   - A passenger seat of -1 takes the first free one. A rear seat needs the model's ped_backseat, and a seat a
     script ped holds is not free. A taken driving seat is not jacked.
@@ -8546,6 +8939,10 @@ the first ones now implemented:
   - A script ped takes that animgrp.dat walkcycle's walk, run, sprint and idle, and their root speeds (CPed::SetMoveAnim).
   - Said before the ped is built, it applies once the ped is. It is kept when the ped is built again out of a car.
   - The player's motion group stays his fat and muscle's.
+  - A check of the rendered walk caught an early return for NPCs. The group update used to change
+    their speed table while leaving the original clips on the skeleton. The
+    [browser check](../tests/browser/script-ped-style.spec.ts) now requires `WALK_GANG1` on MALE01
+    as the ped approaches the passenger door.
 - SET_NEXT_DESIRED_MOVE_STATE (unreversed): every mission sets it just before a TASK_ENTER_CAR_AS_DRIVER or _PASSENGER.
   So the next enter-car task takes it, walking or running to the door, and the one after goes back to
   CTaskComplexEnterCar's run.
@@ -8690,8 +9087,8 @@ the first ones now implemented:
   - HAS_CAR_BEEN_DAMAGED_BY_WEAPON compares the type, and puts the two wildcards through
     CDarkel::CheckDamagedWeaponType.
   - CLEAR_CAR_LAST_DAMAGE_ENTITY and CLEAR_CAR_LAST_WEAPON_DAMAGE forget the damager and the weapon.
-- Not yet: when the engine catches fire (health under 250), VehicleDamage also sets m_pLastDamageEntity to the last
-  collision's entity, buildings included. The port keeps no engine status for that transition.
+- The engine status now changes at ignition. Preserving the separate
+  fire creator for a collision with scenery remains open.
 
 ## Passing a mission
 
@@ -9428,9 +9825,10 @@ Each is now answered:
 - IS_CAR_DOOR_DAMAGED (`09BB`) compares the status byte with zero on Android at `0x4469e8`. This includes an
   intact open door. [Fender Ketchup](research/FENDER_KETCHUP.md#bonnet-failure) checks the bonnet. CASINO6
   loops over all six doors at web offset 2187899 and Android offset 2239655 to record damage before repair.
-- Authored, since nothing reversed says more:
-  - DAMAGE_CAR_DOOR and DAMAGE_CAR_PANEL crumple the component in place, as CDamageManager's first step of damage
-    leaves it.
+- DAMAGE_CAR_DOOR and DAMAGE_CAR_PANEL use the 150-unit input to CDamageManager::ApplyDamage in PC
+  `script10.cpp`. The [component checks](../tests/browser/script-car-components.spec.ts) cover repeat damage,
+  light breakage and protection. [Visible damage](research/gameplay-audit/crash-checkpoints.md#damage-on-the-convoy-car)
+  also requires a model with intact and damaged geometry.
 - Both turn-speed commands transform a vehicle-local vector into its world axes. The iOS setter at
   `0x1001fc880` scales the vector by `CTimer::ms_fTimeStep` before writing `m_vecTurnSpeed`. The additive
   handler at `0x1001fb678` adds the transformed rate directly. The browser uses the same-frame script
@@ -9538,8 +9936,14 @@ Each is now answered:
   - The player goes through his knockdown with the clip's extracted root motion, an initial heading task and
     the post-pause quarter turn. Association/event integration remains partial (October 22 update below).
 - TASK_LOOK_AT_VEHICLE starts a head look at the car's position.
-- TASK_DRIVE_BY on a rider is CTaskSimpleGangDriveBy. The port still uses the
-  gang drive-by's approximate window poses and burst timing:
+- TASK_DRIVE_BY on a rider uses the [passenger animation and burst timing](research/gameplay-audit/passenger-and-escort.md#seated-gunners-during-the-tanker-pursuit).
+  The car passenger turns at the spine, keeps the authored arm movement and
+  waits for the clip to blend when changing windows. The [shotgun
+  tests](research/gameplay-audit/passenger-and-escort.md#shotgun-fire-from-a-vehicle)
+  check contact points, individual vehicle impacts and the first victim.
+  [Passenger windows and seat recovery](research/gameplay-audit/passenger-and-escort.md#passenger-windows-and-returning-to-the-seat)
+  cover the physical door, return clip and motorcycle lean. Frame rounding
+  and banked turns still need a synchronized comparison.
   - The rider uses its held instant-hit weapon's data, model and ammunition.
     The PC [`ProcessPed` and `FireGun`](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L741-L813)
     use the active weapon, not a hard-coded Micro SMG. A rider with less
@@ -9730,6 +10134,10 @@ Each is now answered:
 
 ## CMissionCleanup::Process
 
+- [Temporary relationships](research/gameplay-audit/crash-checkpoints.md#temporary-relationships-in-the-green-sabre)
+  involving MISSION1 through MISSION8 now clear in both directions
+  when a mission ends. Older saves no longer carry SMOKE3 hostility
+  into the allied group in The Green Sabre.
 - Nothing let go of a mission's peds, cars, objects, sequences or decision makers when it ended, and nothing reset the
   mission state it had changed.
 - A mission script ending (TERMINATE_THIS_SCRIPT, or a mission terminated by name) now processes its cleanup. SA's
@@ -9862,6 +10270,10 @@ Each is now answered:
 
 ## Script clip speed and time
 
+- [Running Dog](research/gameplay-audit/crash-checkpoints.md#running-dog) queries the NPC's active
+  run by name. A script can now pause, seek or change the speed of an NPC's current idle, walk,
+  run or sprint cycle. The stride multiplier also applies to physical travel. The player's blended
+  movement associations and fades between two named NPC moves are outside this check.
 - The clip a ped plays on top of its move now keeps CAnimBlendAssociation's own clock: the current time and a speed.
   Before, it kept wall seconds scaled by a fixed speed.
 - SET_CHAR_ANIM_SPEED is SetSpeed on the association the ped plays under that name (any case), and
@@ -11494,17 +11906,12 @@ that did anything.
     fitted without a vehicle, the empty purse and free bombs); `bomb-shop` (browser: a Landstalker in lasbomb with
     $1000, the door down and up, the timed bomb fitted, $500 left, GA_6 shown, armed by the car-gun key with GA_12,
     and the car blown up).
-- **The garages start open.** `CGarages::AddOne` and `InitDoorsAtStart` are unreversed; as re3's `AddOne`, the bomb
-  shops and the Pay 'n' Sprays start open with their doors up, and the other garages shut.
-- **The doors move.** `CGarage::FindDoorsWithGarage` is unreversed: as re3's `FindDoorsEntities`, a garage takes up to
-  two models whose IDE flags mark a garage door (0x800) within 20 units of its centre in x and in y; a door near two
-  garages goes with the nearer. The door becomes an object made from its map placement, which is taken out of the map
-  once the door leaves where the map has it shut. Its height is `CGarages::FindDoorHeightForMI` (reversed: the
-  collision box height less a tenth). A door whose garage row has the 0x1 flag (the door opens up and turns) rises by
-  half that less a tenth, as re3's `SetGarageDoorToRotate` sets it, while `CGarage::BuildRotatedDoorMatrix` (reversed)
-  turns it a quarter turn about its forward axis; any other door slides up its height. Doors that a script opens or
-  shuts (`OPEN_GARAGE`, `CLOSE_GARAGE`) now move as well. Not done: the row's 0x2 flag (the door goes in), the camera
-  `CGarages::Update` puts outside a shut garage, and the garage and spray sounds (`AE_FRONTEND_CAR_RESPRAY`).
+- **Starting positions.** PC `CGarage::InitDoorsAtStart` opens the bomb shops and spray shops.
+  The other garages start shut.
+- **Garage doors.** The [Temple test](research/GARAGE_SERVICE.md#the-adjacent-doors-in-temple)
+  separates the mod shop and spray shop by their map boxes. [Travel checks](research/GARAGE_SERVICE.md#door-travel-and-collision)
+  cover rotating doors, reversed turns, the two hangars and collision while opening.
+  Garage camera placement and matched original captures remain open.
 
 ## The early missions' skipped commands
 
@@ -11788,6 +12195,10 @@ checks that a vent facing south turns at +0.6 rad/s locally and −0.6 about wor
   gives up after a second without progress, or when the target moves four units. The browser's authored ±65°
   sidestep still serves every other ped. Not here: the building treated as an object, the jump over a low
   obstacle, the climb for the player's group and the hit head of a ped with neither task.
+- A walker within the half-metre arrival radius keeps heading toward the corner if turning early would
+  clip that same wall. The [collision test](../tests/native-walk-round-building.test.ts) separates it
+  from unrelated obstacles. In ten WebKit runs the [ambulance passenger](../tests/browser/script-enter-car.spec.ts)
+  reached the door in under six seconds of game time after the route was chosen.
 
 ## The petrol tank is a car's weak point
 
@@ -11802,16 +12213,22 @@ checks that a vent facing south turns at +0.6 rad/s locally and −0.6 about wor
   - SWEET2 teaches it ("Use manual aim to shoot the car's gas tank").
   - An AI ped's round on a car's body may also burst the tyre in the hit's quadrant, front or rear and left or
     right: 5 in 128 for the pistols, the shotgun, the Uzis, the MP5 and the TEC-9, 10 for the AK-47 and M4, and 64
-    for the Desert Eagle. The player's rounds never do, and bTyresDontBurst stops it. The bike case (front or rear
-    by the hit, no kick) is not ported.
+    for the Desert Eagle. The player's rounds never do, and bTyresDontBurst stops it.
+    PC Vehicles/Vehicle.cpp at 1703 and 1785–1834 gives a motorcycle shooter
+    at most one chance in 128. Other shooters cannot trigger a random burst
+    on a patrol bike driven by a cop. A motorcycle hit selects the front or
+    rear wheel without a kick. Quads use the car quadrants and kick.
+    Foot, gang and scripted shooters now pass the impact point to the same
+    [damage check](../src/simulation/carDamageHost.ts). It runs after proofs
+    and before health loss. Direct wheel hits use their own contact.
+    See the [boundary tests](../tests/ai-tyre-burst.test.ts) and the
+    [scripted Tec-9 test](../tests/browser/script-drive-by.spec.ts).
   - The rest of InflictDamage for a car:
     - a weapon's damage comes off the health one for one; the port's AUTHORED falloff for grazing shots (40% to 100% by
       the struck face) is gone;
-    - the player's own car takes 0.95 of it, or 0.42 once progress reaches 100%;
-    - while the most recently started script still running (the head of pActiveScripts) is strap3 (Management
-      Issues), the player's car first takes a quarter. This is an iOS-only hack: a strcmp against "strap3", which
-      matches because iOS SCRIPT_NAME (0x1001da55c) lowercases A to Z of the label. The port keeps the label as
-      written and compares case-blind;
+    - the player's own car takes full damage until 100% progress and half thereafter, following
+      [PC 1.0](research/VEHICLE_DAMAGE_GATES.md). Management Issues uses the same rule as other missions.
+      The iOS build also tests the active script name and quarters the damage in strap3.
     - only a car with health left takes the damage. Damage that takes the last of it destroys the car:
       - a blast (WEAPON_EXPLOSION) sets m_wBombTimer to (rand() & 0x7FF) + 1000 ms, with its damager as
         m_pWhoDetonatedMe. ProcessDelayedExplosion blows the car up when the timer runs out, so blasts ripple
@@ -11822,9 +12239,10 @@ checks that a vent facing south turns at +0.6 rad/s locally and −0.6 about wor
       same frame;
     - more than 10 of the player's harm, after those scalings, adds rand() % 20 + 5 dollars to
       STAT_COST_OF_PROPERTY_DAMAGED. It also adds 2 to m_nHavocCaused, which nothing reads;
-    - the player's harm to a law enforcer gives him at least one star (SetWantedLevelNoDrop(1)), with or without
-      health left. As for ramming one, a police model that is neither abandoned nor his own stands in for
-      bIsLawEnforcer, which dragging out its cop clears.
+    - a direct player hit on an active law vehicle raises wanted to at least one star if the vehicle has
+      not been wrecked. A burning vehicle still qualifies. Ramming an active cruiser requires a collision
+      above its damage threshold and a player vehicle moving faster than 5 m/s and at least as fast as
+      the cruiser after impact. See [vehicle damage](research/VEHICLE_DAMAGE_GATES.md#active-police-vehicles).
   - A heli or plane, other than the RC Baron, RC Raider and RC Goblin (bIsRCVehicle), takes 0.4 of a weapon's damage
     (0x3ECCCCCD). Grenades, rockets (ROCKET, ROCKET_HS) and blasts (WEAPON_EXPLOSION) do full damage (mask
     0x0008000000190000).
@@ -11841,13 +12259,15 @@ checks that a vent facing south turns at +0.6 rad/s locally and −0.6 about wor
     that destroys one leaves it on the bomb timer (CAutomobile::ProcessControl, which CPlane and CHeli run), and it
     goes up with whoever is aboard when the timer runs out. Before, an aircraft a blast destroyed lay at 0 health and
     never exploded.
-  - The same share reaches collisions through the iOS-only ScalePlayerVehicleDamage (0x100477f94):
+  - PC applies the same completion reward to collisions at different steps.
     - for the player's own car and quad (CAutomobile::VehicleDamage), on the intensity, before the threshold, the pad
       shake, the panels and the health loss;
     - for his boat (CBoat::ProcessControl), on the power once it is over 25.
-    It replaces PC's halving at 100% progress, which the port lacked. A boat's power is tested against 25 before the
-    share, so a light knock in strap3, or at 100%, gives the hull a little health back, as on iOS and PC.
-  - Not ported: the law-enforcer star for police bikes and boats.
+    At 100%, a light knock can restore a little hull health because the original power clears
+    the threshold of 25 before the game halves it and subtracts 25.
+  - The police bike and boat damage paths both check the active duty flag. Traffic assigns it to patrol
+    bikes. [Marine pursuit](research/NATIVE_POLICE.md#marine-pursuit) assigns it to dispatched Predators
+    and checks the real water path, helm, deck officer, twin guns and cleanup in both browser engines.
 
 ## Homies in CJ's car fire at threats
 
@@ -12662,7 +13082,6 @@ Ported:
   do the same, so no traffic or street peds are made while a cutscene is loaded.
 - ComputeWillKillPed (0x10028a1b8): while intro1 (Big Smoke) heads the list, CJ takes 0.77 of every hit after armour,
   falls and fire included.
-- The strap3 quarter of the player vehicle's damage, weapon and collision (see the InflictDamage entries).
 - PRINT (0x1001cf5c4) of WUZ1_DA or GAR2_10, keyed on the text: the next pad 0 update clears DisablePlayerControls.
   The port clears the script's player-safe bit and leaves the CPlayerInfo half of MakePlayerSafe; the garage hold
   and the trip skip's camera bit are its own and set again each frame.
@@ -13665,6 +14084,9 @@ interior one in area 1 with the camera inside the house, and hands CJ back where
   (The legs' grip, the tow link, the trailer commands and the drawn legs follow.)
   Specs: `trailer-rest` (browser: PETROTR, ARTICT1, UTILTR1 and BAGBOXA stand within 5 degrees of level and keep still),
   `trailer-support` (unit).
+- **[Road collisions under tow](research/TANKER_COMMANDER.md#collisions-with-other-cars).** A tractor
+  initiating a collision changes the mass multiplier of the vehicle it strikes. Both damage readers use
+  the same contact order. The player lever and vertical recoil adjustment follow damage calculation.
 - **The tow link, hitching and the three script commands.** CVehicle::UpdateTrailerLink and UpdateTractorLink are
   unreversed in gta-reversed; they are read from iOS (0x100481eb4 and 0x100482240, called from CAutomobile::ProcessControl
   at 0x1004440dc) into `simulation/nativeTowLink.ts`. Each step a towed trailer, once every car has its controls: while
@@ -13673,13 +14095,20 @@ interior one in area 1 with the camera inside the house, and hands CJ back where
   the points together, the trailer by 0.3 and the tractor by 0.1 of the gap over max(timestep, 1). Each is the impulse
   that stops the point's speed along its own direction (1 / (1/m + |r × n|²/I), applied as ApplyForce with the turn); a
   baggage cart's carries nothing along its up axis. The link breaks with the points over max(timestep, 0.7) apart, the
-  two forwards' dot under -0.4 or their ups' under 0, a tow point gone, or the trailer wrecked. Towed, the legs come up
+  two forwards' dot under −0.3 on PC (Vehicles/Vehicle.cpp at 6094, −0.4 on mobile)
+  or their ups' under 0, a tow point gone, or the trailer wrecked. Towed, the legs come up
   (0.002 a step) and reach at least 0.9 (TRAILER_TOWED_MINRATIO). The tow points are reversed (CTrailer and CAutomobile
   GetTowHitchPos and GetTowBarPos): a trailer's hookup dummy, the rigs' misc_a (PETRO, RDTRAIN, LINERUN), the Utility
   Van's for its trailer, the tugs' for their carts and stairs; the dummies are carried up through their parent frames.
-  A free trailer with its legs over half out (ProcessAI's ScanForTowLink) takes the first vehicle within ten units whose
-  bar is within 0.4 across and a unit up or down of its hitch; that SetTowLink jolts the tractor to the trailer's speed
-  at the bar, UpdateTractorLink(true, false) on the tractor (iOS 0x100470420; gta-reversed calls it on the trailer). Its
+  An abandoned trailer with its legs over half out can take a tow bar. Baggage carts have no legs and also scan.
+  PC Vehicles/Trailer.cpp at 237 and 592 and Core/World.cpp at 2155–2241 establish the order. The
+  [vehicle index](../src/simulation/VehicleScanIndex.ts) visits overlapping sectors in rows, counting each
+  active vehicle once if its origin is less than ten horizontal units from the hitch. The first 16 include the
+  trailer itself and vehicles without bars. Among these, the first eligible bar strictly within 0.4 horizontally
+  and 1 vertically wins. [Mixed fleet tests](../tests/vehicle-scan-index.test.ts) cover competing tractors,
+  a bike consuming the last slot, and the effect of reinserting the moving list. The web scan uses loaded
+  vehicles with enabled bodies. SetTowLink applies the impact at the tractor's bar via
+  UpdateTractorLink(true, false) on the tractor (iOS 0x100470420). Its
   other form, ATTACH_TRAILER_TO_CAB's (iOS 0x1001feba8), raises the legs at once, turns the trailer to the tractor's
   heading (iOS; gta-reversed sets the trailer's own), puts the hitch on the bar, gives it the tractor's speed and sets it
   on the road: CAutomobile::PlaceOnRoadProperly, the nearer ground within five units above or below the front and rear
@@ -13687,10 +14116,30 @@ interior one in area 1 with the camera inside the house, and hands CJ back where
   whatever cab it names (iOS 0x1001f9650); IS_TRAILER_ATTACHED_TO_CAB compares the trailer's tractor with the cab, or with
   no cab asks for any (0x1001f95e0). The pair's collision meshes do not meet (ProcessEntityCollision's
   didHideTriangles); their spheres and boxes do, as Rapier contacts where the native's are soft (ApplySoftCollision).
-  AUTHORED: that contact response. Not modelled: the tow truck's and tractor's hoist (taken as down, which never blocks
-  the link) and the attach and detach sounds. Specs: `trailer-tow` (browser: ATTACH puts the tanker on a PETRO's bar,
-  it follows the rig driven 10 units and more with the points within 0.7, and DETACH frees it; a PETRO backed under a
-  parked tanker takes it and pulls it away), `tow-link` (unit).
+  Contact response remains approximate.
+- **Tow truck and tractor.** The [controls](../src/simulation/nativeTowLink.ts) use PC
+  Vehicles/Automobile.cpp at 7928–8069 for the stick, hook and search. Full lowering
+  checks 16 vehicles within ten units of the bar, with strict tolerances of 0.5 across
+  and 1 vertically. Mission ownership protects a car even with unlocked doors.
+  At 19,900 counts the arm can pull. Lowering past that releases the pulling force
+  and moving away breaks the link (Vehicles/Vehicle.cpp at 6101 and 6144).
+  The [car](../src/simulation/WorldCar.ts) turns misc_a and counter-rotates misc_b
+  using the hitch displacement (Automobile.cpp at 5655). With the hook free,
+  the first bouncing panel moves the cable's up vector. A load controls
+  that vector directly. The [browser checks](../tests/browser/trailer-tow.spec.ts)
+  cover both axes with the tow truck and farm tractor. A car on the hook
+  coasts. Trailers with legs take
+  the cab's brake and luggage carts turn by the difference between headings
+  (Automobile.cpp at 4461 and Trailer.cpp at 245).
+- **Tow audio.** PC Vehicles/Trailer.cpp at 554 and 566 sends events 113 and 114 to the tractor. The
+  [vehicle audio entity](../src/audio/native/NativeVehicleAudio.ts) uses the first event before the next
+  audio frame and suppresses either sound while the other plays on the same cab. Both use sample 70 from
+  bank 143 at roll-off 2, with 0.05 pitch variation. The PC handlers at 0x4F72CF and 0x4F64AC specify
+  speeds 0.56 and 0.5. The sound follows the tractor, whose engine gets the existing 6 dB towing offset
+  for as long as the link holds. The [unit check](../tests/native-audio.test.ts) compares two cabs and checks
+  the level change. The [browser tests](../tests/browser/trailer-tow.spec.ts) inspect a scripted connection
+  and release with the loaded banks. A separate test backs the rig onto the trailer with the brake key
+  and pulls it forward. See also the [hitch limits](../tests/tow-link.test.ts).
 - **The legs grip.** ProcessSuspension's tail, for an untowed trailer, runs CAutomobile::ProcessCarWheelPair on the
   front-left and rear-left wheels with the legs' contact points and speeds: no steer or thrust, a brake of 1000 (times
   twice the brake bias), a quarter of the base traction (tractionMultiplier × 0.004 × 0.25, times twice the traction bias)
@@ -16032,13 +16481,14 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
   of engine/exhaust frames. The boat path no longer requests car overheat
   smoke or adds engine velocity to fire particles. Native fire blueprints,
   ordinary bounds culling, creation retry and parent-matrix ownership remain.
-- The burn timer preserves PC float millisecond additions and a strict
-  greater-than-5000 explosion threshold. Default camera lookup stays on the
+- The burn timer adds whole milliseconds to a float and blows up the
+  boat strictly past 5000 ms. Default camera lookup stays on the
   fire path, preserving offscreen delayed-explosion ordering and attribution.
 - A pinned executable harness captures 37 branch/ownership cases, with
-  external FX/events/explosions logged as stubs. The selected iOS build's
-  fire Z offsets are one unit higher and its timer truncates milliseconds;
-  those differences are recorded while the port retains the PC profile.
+  external FX/events/explosions logged as stubs. The later PC boat.cpp
+  adds one local unit to the selected fire Z and uses the original
+  Timer.h whole milliseconds. Both match the iOS captures. At 60 Hz
+  the timer crosses 5000 ms on frame 313.
 - Fourteen initial checks expose the old car routing. All 242 focused checks,
   6,774 unit tests (51 skipped) and final TypeScript/build validation pass.
   The first full pass caught an eager camera default in delayed-bomb tests;

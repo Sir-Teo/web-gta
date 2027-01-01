@@ -271,6 +271,20 @@ The latter still allow entry. A [seated NPC](../../tests/browser/npc-transfer-fi
 checks the destination before leaving the original vehicle, for both
 driver and passenger orders.
 
+### Leaving a burning bike
+
+A WebKit run at Grove Street showed a script driver under the burning
+Quadbike. The driver had a flee task but could not move two metres from
+the vehicle. The fire response had used the left door position directly,
+which can be inside the quad when the entry clip has yet to load.
+
+Drivers on the NRG-500 and Quadbike now use the same [scripted dismount](../../src/simulation/BikeMount.ts)
+as a normal exit. It loads the clip, checks both sides and looks for
+clear ground if neither side works. [Browser tests](../../tests/browser/boat-fire.spec.ts)
+start the fire at 249 health, observe the exit task and verify that
+the driver flees the vehicle while the group follower stays seated.
+A zero-health bike still knocks the rider off.
+
 ## Bicycle grip placement
 
 After sampling the seated pose, Android maps the right palm adjustment
@@ -288,3 +302,41 @@ the right hand while they exist. The ordinary rider fallback also checks
 the push animation. Police motorcycle attacks in group 74 request the
 left hand alone. Regular motorcycle riding and pillion poses retain their
 authored hand tracks.
+
+### Steering on the rear wheel
+
+The [first touch ride from Unity Station](gameplay-audit/crash-checkpoints.md#wrong-side-of-the-tracks)
+showed a Sanchez retaining right yaw during left input as its nose rose.
+The motorcycle branch held its previous yaw when the front contact ended.
+It already tilted the displayed bike, but only pedal bikes applied the
+corresponding steering impulse.
+
+[CBike::ProcessControl](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Bike.cpp#L2038-L2087)
+tests the wheel timers and the forward vector. For the player with rear
+support only and a raised nose, a right-axis force one unit ahead of
+the centre of mass turns about the bike's up axis. A separate lateral
+force includes speed twice. Balance correction also applies without
+forward or back lean input.
+
+The [Sanchez regression](../../tests/browser/bike-steering.spec.ts)
+uses the packaged model 468 and four suspension rays over flat ground.
+At 14 m/s and 0.45 radians of pitch, steering either way used to give
+the same angular velocity as neutral. After one 60 Hz step with both
+rear contacts, the turn relative to neutral is ±0.02121 radians/s.
+The sideways velocity changes by ∓0.00003313 m/s. With all four rays
+clear, neither changes. This isolates a single step. Full cornering
+and landing behaviour still depend on the browser's tyre and collision
+solver.
+
+The same test pitches the Sanchez down by 0.45 radians and applies
+lateral speed with only the front tyre in contact. In the [stoppie
+branch](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Vehicles/Bike.cpp#L2074-L2094),
+the lateral velocity changes angular velocity through an arm one unit
+behind the origin along the horizontal forward direction. [ApplyTurnForce](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Core/Physical.cpp#L346-L363)
+subtracts the rotated centre of mass before taking the cross product.
+The previous motorcycle branch gave identical yaw for left and right
+slip. The regression now tests the measured velocity after tyre forces
+against the signed change for each direction and repeats it airborne.
+Neutral runs with and without the stock stability multipliers isolate
+the pitch contribution at zero skill. In radians/s it is +0.02902 on
+the rear and −0.14439 on the front.

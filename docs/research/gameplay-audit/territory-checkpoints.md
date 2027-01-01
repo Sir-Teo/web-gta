@@ -20,6 +20,10 @@ The story thread at 95768–95927 introduces the final contact once Sweet, Ryder
 
 ## Evidence
 
+The [full Doberman mission replay](../STORY_TERRITORY.md#doberman-at-glen-park) enters from Sweet’s marker. It earns the pass with assisted combat and travel. Chromium and WebKit both recovered the captured district, 14 passes, 86 mission respect and $1,100 per day at 22% territory. The longer run started Los Sepulcros after the third save without changing the clock.
+
+The [Los Sepulcros replay](../STORY_TERRITORY.md#the-cemetery-and-the-return-to-grove-street) starts with that 14-pass save, recruits both men, climbs the wall and clears the cemetery with assisted combat. After Sweet gets home, the next disc reload restores 15 passes, `SWEET_7`, 96 mission respect and stage 9. The remaining story branches still gate the next contact.
+
 The [touch save test](../../../tests/browser/safehouse-save-flow.spec.ts) stages the prerequisites, runs the installed Doberman pass block, uses the save disc and reloads. It recovers 14 passes, 86 mission respect, 107.5 street respect, the changed district strengths and a single income site. The daily rate updates to 1,150 at 23% territory. [Contact checks](../../../tests/browser/los-santos-contacts.spec.ts) load prepared later checkpoints and observe one launch each, including both introduction states. [Unit checks](../../../tests/story-territory.test.ts) cover changed district order, malformed rows, high street respect, cleanup and the later story guard.
 
 The PC reference starts with [territory disabled](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/GangWars.cpp#L79-L87), saves [zones](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/TheZones.cpp#L368-L384) and [territory state](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/GangWarsSaveStructure.cpp#L6-L48) and [rebuilds colours after load](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/GenericGameStorage.cpp#L203-L206).

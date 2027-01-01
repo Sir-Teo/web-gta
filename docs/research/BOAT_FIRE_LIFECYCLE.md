@@ -21,18 +21,36 @@ Once created, the fire persists through partial repairs to 250–460 and through
 camera movement out of the square. The timer only advances below 250 and
 inside the camera square. It retains its value through partial repairs and
 out-of-range intervals, resets above 460 or on wrecking, and explodes strictly
-past 5000 ms. The PC source adds timestep × 20 to a float millisecond timer.
-The host now preserves those float operations while retaining its public
-seconds-valued burnTimer. Main supplies the current render camera; the
-standalone adapter defaults to its player position when no camera is supplied.
+past 5000 ms. The later PC 1.0 reconstruction in `Vehicles/boat.cpp`
+lines 535–570 adds `CTimer::GetTimeElapsedInMilliseconds()` to a float.
+The original branch in `Core/Timer.h` line 100 truncates each interval
+before addition. At 60 Hz the timer advances by 16 ms and crosses 5000
+on frame 313. At 30 Hz it crosses on frame 152, and at 50 Hz on frame
+251. The host uses the shared whole-frame calculation and exposes
+`burnTimer` in seconds. Main supplies the current render camera. The
+standalone adapter defaults to its player position.
 
-The PC model-local offsets are:
+The live loop schedules one control frame for every two physics ticks.
+It adds 33 ms once per control frame. Adding 16 ms twice delayed the
+explosion by five control frames. [Frozen hull tests](../../tests/frozen-boat-fire.test.ts)
+check the 4,983 ms total at frame 151 and destruction on the next frame.
+
+PC `boat.cpp` lines 361–374 reduce a scorched hull's buoyancy after
+delayed explosions and before any distance-based return. Each control
+frame removes 0.001 times the boat's weight if its buoyancy was above
+80 percent of that weight. The last subtraction can go below the
+threshold. The [browser test](../../tests/browser/frozen-boat-fire.spec.ts)
+checks that the held Speeder loses buoyancy while its transform stays
+fixed and its collider remains active.
+
+The final model-local offsets include the one-unit increase to Z
+after the switch in `boat.cpp`.
 
 | Model | Native XYZ |
 | --- | --- |
-| Speeder 452 | (0.4, −2.4, 0.8) |
-| Reefer 453 | (2, −1, 0.5) |
-| Other boats | (−1.5, −0.5, 1.2) |
+| Speeder 452 | (0.4, −2.4, 1.8) |
+| Reefer 453 | (2, −1, 1.5) |
+| Other boats | (−1.5, −0.5, 2.2) |
 
 These are explicit CBoat positions, independent of model engine/exhaust frames.
 The ordinary boat path does not call AddDamagedVehicleParticles, nor does it
@@ -57,13 +75,14 @@ The real native creation call names `fire_car` and passes false for the
 ignore-bounds flag. Regeneration is byte-identical; there is no new application
 dependency or binary download.
 
-Two differences stay explicit: iOS adds one unit to all three model fire Z
-offsets, and truncates each added millisecond interval. This port keeps the PC
-source positions and fractional float timer. The tests compare shared captured
-ownership/gating behavior, and separately check the PC positions and timer;
-they do not present the PC offsets or fractional timer as iOS capture matches.
-Native event audience delivery is not implemented by these visual/timer
-adapters. The capture's logged event calls do not establish NPC task parity.
+The older gta-reversed source omitted the final height adjustment and
+used fractional intervals. The PC 1.0 reconstruction agrees with the
+captured positions and whole-millisecond increments. The [FX tests](../../tests/boat-fire-fx.test.ts)
+read the creation argument from the fixture for four models. The
+[timing tests](../../tests/boat-fire-control.test.ts) also cover three
+frame rates. [Live ignition checks](../../tests/browser/boat-fire.spec.ts)
+cover nearby pedestrians and seated occupants separately from these
+isolated captures.
 
 ## Integration checks
 
@@ -85,8 +104,11 @@ children release, and no page errors occur.
 
 Marquis hinge rendering, propeller-water effects, moored boarding/driving and
 the whole-game SCM boat engine/audio lifecycle also pass their browser
-regressions. Full original PC captures, event audience/occupant reactions,
+regressions. Full original PC captures, wider event audience comparisons,
 complete status transitions and campaign recovery remain separate work.
+PC `boat.cpp` lines 510–512 also request crash speech for a non-player
+driver above 60 impact power. The packaged speech ranges have no
+context 68 recordings. No substitute line is played.
 
 All 242 focused checks, 6,774 unit tests (51 skipped) and final TypeScript/build
 validation pass. Existing delayed-bomb attribution checks exposed an eager

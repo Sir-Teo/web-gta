@@ -405,3 +405,225 @@ riot active and the 19 districts. Contact 38 near (2515, −1674)
 started FINALEA. This verifies the unlock and its persistence. Nine of
 the 19 came from the old checkpoint, so this run cannot measure how
 long it takes to earn 35% starting from the usual five districts.
+
+## Doberman at Glen Park
+
+The [touch replay](../../tests/browser/doberman.spec.ts) enters Sweet's marker
+at Ammu-Nation. It waits for the opening sequence and the training flag,
+then stages the trip to Glen Park. The test gives CJ armour and a minigun,
+repositions him for some shots and aims using live character positions.
+Damage stays on. The street kills trigger the war. The test never writes
+provocation, wave state, mission progress or gang strength.
+
+| GLN1 at wave entry | Weapons carried | Ballas | Families |
+| --- | --- | ---: | ---: |
+| First | Bat | 40 | 0 |
+| Second | Pistol | 28 | 12 |
+| Third | Tec-9 | 19 | 21 |
+| Victory | — | 0 | 40 |
+
+The Families take the lead after wave two. The script still requires the
+third wave and a separate target after the scene. An earlier M4 run ended
+in a third-wave death. Training and gang wars switched off, the district
+returned to 40–0, the capture counter stayed at one and no income script
+started. The last pass remained `CRASH_1`.
+
+### Messages in Brief
+
+[PC CGangWars](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/gangwars.cpp#L130-L131)
+queues the provocation for 4.5 seconds and also records it immediately.
+The same applies at lines 231–232, 294–295 and 323–324. These notices used
+to overwrite the on-screen text directly. They now wait behind mission
+lines and remain in Brief even if the queue fills. The incoming attack
+at line 182 uses quick help. Retreat at lines 375–382 logs the warning
+key separately. The [unit tests](../../tests/gang-wars.test.ts) cover
+queue promotion, duplicates, overflow, retreat and quick help.
+
+The replay pauses after the last wave and checks the four localized
+notices in order. The original [PC victory speech branch](https://github.com/Almamu/gtasa-pc-matching/blob/7703484ad4faf6b1ecccce98122eec8ce0a95c26/src/Game/Control/gangwars.cpp#L1481-L1555)
+compares the district ID `GLN1` with `GLN`. Its speech contexts also lack
+voice mappings. The optional patch changes the lookup and speaker.
+The PC 1.0 target leaves that line silent.
+
+### Saving the district
+
+After the final target the script registers `CRASH_2`, advances Sweet's
+counter from 7 to 8 and raises mission respect from 46 to 86. The
+[checkpoint tests](gameplay-audit/territory-checkpoints.md) also cover the
+pass block in isolation. The live fight adds a check that the actual
+street respect earned during combat survives separately. On the
+14-pass reloads the district was still 0–40. One protection pickup at
+Grove Street and one `TCASH` thread remained. The initial placeholder
+rate changed to $1,100 per day at 22% territory. This checks the rate
+calculation. Collecting a full day's earnings remains untested.
+
+Run the short version from a prepared post-call save with the first
+command. The second starts with Denise awaiting registration and
+includes the first meal, the incoming call and three safehouse saves.
+Use `PW_WEBKIT=1` to select WebKit.
+
+```sh
+SWEEP_DOBERMAN=1 npx playwright test tests/browser/doberman.spec.ts --workers=1 --retries=0
+SWEEP_DOBERMAN=date npx playwright test tests/browser/doberman.spec.ts --workers=1 --retries=0
+```
+
+## Recruiting at Grove Street
+
+The [Los Sepulcros replay](../../tests/browser/los-sepulcros.spec.ts)
+starts on a separate 14-pass checkpoint at 11:30. It crosses Sweet's
+contact with the stick, skips the opening scene and walks up to
+the first man using a script task. Two taps on Aim bracket each tap on Recruit. Scripted walking
+takes CJ around the Greenwood to the second man and then to the
+driver's door. The player taps Enter. Sweet occupies passenger seat 0
+and the two recruits occupy seats 1 and 2. After all four are seated the
+touch timer starts counting down from 270 seconds. PC `main.scm` sets
+240 seconds at 647205. The [touch override](../../src/engine/androidMissionOrders.ts)
+applies the supplied Android value.
+
+The sequence matters. At 656178 the script checks whether Sweet is
+seated. If he is, 656193 unlocks the car. Both paths set local 55 to 10
+at 656219. A test that jumped straight to the second man beat Sweet to
+the car and left the doors locked. Jumping CJ to the door also stranded
+a follower against the vehicle in a separate trial. The walking replay
+keeps both approaches. The default test stops at departure.
+
+Chromium also repeated recruitment from the save produced during the
+longer run. The test left the house, tapped the weapon icon to put away
+the test minigun and entered the marker again. That save had 55.5 street
+respect, 86 mission respect and one successful date. At departure the
+timer read 269,538 ms. WebKit used the separate checkpoint.
+
+To keep the browser test's generated save for this second check, set
+`SWEEP_DOBERMAN_SAVE=1` alongside `SWEEP_DOBERMAN=date` above. Copy
+`after-doberman.json` from the test output to a temporary directory
+before starting Playwright again. Supply its path in
+`SWEEP_SWEET7_LOAD` when running
+`npx playwright test tests/browser/los-sepulcros.spec.ts --workers=1 --retries=0`.
+
+On touch screens, `TWAR660` now asks the player to tap Aim and then
+Recruit. The HUD derives buttons from command tokens. The PC text
+previously exposed Follow and Stay alongside Recruit, so the player
+saw two different actions for the same input. `TWAR661` still shows
+the group commands after recruitment. Keyboard and pad retain the
+original prompts.
+
+### Sweet's passenger door
+
+At 647465 the script opens door 3. At 653051 or 656007 it orders
+Sweet into passenger seat 0. Previously Sweet sat down instantly at
+the door and the Greenwood drove away with it wide open. For a front
+passenger approaching an already open right door, the entry task now
+reserves that door, plays the right-side alignment and get-in clips
+and pulls the door shut before registering the rider. The order follows
+`CTaskComplexEnterCar::CreateNextSubTask` in the local PC reference
+(`TaskComplexEnterCar.cpp`, 0x63F3AF and 0x63F69A).
+
+The [05CA regression](../../tests/browser/driver-selection.spec.ts)
+cancels during get-in, checks the door is free, then retries on the
+same Greenwood with lock 3. It samples a partial closing angle, checks
+the driver side remains free and verifies the final seat and lock.
+The mission test also checks the closed door at departure. Front
+passengers in standard and low cars now try a closed door too.
+With lock 2 the passenger rattles the handle and stays outside.
+After the retry with lock 1, the passenger opens the door and plays
+the get-in and close-inside clips. The driver side stays free.
+
+A [busy-door check](../../tests/browser/script-enter-car.spec.ts)
+distinguishes starting the entry from taking the seat. If the door
+becomes available, the next frame reserves it for the waiting
+passenger. The seat remains free until boarding finishes. A script
+deadline can still force an immediate seat transfer during the wait.
+
+### Rear passenger seats
+
+In the earlier build, a passenger at a locked rear door appeared in
+the seat immediately. The local PC reference selects the door's side
+and row separately for opening, getting in and closing from inside.
+See `TaskSimpleCarOpenDoorFromOutside.cpp` (72–79),
+`TaskSimpleCarGetIn.cpp` (54–61) and
+`TaskSimpleCarCloseDoorFromInside.cpp` (67–71) in `Tasks/TaskTypes`.
+
+For standard and low cars and [vans](VAN_PASSENGER_POSES.md#getting-into-the-burrito)
+with rear door nodes, the passenger now keeps the selected seat
+through the animation. A nearest-seat order
+can otherwise switch sides while the character lines up. The
+[two-passenger check](../../tests/browser/driver-selection.spec.ts)
+tries the locked left rear door of a Greenwood, unlocks it and orders
+two passengers in together. One requests seat 1. The other asks for
+the nearest seat and takes seat 2. Each door opens fully and moves
+through a partial closing angle. The front doors stay free and CJ
+keeps the driver's seat.
+
+The same test file also covers two passengers requesting **one** seat.
+When the door became available at the end of the clip, the second
+passenger could claim it before the first seat assignment ran.
+Both kept trying to board. The first passenger now keeps the door
+until the pending seat assignment runs after physics. The second
+order finishes outside. This timing fixes a browser scheduling race.
+Exact PC animation timing, other vehicle groups and blocked doors
+still need comparison.
+
+## The cemetery and the return to Grove Street
+
+[The extended replay](../../tests/browser/sepulcros.ts) continues from
+the same Doberman save. To reproduce it, set `SWEEP_SWEET7_LOAD` to
+the absolute path of `after-doberman.json` as above, then run
+
+```sh
+SWEEP_SWEET7=stage npx playwright test tests/browser/los-sepulcros.spec.ts --workers=1 --retries=0
+```
+
+Set `PW_WEBKIT=1` to use WebKit. Set `SWEEP_SWEET7_SAVE=1` to retain
+`after-sepulcros.json` in the test output. The save fixture seeds an
+empty browser profile once so a reload reads the newly written save.
+
+The staged run moves the occupied Greenwood to the cemetery and the
+getaway car to Grove Street. The game checks the timer and arrival,
+moves the crew over the wall and displays `TWAR635` at 659706. The test
+turns CJ and taps Jump. It checks that the climb counter increments
+and CJ lands beyond the wall before walking him over to Sweet.
+The test equips the minigun from the fixture, adds armour and uses
+assisted aiming and repositioning. The game resolves hits and deaths.
+The test checks Kane’s health and the remaining defenders, follows
+Sweet to the getaway, waits for the passenger and the lock change,
+then taps Enter. At home the script dismisses Sweet and registers
+`SWEET_7` at 678359. The Johnson house disc advances time by six hours.
+The reload and street exit retain 15 passes, 96 mission respect,
+Sweet stage 9, Denise’s first date and no new Sweet marker.
+
+### Driving and the respray
+
+Use `SWEEP_SWEET7=streets` for both drives or `SWEEP_SWEET7=return`
+to stage the Greenwood's arrival and drive home. The direct outbound
+route ran through the flood channel and the car caught fire. The
+surface route goes south of the freeway before turning north. It
+reached the cemetery with 80,547 ms left in one Chromium run.
+
+The road follower tried to reach a traffic link across the cemetery
+wall from inside the grounds. The replay now drives the Admiral
+through the east gate near `(946, -1103)` with accelerator and arrow
+keys. Two wanted stars made the direct trip unreliable. Patrol cars
+boxed in the Admiral and CJ was arrested on the way back.
+
+The return trial turned north at the gate and drove into the open
+`sprLAe` bay at `(1025, -1024)`. The garage repaired the car, took
+$100, cleared both stars and incremented stat 138. The replay backed
+out of the bay and resumed driving by script. It reached the house
+and reloaded 15 passes, one successful date and $400.
+
+Chromium also completed both drives in one `streets` replay. The
+Greenwood reached the cemetery with 80,580 ms left. The Admiral
+left by the east gate, paid for the repair and returned to Grove
+Street. Sweet arrived with CJ. One of the recruits stayed behind.
+The game registered `SWEET_7` and the next disc reload retained the
+payment, Sweet stage 9, 96 mission respect and the donut shop marker.
+
+In one early respray frame a recruit appeared through the roof. A
+[separate window test](STREET_PASSENGER_COMBAT.md#passenger-windows-under-group-orders)
+reproduced the pose with both rear seats occupied in the Admiral.
+The fix keeps the window with the seat and checks both torso positions
+when the attacker changes sides. A later respray had one
+recruit aboard and no active drive-by at the sampled frame, so it
+cannot establish roof clearance during the same pose. All three modes
+skip the opening cinematic and assist walking, combat and access to
+the save disc. Manual play and matched PC timing remain open.

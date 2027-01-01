@@ -49,6 +49,6 @@ The supplied APK's libGame.so at 0x6B5F5C checks damage permission before ejecti
 | Other vehicle rammed by the player | 1/1.5 | 1/12 |
 | Other vehicle | 1/4 | 1/12 |
 
-Android 0x6B5FAC calls ReduceVehicleDamage at 0x6DB228. The browser keeps its existing mobile multipliers for the player's stand and health checks, 0.95 normally and 0.42 at full completion. PC uses 1 and 0.5. Both use the original impact for ejection. The bike routine lacks the automobile's player-only collision gate. Weapon protection stays separate.
+Android 0x6B5FAC calls ReduceVehicleDamage at 0x6DB228. Android uses 0.95 normally and 0.42 at full completion. The browser uses the [PC values](VEHICLE_DAMAGE_GATES.md) of 1 and 0.5 for the player's stand and health checks. Both use the original impact for ejection. The bike routine lacks the automobile's player-only collision gate. Weapon protection stays separate.
 
 The [bike](../../tests/bike-crash-damage.test.ts) and [quad](../../tests/quad-crash-damage.test.ts) tests cover those differences. The [wall replay](../../tests/browser/bike-driver-crash.spec.ts) uses the mission command to strengthen one bike in each pair. The same impact reduced health from 1,000 to 990.295 normally and 996.765 with protection, whether the driver stayed on or fell. Fixed scenery is classified using physics bodies and the prop registry. Police wanted-level changes and rider dialogue on impact still need separate checks.

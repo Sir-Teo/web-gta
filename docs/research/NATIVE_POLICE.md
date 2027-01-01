@@ -26,14 +26,55 @@ checks both wanted levels and both types of gang fighting. The
 [patrol test](../../tests/browser/patrol-car.spec.ts) covers the response
 of a cruiser already in the street.
 
-Ambient patrols use their sampled clean-wanted cruise speed (12–15)
-before road-link and traffic limits, rather than all driving at 12.
-In `CCarAI::UpdateCarAI`, close RAM/BLOCK missions keep their wanted-level
-cruise inside the switch distance. Their branch calls `MellowOutChaseSpeed`
-only beyond that distance; the APPROACH mission used by cop bikes is separate.
-On that close approach, the bike uses the pedestrian suspect's actual
-three-dimensional movement speed. The stationary slowdown applies at or
-inside 30 units and strictly below 0.07 native movement units.
+### Pursuit selection, speed and stopping
+
+A clean patrol samples cruise speed 12–15 before road and traffic limits.
+For a pursuit, the supplied PC matching project’s `Control/carai.cpp`
+lines 482–504 and the Android instructions at 0x3c668c agree on the
+two possible orders. The older gta-reversed transcription returned 6
+on the second branch. The instructions return 2. The mission numbers
+in `Control/autopilot.h` distinguish 2 (ram), 4 (block) and 6 (hold the
+handbrake after blocking).
+
+| Wanted level | Block | Ram |
+| --- | ---: | ---: |
+| 0 or 1 | Always | Never |
+| 2 | 3/4 | 1/4 |
+| 3 | 1/2 | 1/2 |
+| 4 through 6 | 1/4 | 3/4 |
+
+The browser uses one uniform draw at two stars and above. Both orders
+start on the road. The [selector tests](../../tests/police-block.test.ts)
+cover all four outcomes of the draw. A law-enforcement rammer switches
+to blocking when the suspect rides a motorcycle.
+
+The PC project labels `UpdateCarAI` a draft. The supplied iOS instructions
+also show strict approach comparisons (0x10018921c and 0x1001892ec),
+the law-enforcer speed adjustment after either close branch
+(0x10018a4a0–4ac), and the strict 10-unit exit test (0x10018afe0–b02c).
+The ordinary approach uses less than 20 horizontal units, or less than
+40 head-on. On the first close tick the car retains its previous speed.
+On subsequent close ticks, a two-star chase of a vehicle uses 27 inside
+10 units, 30 inside 20, and 34 farther away. Speed uses 3D separation.
+For a pedestrian, the stationary cap of 10 applies strictly inside 30
+units and below 0.07 native speed (0x10018b838–890).
+
+A blocking car leads the target by 60 times its planar velocity, capped
+at 0.13 before multiplication. It enters the handbrake state inside
+5 units of the predicted point. The car holds until the actual target
+is more than 10 units away. `Control/carctrl.cpp` lines 7001–7108 use
+squared distances. At exactly 10, the car still holds and its crew
+stays seated. The [browser test](../../tests/browser/police.spec.ts)
+checks both decisions with a live police car and a moving suspect.
+The same prediction applies on foot. For a runner moving at 8 m/s
+towards a patrol 12 m away, the capped lead is 7.8 m. That puts the
+patrol 4.2 m from the intercept. It begins braking on the next tick.
+Previously the car aimed at the runner's feet and discarded the stop
+on every tick without a suspect vehicle.
+The [scripted driver tests](../../tests/script-car-missions.test.ts)
+exercise the same single-precision calculations near the boundary.
+
+### Crew behavior
 
 - Wanted presence counts a living cruiser crew separately from its vehicle,
   and likewise counts a mounted HPV-1000 officer and their motorcycle.
@@ -111,7 +152,7 @@ inside 30 units and strictly below 0.07 native movement units.
   dismount's siren toggle.
 - The Rhino has no siren in pursuit or at a roadblock. Its ordinary close
   pursuit dismount checks the vehicle's original seed, strictly above 10,000.
-  The 20-unit approach and 10-unit dismount boundaries are inclusive.
+  The separate handbrake stop checks distance without a seed test.
 - Once the wanted level is clear, `CTaskComplexPolicePursuit` sends cops back to their vehicles (the entry is limited to the go-to-door task's 50 units).
 - The cop runs to the door point and walks inside 4 units, then the car's anim group plays align, open (unless the door is already open or missing, or the group never opens doors), get in, and close from inside (unless the group skips it). The door follows `CVehicle::ProcessOpenDoor`'s windows.
 - A driver back in the seat takes `CTaskComplexCarDriveMission` at once: the unit resumes its far/close chase (or cruises when the wanted level is clear), even if a partner is still outside.
@@ -124,10 +165,11 @@ inside 30 units and strictly below 0.07 native movement units.
 - If the suspect dies, `CTaskComplexCopInCar` ends once its current task can
   abort. The browser cancels pending door approaches without interrupting
   boarding animations already in progress.
-- A cruiser loses its active law-enforcer flag when a slow pull-out removes
-  the officer from the driver's seat, even before CJ takes the wheel
-  (`CTaskSimpleCarSetPedSlowDraggedOut::ProcessPed`). Pulling out the front
-  passenger does not clear it.
+- When a patrol driver steps out or is pulled out, the cruiser loses
+  its active duty flag. A passenger leaving keeps the flag unchanged
+  (PC `TaskCarAccessories.cpp` lines 2232 and 2585). A returning officer
+  restores it once seated (`TaskPolice.cpp` line 1783). This affects
+  [both weapon hits and ramming](VEHICLE_DAMAGE_GATES.md#active-police-vehicles).
 
 ## Reconstructions
 
@@ -144,6 +186,135 @@ inside 30 units and strictly below 0.07 native movement units.
 
 - `tests/cop-in-car.test.ts`: the 4-unit, crawling-vehicle, 10-unit and unusable-car rules, and the clear-wanted return range.
 - `tests/browser/police.spec.ts`: an LAPD car stops beside the player on foot and both officers climb out; while the player sits in a car next to them nobody returns; once the player drives off at 12 m/s both officers walk back, the driver climbs in through the door it left open (align, get in, close from inside), the partner takes the passenger seat, the door ends closed and the car resumes the chase.
+
+## Marine pursuit
+
+PC `carctrl.cpp` lines 802–815 and 909–916 select a Predator on
+a water link. [Dispatch](../../src/simulation/WorldPolice.ts) now
+shares the pursuit limit with road vehicles. When CJ is in a boat or
+swimming, it samples loaded water links 60–110 metres away, checks
+for water and an off-camera location, and keeps 40 metres clear of
+other boats and cars. Streaming completion checks the location and
+wanted state again.
+
+- [Helm controls](../../src/simulation/nativeBoatAI.ts) use missions
+  21 and 64. An attack predicts up to two seconds ahead using 3D range.
+  The twin guns check a strict 40-metre range and a **signed** angle
+  below 0.15 radians. A swimmer draws a circling course with a lateral
+  offset of 12 or 26 metres determined by the boat's seed. Both modes
+  retain the full steering angle even in reverse (PC `carctrl.cpp`
+  lines 7490–7644).
+- PC `CarAI.cpp` lines 516–531, 561–587 and 1137–1154 select a mode
+  and set speed according to the task at the start of the step.
+  Switching from circling to attack keeps cruise speed 10 for that
+  step. [Tests](../../tests/police-boat.test.ts) check both directions,
+  all wanted levels and the split between attack and scripted go-to.
+- Above one star the boat carries a driver and a pistol officer attached
+  at local (0, 3, 2). The officer uses the standing gun task, stays
+  outside the foot pursuit roster and ignores collisions with the
+  supporting hull. The normal population distance test used to remove
+  this officer almost immediately. PC `Population.cpp` lines 357–358
+  skip that test for vehicle attachments. Explicit area clears remain
+  separate.
+- The driver uses the same armour calculation and critical-hit rules as
+  a seated patrol officer. A fatal hit checks whether the driver can
+  leave the hull immediately. The automobile's two-second delay applies
+  only to cars (PC `TaskBasic.cpp`, `CTaskComplexDieInCar`). Losing
+  the driver releases the helm and the pursuit slot.
+
+The [browser test](../../tests/browser/police-boat.spec.ts) places CJ
+at the helm off Los Santos, sets two stars and observes actual dispatch,
+the driver's pose, a twin-gun volley, an independent pistol shot by the
+officer on deck and a change of course when CJ swims. It checks that the
+officer fires without requiring a hit. CJ boards again to end the swim
+task. The test delivers a wound through the seated hit handler, then
+fires a pistol through a hull contact at the rendered pilot's head.
+The muzzle is staged and spread disabled. Chromium and WebKit verified
+that the helm and target are released, then checked cleanup after
+clearing wanted and leaving the area.
+
+PC `carai.cpp` lines 1644–1677 refresh a one-second wait on every
+step that a wanted suspect is on the wrong terrain for the unit.
+[Road patrols](../../tests/browser/police.spec.ts) wait for swimmers
+and boat occupants. [Boats](../../tests/police-boat.test.ts) wait for
+pedestrians ashore and occupants of cars and bikes. An aircraft starts
+neither wait. The mission and cruise speed still update. The steering
+task applies 0.2 brake without handbrake through the first step beyond
+the deadline, then resumes on the following step (`carctrl.cpp` lines
+5149–5159). Previously the car could immediately resume a boost and
+the boat could abandon its wait less than a second after reboarding.
+
+PC `carai.cpp` lines 93–119 and 1341–1371 return visible patrols to
+cruise when wanted clears or the police back off. A no-police zone
+sets mission zero. The old helm always applied the handbrake. The
+[water route](../../src/simulation/boatRoutes.ts) uses the same
+junction selector and path steering as road vehicles. The search
+restricts both ends of a link to water, including the first join near
+shore. All 3,316 outgoing links on 1,596 water nodes in the supplied
+map have navigation records. Patrols and civilians share the
+[boat traffic check](#civilian-water-traffic).
+
+The [patrol test](../../tests/browser/police-boat.spec.ts) keeps one
+hull visible by disabling off-camera removal. The boat moves under
+power at cruise setting 8 and resumes pursuit at two stars. On the
+next stand-down it reacquires at one star and starts a block at speed
+25 with no twin-gun volley. [Unit tests](../../tests/police-boat.test.ts)
+cover the close approach and handbrake. At an offset of eight metres
+on each axis the driver leaves the boat. The test stages that offset
+and checks the live officer's 83 health and 17 armour after release.
+
+The officer's spoken warnings remain open.
+
+### Civilian water traffic
+
+A water start in [traffic creation](../../src/simulation/WorldTraffic.ts)
+previously ended the attempt. It now uses group 29 of the supplied
+`cargrp.dat`. The Squalo, Speeder and Jetmax draw 25–35 and the other
+five hulls draw 15–24 before truncation. PC `carctrl.cpp` lines 802–822,
+932–949 and 1211–1250 require a 40-metre clearance check, a valid water
+level and physics control. The browser also rechecks population capacity
+and visibility after the model arrives.
+
+The [roster](../../src/simulation/boatRoutes.ts) represents two loaded
+models with a chance of a third. This approximates the streaming pool.
+Live hulls supply the reference count. The least referenced model wins,
+then the least used. A winner used twice is ineligible, even when another
+model has fewer uses. A failed spawn consumes no use. See
+[model and placement tests](../../tests/boat-traffic.test.ts),
+`Streaming.cpp` lines 3219–3224 and `LoadedCarGroup.cpp` line 113
+in the pinned reversed source.
+
+The [browser check](../../tests/browser/boat-traffic.spec.ts) places CJ
+at (2668.5, −2714.5), treats the spawn circle as off camera and speeds
+up the search cadence. The normal selection, lane and approach checks
+remain active. Both Chromium and WebKit showed a moving boat with a
+rendered driver and a matching seated hit target. The test stages a
+takeover and identifies the former driver in the pedestrian pool by
+model and 77 health. PC `TaskCarAccessories.cpp` lines 1637–1654 put
+the previous driver out on a seat change. A departing driver now tries
+the deck before the side of the hull. The [walk to the wheel](PLAYABLE_BOATS.md#taking-the-helm)
+has a separate keyboard test. `VehicleModelInfo.cpp` lines 705–706 give
+boats [zero passenger places](../../tests/native-vehicle-passengers.test.ts).
+The second officer on a Predator is attached to the deck.
+
+PC `Control/carctrl.cpp` lines 2349–2364 and 2621–2654 check the other
+vehicle's collision centre within 14 m on each horizontal axis. Its
+height must be within 3 m of the projected forward line. At a 50 cm
+gap behind a Reefer heading north, the Squalo, Tropic, Marquis and
+Jetmax all miss the first check. Turning both hulls 45 degrees lets
+all eight civilian models see the Reefer. Pitching the bow down by
+0.2 radians fails the height check. The [geometry test](../../tests/boat-deck.test.ts)
+uses the published collision bounds.
+
+The browser test places the slower Reefer ahead and astern on the
+closest diagonal at a fixed instant. It checks both pedal decisions.
+PC `carctrl.cpp` lines 2737–2755 let one of two opposing drivers
+break a standstill after 15 seconds. [The test](../../tests/boat-traffic.test.ts)
+checks the exact time boundary and excludes CJ's boat. As with the
+road driver, first-seen order stands in for pointer order. The chosen
+driver blends the initial speed floor with the original cruise speed
+and steers around traffic on subsequent steps. Sustained avoidance
+during turns and a full standstill recovery at sea remain open.
 
 ## Wanted helicopters
 
@@ -428,11 +599,26 @@ the HPV-1000 and `lapdm1` rider models. The rider is a cop in the seat and
 after dismounting; a police roadblock skips creation if only the selected
 motorcycle would be used. The browser keeps a car pair ready in parallel;
 mounted patrols can join a pursuit and count against subsequent ground dispatch.
-They follow road links until they get within 20 units, then approach directly,
-returning to route following beyond 50 units. Within 10 units the rider
-dismounts for a suspect on foot, in an overturned vehicle, or in a vehicle
-stationary for at least 2.5 seconds. The browser brakes and requires clear
-ground before releasing the rider. While the mount is in close pursuit and
+They approach directly inside 20 units and return to the road beyond
+50. Inside 10 units the rider dismounts for a suspect on foot or in an
+overturned vehicle. For an upright vehicle, `carai.cpp` lines 1218–1231
+give COPBIKE a 20,000 ms limit. Movement at 0.05 native speed or faster
+resets the timer. Each tick adds whole milliseconds to a 16-bit counter.
+At 60 Hz the [rider test](../../tests/police-bike-pursuit.test.ts)
+stays mounted at 1,250 frames and dismounts at 1,251. The browser requires
+clear ground before releasing the rider.
+
+The close steering order has its own 10-unit threshold in 3D
+(`carctrl.cpp` lines 5510–5548). It applies full service brake, zero gas
+and zero steering inside that radius. An officer can therefore brake
+and stay mounted while the suspect drives. Farther out, the original
+front test multiplies both forward components by the X difference.
+When positive, the rider chooses between two points four units to
+either side of the suspect vehicle. The comparison includes height
+and takes the left point on a tie. The [patrol test](../../tests/browser/patrol-car.spec.ts)
+reverses the target heading in place and checks the steering direction.
+
+While the mount is in close pursuit and
 has not been ordered to stop, its officer can fire a silenced pistol using
 the shared NPC drive-by task (50-unit abort range, frequency 50, all
 directions). The officer uses the four directional `cop_dvbyz` clips and
@@ -441,27 +627,47 @@ close approach and stops on return to the far route, return to patrol, or a
 dismount at one star or below. Exact native shot timing, dedicated
 motorcycle dispatch, and some set-piece behavior remain open.
 
-Foot-police set pieces give their officers ten seconds of removal grace and
-the extended cull distance. If a required second officer fails to spawn,
-the first is removed, but the setup still starts the native four-second
-cooldown.
-The native foot-officer and quick-car-pair triggers reject a below-threshold
-player only when the player is in a vehicle. A foot-officer set piece can
-therefore spawn at zero stars without turning into a wanted pursuit. Set-piece
-cars get their own distance-cleanup grace: 25 seconds for slow or medium
-pairs and ten seconds for quick cars.
+### Set-piece dispatch
 
-Slow set-piece cars switch from their fixed destination to the player within
-1.5 units. On a later update, phase two orders the crew out within 13 units,
-at 70 units or farther, or when the law backs off. `MISSION_STOP_FOREVER`
+PC `setpieces.cpp` 77–350 checks both wanted level and travel mode.
+Officers and alley cars require a player on foot with at least one star.
+Quick blockers and rammers require a vehicle and at least two stars.
+Each quick spawn checks the vehicle's approach separately. The browser
+uses the occupied vehicle's position and velocity, including passenger
+rides and bikes. The [dispatch matrix](../../tests/native-set-pieces.test.ts)
+checks all eight types. This corrects an earlier reading of combined
+conditions in the community reconstruction.
+
+Foot officers have ten seconds of removal grace and extended culling
+distance. If a required second officer fails, the first is removed and
+the pair can retry on its next frame slice. Only a successful pair starts
+the four-second cooldown. A quick pair can succeed with one car.
+Slow and medium cars have 25 seconds of removal grace, quick cars ten.
+
+PC `carai.cpp` 1094–1121 switches from the fixed destination to the player
+strictly below 1.5 units. Losing the wanted level in the initial approach
+returns the car to patrol. Phase two orders the crew out below 13 units,
+above 70 units, or when the law backs off. `MISSION_STOP_FOREVER`
 zeros cruise and prevents automatic patrol resumption; a driver who reboards
 can still take a new driving task. A driver with `CTaskComplexCopInCar` waits
 before getting out and can take a new pursuit mission if the suspect drives off.
 Quick cars start in the mission assigned by the set piece, without a forced
-siren. Forward-and-back blockers enter close blocking if the suspect leaves
-the vehicle or moves toward the blocker faster than 0.05 native movement
-units per frame along the direction to the blocker. Only the unreversed
-steering within the forward-and-back phase uses the ram intercept as a proxy.
+siren. [Live checks](../../tests/browser/native-set-pieces.spec.ts) cover
+the launch, distance boundaries and failed officer pair.
+
+PC `carctrl.cpp` 7111–7170 keeps the blocker's wheels straight. It adds
+0.1 times the player's forward vector to player velocity, then predicts
+when the player crosses the blocker's line. A zero lateral speed uses
+0.01. A past crossing gives coasting. Otherwise the driver uses one
+tenth of the predicted longitudinal gap as pedal demand, capped at full
+pressure. Negative demand brakes a moving car and reverses a stationary
+or reversing one. Brake pressure above 0.95 also applies the handbrake.
+
+PC `carai.cpp` 1122–1134 and iOS 0x1001890c0–0x100189178 switch the
+blocker to close pursuit if the player exits or moves **away** faster
+than 0.05 game speed units along the horizontal direction from blocker
+to player. The length divisor has a minimum of 0.001. [Controller
+tests](../../tests/native-car-ctrl.test.ts) check the cutoff and pedals.
 
 Cars and barriers query their rotated collision bounds before placement. A
 slot can clear up to two overlapping ambient entities, but not the player
@@ -480,7 +686,10 @@ placed roadblock car seven seconds before it can be removed.
 Guards activate strictly within 54.5 units of the remote vehicle, occupied vehicle,
 or CJ's ped origin, in that order. They use the higher of two ground probes and
 start with the native fixed heading. Camera-specific centre overrides are not modelled.
-A guard whose model finishes loading after its roadblock was removed is not published.
+The [gang guard check](../../tests/browser/roadblock-crew.spec.ts) records
+the resident models when the guards are requested. Streaming can replace
+a model before the guards appear. A guard whose model finishes loading
+after its roadblock was removed is not published.
 The roadblock's scripted attack applies even at zero stars and does not consume an
 ordinary foot-pursuit slot. Unlike door ambushes, roadblock guards receive the
 default `CTaskComplexKillPedOnFoot` without `waitForPlayerToBeSafe`. An
@@ -498,18 +707,117 @@ Barriers trace down from two units above their placement point to world
 height −1000, matching the endpoints of `FindGroundZFor3DCoord`; the browser
 uses fixed, non-sensor colliders excluding known objects for that ground query.
 
+## Overtaking and oncoming vehicles
+
+The [maneuver selector](../../src/simulation/pursuitManeuver.ts) follows
+PC `carai.cpp` 1522–1613 and `carai.h`. It runs in the ram, block and
+motorcycle approach missions while the player has a vehicle. A temporary
+boost can change on the next step. A waiting driver or one turning on
+the handbrake finishes the action first.
+
+When a faster player approaches from behind, a driver more than 12
+units away waits for 250 ms. A 250 ms boost takes priority inside
+20 units when the normalized horizontal headings have a dot product
+above 0.8, player speed exceeds 0.6 and the pursuer trails by more
+than 0.2 in game speed units. The driver aims 120 steps ahead, clamps
+the angle and adds 0.012 forward speed per 50 Hz step before applying
+full gas. PC `carctrl.cpp` 5341–5355 also applies this velocity change
+for script action 23.
+
+Opposing headings below −0.8 trigger a two-second handbrake turn
+inside 45 units when player speed exceeds 0.3 and pursuit speed
+exceeds 0.5. The signed projection on the driver's right axis must
+be strictly inside ±15. Zero selects the right turn. On its roof a
+car refreshes a one-second wait while the up vector's vertical component
+is below −0.7. WAIT and BRAKE reset both the collision and movement
+timers at expiry. The branch at iOS 0x10019881c shares the second
+write at 0x100198c64.
+
+[Boundary tests](../../tests/pursuit-maneuver.test.ts) exercise the
+overlap, normalized forward axes, turn side and height. The
+[patrol comparison](../../tests/browser/police.spec.ts) measures the
+body velocity and pedals of a patrol and a scripted rammer. The
+[motorcycle check](../../tests/browser/patrol-car.spec.ts) covers
+a boost followed by a handbrake turn on an active patrol bike.
+
+## Passenger pursuit warning
+
+PC `carctrl.cpp` 5453–5459 asks a passenger to speak when a law
+enforcement driver executes the close ram mission and the player's
+vehicle exceeds 0.4 horizontal speed. Context 38 uses the existing
+eight-slot wraparound selection. A muted first passenger still ends
+the search. The [live test](../../tests/browser/passenger-speech.spec.ts)
+uses a seated passenger and checks the request at and above
+the speed cutoff with speech enabled or disabled. The supplied
+passenger packs contain context 37 for stunt jumps. The pursuit
+recordings and playback verification remain open.
+
+## Temporary driving controls
+
+PC `setpieces.cpp` and `setpieces.h` give a quick ambush car 100 ms of
+GOFORWARD. The car starts with straight wheels and half throttle. In
+`carctrl.cpp` 5215–5305 the controls still apply at the deadline and on
+the first step past it. That step clears the action for the next update.
+The [ambush test](../../tests/browser/native-set-pieces.spec.ts) samples
+a blocker at launch, at 100 ms and on both sides of the handoff.
+[Script tests](../../tests/script-car-missions.test.ts) cover actions
+6–11 and 20–21. Road traffic and bikes also submit the final controls
+before returning to normal driving.
+
+## Reversing after a collision
+
+PC `carctrl.cpp` 5171–5214 and 5322–5340 agree with iOS
+`0x10019887c`, `0x100198a24–0x100198b00` and `0x100198bb4`.
+Ordinary reverse mirrors mission steering and brakes at half pressure
+above 0.04 forward speed. Straight reverse holds the wheels centered
+and brakes above 0.1. Both back up at half throttle at the cutoff.
+Reversing turns immediately use three-quarter throttle and steer to
+the signed limit for the full three-dimensional speed.
+
+On the first step past the deadline the car still consumes the reverse
+command. Ordinary reverse and turns reset the contact timer then.
+Straight reverse leaves that timer alone. The movement timer and time
+of the last attempted recovery stay independent. The [persistent
+contact test](../../tests/script-car-missions.test.ts) follows the
+same blocked driver through all four recovery attempts. The
+[browser checks](../../tests/browser/script-car-drive.spec.ts) use
+a moving car and check the return to mission controls. The [police
+check](../../tests/browser/police.spec.ts) separates two colliding
+cars and observes the final reverse and first pursuit frames.
+
 ## End of a far-mission route
 
-- A police car on a FAR mission routes over the car paths to the node nearest
-  the player. Before this fix, a car that reached the end of that route took
-  the longest road leading on and drove away, then re-routed back three
-  seconds later. Near a player on foot it could circle for as long as the
-  wanted level lasted.
-- Now, with the route used up and the player within 60 units, the car stays on
-  its last link and drives at the player. The existing close switch (20 units,
-  or 40 head-on) and the crew exit at 10 units then take over.
-- This is authored: the native car AI stops at the route's end, but when its
-  crew leaves the car there is set in stubbed code.
+The supplied PC `Control/carctrl.cpp` lines 3749–3766, 4349–4449 and
+5869–5906 distinguish the route search from direct steering. An earlier
+note described a 60-unit fallback. The browser was actually picking
+a random continuation. At a node decision a pursuing patrol now checks
+the route towards the player. When a city route runs out, the closest
+heading wins. The car can double back at a dead end.
+
+In the countryside and desert, a failed search within 50 or a route
+cost over three times the horizontal gap switches a rammer or blocker
+to direct pursuit. The first tick aims at the current target. The next
+tick uses the close mission's lead or ram offset. The
+[desert patrol check](../../tests/browser/police.spec.ts) starts at
+(625.125, 2485.5) near Verdant Meadows. The old patrol continued along
+a route with 60 links remaining. The new one heads directly to
+(640.75, 2451.375). The [scripted pursuit](../../tests/browser/rural-pursuit.spec.ts)
+checks the same detour with a mission driver.
+
+Beyond 50, a cruiser attempts to rejoin from its current position.
+`carai.cpp` lines 779–789 and 867–878 and `carctrl.cpp` lines 9089–9122
+keep the close mission on failure. The browser test removes the road
+area for one tick. Restoring it permits the return to road pursuit,
+which clears the siren and horn. Off-road recovery after a collision
+still uses browser estimates for lateral distance, height and delay.
+
+A cruising patrol counts road segments longer than 16 towards its next
+lane change. During pursuit the ram, block, follow, kill and drive-by
+orders hold their lane subject to the available lanes and script flags
+(`carctrl.cpp` lines 4196–4230 and 4511–4540). Far escorts use the
+distance between navigation points to update the countdown.
+The [scripted lane tests](../../tests/script-car-missions.test.ts)
+check that six pursuit orders consume no random lane draws.
 
 ## High-wanted crews
 
