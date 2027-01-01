@@ -154,3 +154,39 @@ test('alike buffers are stored once and still decode to buffers of their own',as
  // One may be written or transferred without touching the others.
  views[0].fill(0);expect(Buffer.from(views[2]).equals(buffers[2])).toBe(true);
 });
+
+test('a stalled preload cannot hold the title after ignoring cancellation',async()=>{
+ vi.useFakeTimers();
+ try{
+  let respond!:(response:Response)=>void;
+  const early={response:new Promise<Response>(resolve=>{respond=resolve;}),controller:new AbortController()};
+  const failed=vi.fn(),canceled=vi.fn(),store=vi.fn();
+  const load=readScenePack('unused',early,undefined,store).catch(failed);
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS);
+  expect(early.controller.signal.aborted).toBe(true);
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({message:'Scene download stalled.'}));
+  respond(new Response(new ReadableStream({cancel:canceled})));
+  await load;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(canceled).toHaveBeenCalledOnce();
+  expect(store).not.toHaveBeenCalled();
+ }finally{vi.useRealTimers();}
+});
+
+test('the scene deadline also covers a decoder stuck after the last compressed byte',async()=>{
+ vi.useFakeTimers();
+ let flushed=false;
+ vi.stubGlobal('DecompressionStream',class extends TransformStream{
+  constructor(){super({transform(){},flush(){flushed=true;return new Promise<void>(()=>{});}});}
+ });
+ try{
+  const failed=vi.fn(),keep=vi.fn();
+  const early=preload(new Response(Uint8Array.of(31,139)));
+  void readScenePack('unused',early,undefined,keep).catch(failed);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(flushed).toBe(true);
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS);
+  expect(failed).toHaveBeenCalledWith(expect.objectContaining({message:'Scene download stalled.'}));
+  expect(keep).not.toHaveBeenCalled();
+ }finally{vi.unstubAllGlobals();vi.useRealTimers();}
+});

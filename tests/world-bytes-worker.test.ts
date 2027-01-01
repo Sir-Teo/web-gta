@@ -12,7 +12,7 @@ class FakeWorker{
  terminate(){this.terminated=true;}
 }
 const g=globalThis as {document?:unknown;Worker?:unknown};
-afterEach(()=>{delete g.document;delete g.Worker;FakeWorker.last=undefined;FakeWorker.fail=false;vi.resetModules();});
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();delete g.document;delete g.Worker;FakeWorker.last=undefined;FakeWorker.fail=false;vi.resetModules();});
 async function load(){
  g.document={};g.Worker=FakeWorker;vi.resetModules();
  return {...await import('../src/assets/staticWorldArchive'),...await import('../src/assets/binary')};
@@ -58,4 +58,81 @@ test('a worker that cannot start leaves the work to the page',async()=>{
   await fetchStaticWorldBytes(url,{bytes:3,sha256:createHash('sha256').update(raw).digest('hex')});
   expect(FakeWorker.last!.posted.length).toBe(posted);
  }finally{globalThis.fetch=original;}
+});
+
+test('a silent bytes job falls back to the page without cutting off a progressing sibling',async()=>{
+ vi.useFakeTimers();
+ const {fetchStaticWorldBytes,WORLD_STALL_MS}=await load();
+ const {createHash}=await import('node:crypto');
+ const raw=new Uint8Array([7,8,9]),spec={bytes:3,sha256:createHash('sha256').update(raw).digest('hex')};
+ const fetch=vi.fn(async()=>new Response(raw));
+ vi.stubGlobal('fetch',fetch);
+ const lost=fetchStaticWorldBytes(url,spec),slow=fetchStaticWorldBytes(url,resource),worker=FakeWorker.last!;
+ await vi.advanceTimersByTimeAsync(WORLD_STALL_MS-1);
+ expect(fetch).not.toHaveBeenCalled();
+ worker.reply({id:1,progress:true});
+ await vi.advanceTimersByTimeAsync(WORLD_STALL_MS/2);
+ expect(fetch).toHaveBeenCalledTimes(1);
+ expect(worker.terminated).toBe(false);
+ expect(worker.posted.at(-1)).toEqual({id:0,abort:true});
+ worker.reply({id:0,bytes:new Uint8Array(3)});
+ await expect(lost).resolves.toEqual(raw);
+ const next=fetchStaticWorldBytes(url,resource),replacement=FakeWorker.last!;
+ expect(replacement).not.toBe(worker);
+ worker.reply({id:1,bytes:raw});
+ await expect(slow).resolves.toEqual(raw);
+ expect(worker.terminated).toBe(true);
+ replacement.reply({id:0,bytes:raw});
+ await expect(next).resolves.toEqual(raw);
+ expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a cancelled read never falls back, even when the worker subsequently goes silent',async()=>{
+ vi.useFakeTimers();
+ const {fetchStaticWorldBytes,WORLD_STALL_MS}=await load();
+ const fetch=vi.fn();vi.stubGlobal('fetch',fetch);
+ const controller=new AbortController(),reason=new Error('left the shop');
+ const read=fetchStaticWorldBytes(url,resource,controller.signal),worker=FakeWorker.last!;
+ worker.reply({id:0,progress:true});
+ controller.abort(reason);
+ await expect(read).rejects.toBe(reason);
+ await vi.advanceTimersByTimeAsync(WORLD_STALL_MS*2);
+ expect(fetch).not.toHaveBeenCalled();
+ expect(vi.getTimerCount()).toBe(0);
+});
+
+test('the worker reports useful progress on a long download without posting every packet',async()=>{
+ vi.useFakeTimers();
+ const {createHash}=await import('node:crypto');
+ const {WORLD_PROGRESS_MS,WORLD_STALL_MS,fetchStaticWorldBytes}=await load();
+ const raw=new Uint8Array([2,4,6,8]);
+ const spec={bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')};
+ const scope={postMessage:vi.fn((data:unknown)=>FakeWorker.last!.reply(data)),onmessage:undefined as undefined|((e:{data:Posted})=>Promise<void>)};
+ vi.stubGlobal('self',scope);
+ let stream!:ReadableStreamDefaultController<Uint8Array>;
+ const body=new ReadableStream<Uint8Array>({start(c){stream=c;}});
+ const fetch=vi.fn(async()=>new Response(body));vi.stubGlobal('fetch',fetch);
+ await import('../src/assets/worldBytes.worker');
+ const request=fetchStaticWorldBytes(url,spec);
+ const reading=scope.onmessage!({data:FakeWorker.last!.posted[0]});
+ await vi.advanceTimersByTimeAsync(0);
+ stream.enqueue(raw.slice(0,1));
+ await vi.advanceTimersByTimeAsync(WORLD_STALL_MS-1);
+ stream.enqueue(new Uint8Array(0));
+ await vi.advanceTimersByTimeAsync(0);
+ expect(scope.postMessage).not.toHaveBeenCalled();
+ stream.enqueue(raw.slice(1,2));
+ stream.enqueue(raw.slice(2,3));
+ await vi.advanceTimersByTimeAsync(0);
+ expect(scope.postMessage.mock.calls).toEqual([[{id:0,progress:true}]]);
+ await vi.advanceTimersByTimeAsync(WORLD_PROGRESS_MS*2);
+ stream.enqueue(raw.slice(3));
+ stream.close();
+ await reading;
+ await expect(request).resolves.toEqual(raw);
+ expect(fetch).toHaveBeenCalledTimes(1);
+ expect(scope.postMessage).toHaveBeenCalledTimes(3);
+ expect(scope.postMessage.mock.calls[1][0]).toEqual({id:0,progress:true});
+ expect(scope.postMessage.mock.calls[2][0]).toEqual({id:0,bytes:raw});
+ expect(vi.getTimerCount()).toBe(0);
 });

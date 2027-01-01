@@ -27,9 +27,16 @@ test('the game page links to the workshops before the game script downloads', as
     await expect(page.locator('#game-menu')).toHaveCSS('position', 'absolute');
     await expect(page.locator('canvas.world')).toHaveCount(0);
     const textureLibrary = menu.getByRole('link', { name: 'Texture library' });
-    const opened = page.waitForEvent('popup');
-    await textureLibrary.click();
-    const workshop = await opened;
+    // WebKit holds requestAnimationFrame until the deliberately blocked
+    // module arrives. The link already accepts pointer input, but waiting
+    // for consecutive animation frames here would deadlock the test.
+    await expect(textureLibrary).toBeVisible();
+    const rect = await textureLibrary.boundingBox();
+    if (!rect) throw Error('Missing workshop link bounds');
+    const [workshop] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2),
+    ]);
     await expect(workshop.getByRole('heading', { name: 'Local texture library' })).toBeVisible();
     await workshop.close();
 
@@ -84,4 +91,34 @@ test('startup loads the scene installers early, reuses the manifest, and defers 
  for(const k of deferred)expect(started.get(k),k).toBeGreaterThanOrEqual(pack);
  // The streaming worker has its own manifest read. This observes the page's archive and terrain installer.
  expect(await page.evaluate(()=>performance.getEntriesByName(new URL('/play/world/manifest.json',location.href).href,'resource').length)).toBe(1);
+});
+
+test('a silent terrain preload that ignores abort still reaches Start Game on retry',async({page})=>{
+ test.setTimeout(90000);
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.addInitScript(()=>{
+  const request=window.fetch.bind(window);
+  let attempts=0;
+  window.fetch=(input,init)=>{
+   const url=new URL(input instanceof Request?input.url:String(input),location.href);
+   if(url.pathname.endsWith('/play/world-start.scene.bin')){
+    document.documentElement.dataset.terrainAttempts=String(++attempts);
+    if(attempts===1){
+     init?.signal?.addEventListener('abort',()=>{document.documentElement.dataset.terrainAbort='yes';});
+     // Simulate the original promise staying pending even after abort.
+     return new Promise<Response>(()=>{});
+    }
+   }
+   return request(input,init);
+  };
+ });
+ await page.goto('/?campaign&touch=1');
+ const start=page.getByRole('button',{name:'Start Game',exact:true});
+ await expect(start).toBeEnabled({timeout:65000});
+ await start.click();
+ await expect(page.getByRole('button',{name:'New Game',exact:true})).toBeVisible();
+ await expect(page.locator('html')).toHaveAttribute('data-terrain-abort','yes');
+ await expect(page.locator('html')).toHaveAttribute('data-terrain-attempts','2');
+ expect(errors).toEqual([]);
 });

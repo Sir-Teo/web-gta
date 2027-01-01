@@ -1,5 +1,5 @@
 /** Static scene packages preserve typed native buffers and local environment files. */
-import {stallGuard} from './downloadStall';
+import {stallGuard,withDownloadDeadline} from './downloadStall';
 
 export interface PreloadedScenePack {response:Promise<Response>;controller:AbortController}
 
@@ -171,12 +171,21 @@ async function decodeScenePack(reader: ReadableStreamDefaultReader<SceneBytes>):
 export async function readScenePack(url:string,early?:PreloadedScenePack,onProgress?:(received:number,total:number|undefined)=>void,
  keep?:(url:string,response:Response)=>Promise<void>){
  const guard=stallGuard();
- const abortPreload=()=>early?.controller.abort(guard.signal.reason);
- if(early)guard.signal.addEventListener('abort',abortPreload,{once:true});
+ // Propagate cancellation to the preload, but never depend on that
+ // request settling. After the final input byte, the gzip reader can
+ // still be waiting for its footer even though the upstream pipe closed.
+ const onStall=()=>early?.controller.abort(guard.signal.reason);
+ if(early)guard.signal.addEventListener('abort',onStall,{once:true});
  let data: SceneData,copy:Response|undefined;
  let reader:ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>|undefined;
- try{
+ const download=async()=>{
   const response=await (early?.response??fetch(url,{signal:guard.signal}));
+  if(guard.signal.aborted){
+   // A late response belongs to the previous attempt. Don't start
+   // decompression, report progress or seed the offline cache with it.
+   void response.body?.cancel(guard.signal.reason).catch(()=>{});
+   throw guard.signal.reason;
+  }
   if(!response.ok)throw new Error(`Scene download failed (${response.status}).`);
   if(!response.body)throw new Error('Scene download is empty.');
   guard.alive();
@@ -190,14 +199,17 @@ export async function readScenePack(url:string,early?:PreloadedScenePack,onProgr
    out.enqueue(chunk);
   }}),{signal:guard.signal});
   reader=counted.pipeThrough(new DecompressionStream('gzip')).getReader();
-  data = await decodeScenePack(reader);
+  return decodeScenePack(reader);
+ };
+ try{
+  data=await withDownloadDeadline(guard.signal,download);
  }catch(error){
   void copy?.body?.cancel(error).catch(()=>{});
   void reader?.cancel(error).catch(() => {});
   if(guard.signal.aborted)throw new Error('Scene download stalled.',{cause:error});
   throw error;
  }finally{
-  guard.done();guard.signal.removeEventListener('abort',abortPreload);reader?.releaseLock();
+  guard.done();guard.signal.removeEventListener('abort',onStall);reader?.releaseLock();
  }
  const {scene,buffers}=data;
  function decode(value:any):any{
@@ -213,7 +225,12 @@ export async function readScenePack(url:string,early?:PreloadedScenePack,onProgr
   for (const key of Object.keys(value)) value[key] = decode(value[key]);
   return value;
  }
- const result=decode(scene);
+ let result;
+ try{result=decode(scene);}
+ catch(error){
+  void copy?.body?.cancel(error).catch(()=>{});
+  throw error;
+ }
  // Cache writes are optional and must not delay play or retry a valid
  // download in private browsing or when the storage quota is exhausted.
  if(copy&&keep)void keep(url,copy).catch(()=>{});

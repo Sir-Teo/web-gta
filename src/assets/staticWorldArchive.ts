@@ -1,8 +1,8 @@
 import {AssetFormatError,WorldDownloadError,requireAsset} from './binary';
 export {WorldDownloadError};
 import {readImgIndex} from './img';
-import {stallGuard} from './downloadStall';
-export {stallGuard,WORLD_STALL_MS} from './downloadStall';
+import {stallGuard,withDownloadDeadline,WORLD_STALL_MS} from './downloadStall';
+export {stallGuard,WORLD_STALL_MS};
 /** `packed`: a gzip copy published beside the raw file (scripts/pack-world-resources.mjs); `bytes` and `sha256` describe
  * the expanded content either way. */
 export interface StaticWorldResource {path:string;bytes:number;sha256:string;url?:string;packed?:{file:string;bytes:number}}
@@ -23,26 +23,58 @@ let retainedLimit=LIMIT;
 export function setChunkCacheBudget(bytes:number){retainedLimit=Math.max(0,Math.min(LIMIT,bytes));}
 function safePath(path:string){return typeof path==='string'&&/^[a-zA-Z0-9_./-]+$/.test(path)&&!path.startsWith('/')&&!path.split('/').some(p=>p==='..'||p==='');}
 function validateResource(resource:{bytes:number;sha256:string}){requireAsset(Number.isSafeInteger(resource.bytes)&&resource.bytes>0&&resource.bytes<=LIMIT&&/^[a-f0-9]{64}$/.test(resource.sha256),'Invalid static world resource.');}
-async function collect(stream:ReadableStream<Uint8Array>,limit:number,progress?:()=>void){
- const reader=stream.getReader(),chunks:Uint8Array[]=[];let size=0;
- try{for(;;){const {done,value}=await reader.read();if(done)break;progress?.();size+=value.length;requireAsset(size<=limit,'Static world resource exceeds its byte limit.');chunks.push(value);}}
- catch(error){await reader.cancel();throw error;}finally{reader.releaseLock();}
- const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
+/** A table has only a ceiling. Archive data also has an exact decoded length. */
+async function collect(stream:ReadableStream<Uint8Array>,length:{limit:number}|{bytes:number},progress?:()=>void,signal?:AbortSignal){
+ const limit='bytes' in length?length.bytes:length.limit;
+ // Fill the final buffer directly for ordinary resources and inflated chunks.
+ // Don't reserve a large declared size up front for a slow or truncated body.
+ const output='bytes' in length&&limit<=4*1024*1024?new Uint8Array(limit):undefined;
+ const reader=stream.getReader(),chunks:Uint8Array[]=[];
+ const cancel=()=>{void reader.cancel(signal?.reason).catch(()=>{});};
+ signal?.addEventListener('abort',cancel,{once:true});
+ let size=0;
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   signal?.throwIfAborted();
+   if(done)break;
+   if(!value.byteLength)continue;
+   requireAsset(size+value.byteLength<=limit,'Static world resource exceeds its byte limit.');
+   progress?.();
+   if(output)output.set(value,size);
+   else chunks.push(value);
+   size+=value.byteLength;
+  }
+ }catch(error){if(!signal?.aborted)cancel();throw error;}
+ finally{signal?.removeEventListener('abort',cancel);}
+ // This reader owns the entire stream, now closed or cancelled. There is
+ // no next reader to hand it to. Releasing here allocates an error in WebKit.
+ if(output)return size===limit?output:output.subarray(0,size);
+ const bytes=new Uint8Array(size);
+ let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+ return bytes;
 }
-async function readWorldResponse<T>(url:URL,signal:AbortSignal|undefined,cache:RequestCache,read:(response:Response)=>T|Promise<T>){
- for(let attempt=0;;attempt++){
-  signal?.throwIfAborted();
-  try{
-   const response=await fetch(url,{signal,cache});
-   if(attempt===2||![408,429,500,502,503,504].includes(response.status))return await read(response);
-   await response.body?.cancel();
-  }catch(error){if(signal?.aborted||error instanceof AssetFormatError||error instanceof WorldDownloadError||attempt===2)throw error;}
-  await new Promise<void>((resolve,reject)=>{
-   const abort=()=>{clearTimeout(timer);reject(signal!.reason);};
-   const timer=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve();},attempt===0?250:1000);
-   signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
-  });
- }
+function readWorldResponse<T>(url:URL,signal:AbortSignal,cache:RequestCache,read:(response:Response)=>T|Promise<T>){
+ return withDownloadDeadline(signal,async()=>{
+  for(let attempt=0;;attempt++){
+   signal.throwIfAborted();
+   try{
+    const response=await fetch(url,{signal,cache});
+    if(signal.aborted){
+     void response.body?.cancel(signal.reason).catch(()=>{});
+     throw signal.reason;
+    }
+    if(attempt===2||![408,429,500,502,503,504].includes(response.status))return await read(response);
+    await response.body?.cancel();
+   }catch(error){if(signal.aborted||error instanceof AssetFormatError||error instanceof WorldDownloadError||attempt===2)throw error;}
+   await new Promise<void>((resolve,reject)=>{
+    const abort=()=>{clearTimeout(timer);reject(signal.reason);};
+    const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},attempt===0?250:1000);
+    signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
+   });
+  }
+ });
 }
 /** Small loose tables start independently of the IMG directory. Read
  * their bodies inside the retry loop so a broken stream is retried too. */
@@ -51,7 +83,7 @@ export async function fetchWorldText(url:URL,signal?:AbortSignal){
  try{
   return await readWorldResponse(url,guard.signal,'default',async response=>{
    requireAsset(response.ok&&response.body,`World text download failed (${response.status}): ${url.pathname}`);
-   const bytes=await collect(response.body!,LIMIT,guard.alive);
+   const bytes=await collect(response.body!,{limit:LIMIT},guard.alive,guard.signal);
    return new TextDecoder().decode(bytes);
   });
  }finally{guard.done();}
@@ -62,7 +94,7 @@ export async function readWorldManifest(base:URL,signal?:AbortSignal):Promise<St
  try{
   bytes=await readWorldResponse(url,guard.signal,'no-cache',response=>{
    requireAsset(response.ok&&response.body,'World manifest download failed.');
-   return collect(response.body!,16*1024*1024,guard.alive);
+   return collect(response.body!,{limit:16*1024*1024},guard.alive,guard.signal);
   });
  }catch(error){
   if(signal?.aborted||error instanceof AssetFormatError)throw error;
@@ -122,9 +154,16 @@ export async function pruneWorldCache(keep:Iterable<string>){
  * thread its frames and touches run on doing it (storing each chunk in Cache Storage a third of that, its hash and
  * the inflating most of the rest), a phone more. The streaming worker, and anywhere without workers, works in place;
  * so does the page if the worker cannot start. */
-type BytesJob={resolve:(bytes:Uint8Array<ArrayBuffer>)=>void;reject:(error:unknown)=>void};
-type BytesRequest={url:string;resource:{bytes:number;sha256:string;expandedBytes?:number};chunk?:boolean;gzip?:boolean};
+type BytesJob={progress:()=>void;resolve:(bytes:Uint8Array<ArrayBuffer>)=>void;reject:(error:unknown)=>void};
+type ResourceSize={bytes:number;sha256:string};
+export type BytesRequest={url:string}&(
+ |{chunk:true;resource:ResourceSize&{expandedBytes:number}}
+ |{chunk?:false;resource:ResourceSize;gzip?:boolean}
+);
 export type BytesFailure={kind:'download'|'format'|'other';message:string};
+type BytesReply={id:number}&({progress:true}|{bytes:Uint8Array<ArrayBuffer>}|{error:BytesFailure});
+// Throttle progress notifications so ordinary small chunks still cost one reply.
+export const WORLD_PROGRESS_MS=WORLD_STALL_MS/4;
 const WORKER_FAILED=Symbol('world bytes worker failed');
 let bytesHelper:{worker:Worker;jobs:Map<number,BytesJob>;next:number}|null|undefined;
 function bytesWorker(){
@@ -133,36 +172,70 @@ function bytesWorker(){
  if(typeof document==='undefined'||typeof Worker==='undefined')return null;
  try{
   const worker=new Worker(new URL('./worldBytes.worker.ts',import.meta.url),{type:'module'}),jobs=new Map<number,BytesJob>();
-  worker.onmessage=({data}:MessageEvent<{id:number;bytes?:Uint8Array<ArrayBuffer>;error?:BytesFailure}>)=>{
-   const job=jobs.get(data.id);if(!job)return;jobs.delete(data.id);
-   if(!data.error)job.resolve(data.bytes!);
+  worker.onmessage=({data}:MessageEvent<BytesReply>)=>{
+   const job=jobs.get(data.id);if(!job)return;
+   if('progress' in data)job.progress();
+   else if('bytes' in data)job.resolve(data.bytes);
    else{const {kind,message}=data.error;job.reject(kind==='download'?new WorldDownloadError(message):kind==='format'?new AssetFormatError(message):new Error(message));}
   };
-  worker.onerror=()=>{bytesHelper=null;worker.terminate();for(const job of jobs.values())job.reject(WORKER_FAILED);jobs.clear();};
+  worker.onerror=worker.onmessageerror=()=>{
+   if(bytesHelper?.worker===worker)bytesHelper=null;
+   if(!jobs.size)worker.terminate();
+   for(const job of jobs.values())job.reject(WORKER_FAILED);
+  };
   bytesHelper={worker,jobs,next:0};
  }catch{bytesHelper=null;}
  return bytesHelper;
 }
-async function offThread(request:BytesRequest,signal:AbortSignal|undefined,here:()=>Promise<Uint8Array<ArrayBuffer>>){
+async function offThread(request:BytesRequest,signal?:AbortSignal){
+ const here=()=>readWorldBytesHere(request,signal);
  const helper=bytesWorker();if(!helper)return here();
  signal?.throwIfAborted();
  const id=helper.next++;
  try{
   return await new Promise<Uint8Array<ArrayBuffer>>((resolve,reject)=>{
-   const abort=()=>{helper.jobs.delete(id);helper.worker.postMessage({id,abort:true});reject(signal!.reason);};
+   let timer:ReturnType<typeof setTimeout>;
+   const settle=()=>{
+    clearTimeout(timer);signal?.removeEventListener('abort',abort);helper.jobs.delete(id);
+    if(helper!==bytesHelper&&!helper.jobs.size)helper.worker.terminate();
+   };
+   const cancel=(reason:unknown)=>{
+    try{helper.worker.postMessage({id,abort:true});}catch{/* The worker may already be gone. */}
+    settle();reject(reason);
+   };
+   const abort=()=>cancel(signal!.reason);
+   // A silent worker can leave LOAD_ALL_MODELS_NOW holding the game clock
+   // forever. Recover this job on the page and let other reads finish on
+   // the old worker. A new request gets a fresh worker, even after a stall.
+   const timeout=()=>{
+    if(bytesHelper===helper)bytesHelper=undefined;
+    cancel(WORKER_FAILED);
+   };
+   const progress=()=>{
+    clearTimeout(timer);
+    timer=setTimeout(timeout,WORLD_STALL_MS+WORLD_PROGRESS_MS);
+   };
    signal?.addEventListener('abort',abort,{once:true});
-   const settle=()=>signal?.removeEventListener('abort',abort);
-   helper.jobs.set(id,{resolve:bytes=>{settle();resolve(bytes);},reject:error=>{settle();reject(error);}});
-   helper.worker.postMessage({id,...request});
+   helper.jobs.set(id,{progress,resolve:bytes=>{settle();resolve(bytes);},reject:error=>{settle();reject(error);}});
+   progress();
+   try{helper.worker.postMessage({id,...request});}catch{timeout();}
   });
  }catch(error){if(error===WORKER_FAILED)return here();throw error;}
 }
+/** Both the worker and the page fallback must use the same cache and validation. */
+export function readWorldBytesHere(request:BytesRequest,signal?:AbortSignal,progress?:()=>void){
+ signal?.throwIfAborted();
+ const url=new URL(request.url);
+ return request.chunk?chunkHere(url,request.resource,signal,progress)
+  :fetchHere(url,request.resource,signal,{gzip:request.gzip,progress});
+}
 /** `gzip`: the file at `url` is a gzip stream of the resource. */
 export function fetchStaticWorldBytes(url:URL,resource:{bytes:number;sha256:string},signal?:AbortSignal,gzip=false){
- return offThread({url:url.href,resource:{bytes:resource.bytes,sha256:resource.sha256},gzip},signal,()=>fetchHere(url,resource,signal,gzip));
+ return offThread({url:url.href,resource:{bytes:resource.bytes,sha256:resource.sha256},gzip},signal);
 }
 /** `kept`: whether a copy in Cache Storage may answer. */
-async function fetchHere(url:URL,resource:{bytes:number;sha256:string},signal?:AbortSignal,gzip=false,kept=true){
+async function fetchHere(url:URL,resource:ResourceSize,signal:AbortSignal|undefined,
+ {gzip,kept=true,progress}:{gzip?:boolean;kept?:boolean;progress?:()=>void}){
  validateResource(resource);
  const cached=kept?await cachedWorldBytes(resource):undefined;if(cached)return cached;
  // Kept here by checksum, a download passes the browser's HTTP cache by: it would hold a second copy of every chunk a
@@ -178,7 +251,7 @@ async function fetchHere(url:URL,resource:{bytes:number;sha256:string},signal?:A
     if(!response.ok&&response.status!==404)throw new WorldDownloadError(`World content download failed (${response.status}): ${url.pathname}`);
     requireAsset(response.ok&&response.body,`World content download failed: ${url.pathname}`);
     const body=gzip?response.body!.pipeThrough(new DecompressionStream('gzip')):response.body!;
-    return collect(body,resource.bytes,guard.alive);
+    return collect(body,resource,()=>{guard.alive();progress?.();},guard.signal);
    });
   }catch(error){
    if(signal?.aborted||error instanceof AssetFormatError||error instanceof WorldDownloadError)throw error;
@@ -198,19 +271,19 @@ async function fetchHere(url:URL,resource:{bytes:number;sha256:string},signal?:A
  * its shaders as the world comes up (tens of megabytes before the player stands, a phone's CPU without SHA
  * instructions the slowest at it). A kept copy that fails them is dropped and downloaded again. */
 export function worldChunk(url:URL,spec:{bytes:number;sha256:string;expandedBytes:number},signal?:AbortSignal){
- return offThread({url:url.href,resource:{bytes:spec.bytes,sha256:spec.sha256,expandedBytes:spec.expandedBytes},chunk:true},signal,()=>chunkHere(url,spec,signal));
+ return offThread({url:url.href,resource:{bytes:spec.bytes,sha256:spec.sha256,expandedBytes:spec.expandedBytes},chunk:true},signal);
 }
-async function chunkHere(url:URL,spec:{bytes:number;sha256:string;expandedBytes:number},signal?:AbortSignal){
+async function chunkHere(url:URL,spec:{bytes:number;sha256:string;expandedBytes:number},signal?:AbortSignal,progress?:()=>void){
  const inflate=async(packed:Uint8Array<ArrayBuffer>)=>{
   // Stream the bytes straight into the inflater: wrapping them in a Blob first copies the chunk into the browser's
   // blob store.
   const source=new ReadableStream<Uint8Array<ArrayBuffer>>({start(controller){controller.enqueue(packed);controller.close();}});
-  const bytes=await collect(source.pipeThrough(new DecompressionStream('gzip')),spec.expandedBytes);requireAsset(bytes.length===spec.expandedBytes,'Incomplete expanded world chunk.');
+  const bytes=await collect(source.pipeThrough(new DecompressionStream('gzip')),{bytes:spec.expandedBytes});requireAsset(bytes.length===spec.expandedBytes,'Incomplete expanded world chunk.');
   return bytes;
  };
  const kept=await cachedWorldBytes(spec,false);
  if(kept)try{return await inflate(kept);}catch{await forgetWorldBytes(spec);}
- return inflate(await fetchHere(url,spec,signal,false,false));
+ return inflate(await fetchHere(url,spec,signal,{kept:false,progress}));
 }
 /** Blob views stay lazy. Worker creates this adapter locally; it must not be structured-cloned. */
 class ArchiveSlice extends Blob {
@@ -312,6 +385,19 @@ export function combineImgs(images:readonly {entries:readonly {name:string;offse
  };
  return {size,read};
 }
+/** A loose file keeps normal File semantics for slices, streams and structured
+ * cloning. For whole-file reads use the archive's verified bytes directly.
+ * WebKit can cancel a second trip through its blob store during navigation. */
+class ResourceFile extends File {
+ #data:Uint8Array<ArrayBuffer>;
+ constructor(bytes:Uint8Array<ArrayBuffer>,name:string){
+  super([bytes],name);
+  this.#data=bytes;
+ }
+ override async arrayBuffer(){return this.#data.slice().buffer;}
+ override async bytes(){return this.#data.slice();}
+ override async text(){return new TextDecoder().decode(this.#data);}
+}
 async function openArchive(baseUrl:string,signal?:AbortSignal){
  const base=new URL(baseUrl,globalThis.location?.href);requireAsset(base.pathname.endsWith('/'),'Static world base URL must end with /.');
  const budget:ChunkBudget={retained:0,order:new Map()};
@@ -325,7 +411,7 @@ async function openArchive(baseUrl:string,signal?:AbortSignal){
  }
  const archives=[primary,...extra].map(image=>image.manifest.archive.name);
  // Loose resources (ped.ifp, data files) are shared by several subsystems: fetch and verify each once.
- const resources=new Map<StaticWorldResource,Promise<Uint8Array>>();
+ const resources=new Map<StaticWorldResource,Promise<Uint8Array<ArrayBuffer>>>();
  // Names are unique without case (readImgIndex rejects duplicates): index them once for every caller's lookups, which
  // otherwise scanned all 16,297 entries, lower-casing each, per model a pedestrian or pickup spawned.
  let byName:Map<string,typeof entries[number]>|undefined;
@@ -333,11 +419,11 @@ async function openArchive(baseUrl:string,signal?:AbortSignal){
  /** Every SHA-256 the opened archives reference, for pruning the persistent cache. */
  const hashes=()=>[primary,...extra].flatMap(image=>[image.manifest.archive.directory.sha256,...image.manifest.chunks.map(c=>c.sha256),...image.manifest.resources.map(r=>r.sha256)]);
  return {file,entries,entry,hashes,manifest,base,archives,stats:()=>{const all=[primary,...extra].map(image=>image.stats());return {downloads:all.reduce((n,s)=>n+s.downloads,0),retainedBytes:all.reduce((n,s)=>n+s.retainedBytes,0),pending:all.reduce((n,s)=>n+s.pending,0)};},
-  async resource(resource:StaticWorldResource){
+  async resource(resource:StaticWorldResource):Promise<File>{
    requireAsset(manifest.resources.includes(resource),'Unknown world resource.');
    let bytes=resources.get(resource);
    if(!bytes){bytes=resource.packed?fetchStaticWorldBytes(new URL(resource.packed.file,base),resource,signal,true):fetchStaticWorldBytes(new URL('files/'+resource.path,base),resource,signal);resources.set(resource,bytes);bytes.catch(()=>resources.delete(resource));}
-   return new File([(await bytes) as Uint8Array<ArrayBuffer>],resource.path.split('/').at(-1)!);
+   return new ResourceFile(await bytes,resource.path.split('/').at(-1)!);
   },
  };
 }

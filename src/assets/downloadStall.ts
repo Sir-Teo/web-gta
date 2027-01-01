@@ -18,3 +18,16 @@ export function watchDownload(body:ReadableStream<Uint8Array<ArrayBuffer>>,guard
   },
  }),{signal:guard.signal});
 }
+
+/** A timed-out request can ignore its AbortSignal. Let its owner retry
+ * without waiting for the transport or decoder to acknowledge cancellation.
+ * Install one listener for the operation, never one per packet. */
+export async function withDownloadDeadline<T>(signal:AbortSignal,read:()=>Promise<T>){
+ signal.throwIfAborted();
+ let rejectStall!:(reason:unknown)=>void;
+ const stalled=new Promise<never>((_,reject)=>{rejectStall=reject;});
+ const abort=()=>rejectStall(signal.reason);
+ signal.addEventListener('abort',abort,{once:true});
+ try{return await Promise.race([read(),stalled]);}
+ finally{signal.removeEventListener('abort',abort);}
+}

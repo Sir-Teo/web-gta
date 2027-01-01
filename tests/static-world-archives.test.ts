@@ -70,6 +70,39 @@ test('a download the connection loses is a WorldDownloadError, which fails the w
  }finally{globalThis.fetch=original;}
 },20000);
 
+test('whole loose files read from verified memory and never expose the shared bytes',async()=>{
+ const {openStaticWorld}=await import('../src/assets/staticWorldArchive');
+ const {createHash}=await import('node:crypto');
+ const spec=(bytes:Uint8Array)=>({bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+ const directory=img(['a.dff']).slice(0,2048),data=new TextEncoder().encode('\uFEFFcafé');
+ const manifest={version:1,archive:{name:'gta3.img',bytes:4096,directory:{file:'directory.bin',...spec(directory)}},
+  chunks:[{file:'chunks/0.bin',expandedBytes:2048,...spec(directory)}],ranges:[{offset:2048,length:2048,chunk:0,start:0}],
+  resources:[{path:'data/example.dat',...spec(data)}]};
+ const fetch=vi.fn().mockResolvedValueOnce(Response.json(manifest))
+  .mockResolvedValueOnce(new Response(directory)).mockResolvedValueOnce(new Response(data));
+ vi.stubGlobal('fetch',fetch);
+ try{
+  const world=await openStaticWorld('https://pages.invalid/loose/',new AbortController().signal);
+  const read=()=>world.resource(world.manifest.resources[0]);
+  const [file,second]=await Promise.all([read(),read()]);
+  expect(file).toBeInstanceOf(File);
+  expect(file).toMatchObject({name:'example.dat',size:data.length});
+  expect(await file.slice(3).text()).toBe('café');
+  const buffer=vi.spyOn(File.prototype,'arrayBuffer'),text=vi.spyOn(File.prototype,'text');
+  try{
+   const copy=await file.arrayBuffer();
+   expect(new Uint8Array(copy)).toEqual(data);
+   structuredClone(copy,{transfer:[copy]});
+   (await file.bytes()).fill(0);
+   expect(await file.text()).toEqual('café');
+   expect(new Uint8Array(await second.arrayBuffer())).toEqual(data);
+   expect(buffer).not.toHaveBeenCalled();
+   expect(text).not.toHaveBeenCalled();
+  }finally{buffer.mockRestore();text.mockRestore();}
+  expect(fetch).toHaveBeenCalledTimes(3);
+ }finally{vi.unstubAllGlobals();}
+});
+
 test('an archive waits for a pending manifest preload and refreshes a failed response',async()=>{
  const {openStaticWorld,preloadWorldManifest}=await import('../src/assets/staticWorldArchive');
  const base=new URL('https://pages.invalid/preload-recovery/');
@@ -204,4 +237,25 @@ test('a chunk kept in Cache Storage is checked by its gzip CRC rather than hashe
   expect(fetched).toEqual(['manifest.json','chunks/1.bin']);expect(hashed()).toEqual([directory.length,chunks[1].bytes]);
   await expect.poll(()=>sha(store.get(key)!)).toBe(chunks[1].sha256);
  }finally{digest.mockRestore();globalThis.fetch=original;if(hadCaches)(globalThis as {caches?:unknown}).caches=originalCaches;else delete (globalThis as {caches?:unknown}).caches;}
+});
+
+test.each(['headers','body'] as const)('manifest preload can restart when %s ignores the abort signal',async phase=>{
+ const {preloadWorldManifest,WORLD_STALL_MS,WorldDownloadError}=await import('../src/assets/staticWorldArchive');
+ const base=new URL('https://pages.invalid/silent-'+phase+'/');
+ const cancel=vi.fn(),failed=vi.fn();
+ const mock=vi.fn<typeof fetch>().mockImplementationOnce(async()=>{
+  if(phase==='headers')return new Promise<Response>(()=>{});
+  return new Response(new ReadableStream({cancel}));
+ }).mockResolvedValueOnce(Response.json({version:1}));
+ vi.useFakeTimers();vi.stubGlobal('fetch',mock);
+ try{
+  const original=preloadWorldManifest(base);
+  void original.catch(failed);
+  expect(preloadWorldManifest(base)).toBe(original);
+  await vi.advanceTimersByTimeAsync(WORLD_STALL_MS);
+  expect(failed).toHaveBeenCalledWith(expect.any(WorldDownloadError));
+  if(phase==='body')expect(cancel).toHaveBeenCalledOnce();
+  await expect(preloadWorldManifest(base)).resolves.toEqual({version:1});
+  expect(mock).toHaveBeenCalledTimes(2);
+ }finally{vi.unstubAllGlobals();vi.useRealTimers();}
 });
