@@ -1,5 +1,32 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+import {STAT_PROGRESS_MADE} from '../../src/engine/ScmGameState';
+
+test('the PC completion reward halves gunfire only on the current player vehicle',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const result=await page.evaluate(async stat=>{
+  const m=(window as any).__game.missionForProfiling(),{world:w,game}=m.runtime,p=w.pedPosition(1);
+  const id=w.createCar(492,p.x+8,p.y,p.z+5);
+  await m.vehicles.whenSettled(id);
+  const car=m.vehicles.entity(id);
+  const shot=()=>{
+   car.damage(20,undefined,false,undefined,{weapon:28,by:null,byPlayer:false});
+   return w.vehicleHealth(id);
+  };
+  game.stats.set(stat,187);
+  const empty=shot();
+  w.warpPedIntoCar(1,id);
+  game.stats.set(stat,186);
+  const driving=shot();
+  game.stats.set(stat,187);
+  const completed=shot();
+  return {empty,driving,completed};
+ },STAT_PROGRESS_MADE);
+ expect(result).toEqual({empty:980,driving:960,completed:950});
+});
 
 test('script damage flags and attacker queries reach live car, bike, boat and aircraft shots',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

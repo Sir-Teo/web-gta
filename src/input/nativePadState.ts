@@ -171,6 +171,16 @@ export function updateScriptPad(
  // TRAINS accepts Cross or Android widget 42. Never inject the driver's accelerator key.
  if(controls==='driving'&&input.scriptDown('TrainNextStation'))pad.cross=255;
  if(input.scriptDown('MenuBack')||input.scriptDown('CasinoBack'))pad.triangle=255;
+ // The weights require alternating Cross and Circle, with both released in between.
+ if(input.scriptDown('GymFirst'))pad.cross=255;
+ if(input.scriptDown('GymSecond'))pad.circle=255;
+ // BBALL polls Cross through the jump and scores the release. Keep
+ // tricks off the physical combat keys even if the ball comes loose.
+ if(input.scriptDown('BallShoot'))pad.cross=255;
+ if(input.scriptDown('BallTrick1'))pad.square=255;
+ if(input.scriptDown('BallTrick2'))pad.circle=255;
+ if(input.scriptDown('BallExit'))pad.triangle=255;
+ if(input.scriptDown('BallChallenge'))pad.rightShock=255;
  // The table buttons must not fire, jump or cycle weapons when a hand ends.
  if(input.scriptDown('CasinoLess'))pad.circle=255;
  if(input.scriptDown('CasinoMore'))pad.square=255;

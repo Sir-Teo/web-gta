@@ -50,7 +50,7 @@ test(mode==='mission'?'a mission gang passenger keeps the 30 m script sense rang
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h)?.rider,second,{timeout:30000});
  await w('givePedWeapon',second,32,30000);
  await w('setGroupMember',group,second);
- const threat=(homie=made.homie)=>page.evaluate(m=>{const r=(window as any).__game.missionForProfiling().peds.entity(m.homie);return {threat:!!r?.threat,driveBy:!!r?.driveBy,range:r?.threat?.range,shots:r?.driveBy?.shots??0};},{homie});
+ const threat=(homie=made.homie)=>page.evaluate(m=>{const r=(window as any).__game.missionForProfiling().peds.entity(m.homie);return {threat:!!r?.threat,driveBy:!!r?.driveBy,side:r?.driveBy?.side,range:r?.threat?.range,shots:r?.driveBy?.shots??0};},{homie});
  await w('setPedRelationship',made.homie,4,24);
  // Freddy: CREATE_CHAR 24 (MISSION1), twelve units up the street.
  const freddy=await page.evaluate(at=>(window as any).__game.missionForProfiling().peds.create(24,'MALE01',{x:at.x+3,y:at.y+20,z:at.z}),at);
@@ -58,7 +58,7 @@ test(mode==='mission'?'a mission gang passenger keeps the 30 m script sense rang
  // Disabling the scanner on foot carries through boarding and the first scan interval.
  const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
  await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>=4000,start,{timeout:20000});
- expect(await threat()).toEqual({threat:false,driveBy:false,range:undefined,shots:0});
+ expect(await threat()).toEqual({threat:false,driveBy:false,side:undefined,range:undefined,shots:0});
  expect(await w('pedHealth',freddy)).toBe(100);
  // The script can enable scanning while he is seated.
  await toggleScanner(true);
@@ -66,8 +66,8 @@ test(mode==='mission'?'a mission gang passenger keeps the 30 m script sense rang
  await expect.poll(async()=>(await threat(shooter)).driveBy,{timeout:20000}).toBe(true);
  expect(await page.evaluate(m=>(window as any).__game.missionForProfiling().vehicles.entity(m.car).health,made)).toBe(1000);
  // Member responses add 5 to the sense range, group orders use 60.
- expect((await threat(shooter)).range).toBe(direct?60:mode==='member'?85:35);
- expect((await threat(second)).range).toBe(direct?60:undefined);
+ expect(await threat(shooter)).toMatchObject({side:driver?'left':'right',range:direct?60:mode==='member'?85:35});
+ expect(await threat(second)).toMatchObject({side:direct?'left':undefined,range:direct?60:undefined});
  // He leans out and fires at him.
  await expect.poll(async()=>(await threat(shooter)).shots,{timeout:20000}).toBeGreaterThan(0);
  if(driver)expect(await threat()).toMatchObject({driveBy:false,shots:0});

@@ -2,6 +2,7 @@ import {Quaternion,Vector3,type Matrix4} from 'three';
 import {ANIM_GROUP} from '../assets/vehicleAnimGroups';
 import {angleDelta,clamp,type Vec3} from '../core/math';
 import {TORSO_INFO} from '../animation/nativeBoneInfo';
+import {DOOR} from './nativeDoor';
 import type {WorldCar} from './WorldCar';
 import type {WorldBike} from './WorldBike';
 
@@ -36,6 +37,15 @@ export function driveByRayOrigin(muzzle:Vector3,aim:Vec3,position:Vec3,rotation:
  // The test and divisor use the outward dot, but the face and margin retain their signed coordinates.
  return muzzle.clone().addScaledVector(direction,(face-offset+sign*Math.fround(.2))/forward);
 }
+export function openDriveByWindow(car:WorldCar,seat:number){
+ const door=[DOOR.rightFront,DOOR.leftRear,DOOR.rightRear][seat];
+ if(door!==undefined)car.car.setWindowOpen?.(door,true);
+}
+// 0x61EF64 uses the zero-based passenger slot for the three ordinary seats.
+// Extra seats retain the task's handedness. The target selects an aim sector separately.
+export function driveByRightSeat(seat:number,fallback=false){
+ return seat===0||seat===2?true:seat===1?false:fallback;
+}
 export function scriptDriveByCarClip(d:{side:DriveBySide;aimSide?:DriveByFace}){
  const seat=d.side==='left'?'lhs':'rhs';
  if(d.aimSide==='front'||d.aimSide==='back')return `gang_driveby${seat}_${d.aimSide==='front'?'fwd':'bwd'}`;
@@ -61,6 +71,7 @@ export function passengerCameraPoint(camera:PassengerCamera,at:Vec3,distance:num
 const faces=['front','left','back','right'] as const;
 type Rotation={x:number;y:number;z:number;w:number};
 const vehicleHeading=(q:Rotation)=>Math.atan2(2*(q.x*q.z+q.w*q.y),1-2*(q.x*q.x+q.y*q.y));
+export function pillionClipForFace(face:DriveByFace){return pillionClips[faces.indexOf(face)];}
 type PassengerBlock='drivebys'|'bike_dbz'|'quad_dbz';
 export interface PassengerAim {
  block:PassengerBlock;clip:string;key:string;face:DriveByFace;
@@ -82,7 +93,7 @@ export type PassengerTorso={heading:number;side:boolean;yaw:number;pitch:number}
 /** AimGun (0x620420–5a4) subtracts the direction already supplied by
  * the gesture. Only motorcycles compensate pitch for bike lean and grade.
  * CPedIK measures pitch down from the horizontal. */
-export function stepPassengerTorso(prev:PassengerTorso|undefined,pose:PassengerAim,origin:Vec3,shoulderY:number,target:Vec3,q:Rotation,lean:number):PassengerTorso{
+export function stepPassengerTorso(prev:PassengerTorso|undefined,pose:Pick<PassengerAim,'block'|'face'>,origin:Vec3,shoulderY:number,target:Vec3,q:Rotation,lean:number):PassengerTorso{
  const dx=target.x-origin.x,dz=target.z-origin.z,heading=vehicleHeading(q);
  const angle=angleDelta(heading,Math.atan2(-dx,-dz));
  const {face}=pose;
@@ -104,6 +115,19 @@ export function stepPassengerTorso(prev:PassengerTorso|undefined,pose:PassengerA
 }
 
 const f=Math.fround,HOLD=f(.2667),FIRE=f(.3),END=f(.4333);
+// The previous clip can be another window. Fade back to the actual
+// seated pose, never to a captured frame of the previous firing pose.
+export function passengerGunMotion(d:{returnDuration?:number;poseBlend?:number;torso?:PassengerTorso},seat:string,animation?:import('../assets/ifp').NativeAnimation){
+ return d.returnDuration
+  ?{blend:1,overlay:{clip:seat,animation,amount:1-(d.poseBlend??1)}}
+  :{blend:d.poseBlend,passengerTorso:d.torso};
+}
+/** FinishAnimGangDriveByCB deletes the association after the tail of
+ * the seated clip and its 4/s fade. Never wrap through the fire marker. */
+export function passengerReturn(seconds:number,blend:number,dt:number,duration:number){
+ if(seconds>=duration)return {seconds:duration,blend:Math.max(0,f(blend-4*dt))};
+ return {seconds:Math.min(duration,f(seconds+f(dt))),blend:Math.min(1,f(blend+4*dt))};
+}
 /** CTaskSimpleGangDriveBy::ManageAnim and ProcessPed. The player's
  * command comes from GetWeapon, independent of the AI burst timer. */
 export class PlayerPassengerDriveBy {
@@ -134,10 +158,9 @@ export class PlayerPassengerDriveBy {
   if(this.phase==='return'){
    // Flags 28. Let the clip finish, then fade it at 4/s. The task
    // can blend a fresh association after deletion (0x620754).
-   if(before>=duration){
-    this.blend=Math.max(0,f(this.blend-4*dt));
-    if(!this.blend){this.pose=undefined;this.phase='aim';}
-   }else this.seconds=Math.min(duration,advance);
+   const tail=passengerReturn(before,this.blend,dt,duration);
+   this.seconds=tail.seconds;this.blend=tail.blend;
+   if(!this.blend){this.pose=undefined;this.phase='aim';}
    return false;
   }
   this.blend=Math.min(1,f(this.blend+4*dt));

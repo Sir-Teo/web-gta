@@ -6,6 +6,7 @@ import type {AimCandidate} from '../input/aimAssist';
 import type {ResidentModel} from '../assets/residentModels';
 import type {ScriptModel} from '../engine/ScmModelRequests';
 import {inArea} from '../engine/areaCode';
+import {registerObjectCamera} from './objectCamera';
 import type {ObjectDataRecord} from '../assets/objectData';
 import {blastObject,type ObjectBlast} from './objectBlast';
 import {shootObject,type ObjectShot} from './objectGunfire';
@@ -164,6 +165,14 @@ export class ScriptObjectViews{
     // The moving surface needs incoming motion even on breakable props.
     if(!object.isStatic&&object.usesCollision&&!object.carriedByRope&&!object.door&&ScriptObjectViews.moves(object)){
      const view=this.views.get(object.handle),body=view?.physical?.body;
+     // DROP_OBJECT can enable collision and throw a held prop between
+     // update() and this step. Test separation from the ignored carrier
+     // at the release pose, never at the old kinematic body's position.
+     if(view?.physical&&!view.dyn&&view.object===object&&view.model===object.model){
+      this.updateCollision(object,view);
+      this.startMoving(object,view);
+      this.syncBodyArea(object,view);
+     }
      if(body?.isEnabled()&&body.isDynamic()){
       if(view?.dyn?.buoy&&view.col&&!object.gravityDisabled)this.floatBuoy(object,body,view.col.bounds,seconds,view.dyn.buoy);
       if(object.hanging&&object.centreOfMass)applyHangingGravity(body,{x:0,y:object.centreOfMass.z,z:0},seconds);
@@ -243,6 +252,7 @@ export class ScriptObjectViews{
  }
  waterLevel?:(x:number,y:number,z:number)=>number|undefined;
  physicsOf?:(model:number|string)=>{percentSubmerged?:number;turnMass?:number;elasticity:number;damping:number;airResistance?:number}|undefined;
+ objectData?:(model:number|string)=>ObjectDataRecord['values']|undefined;
  /** A clip from a script's animation block, which PLAY_OBJECT_ANIM names. */
  animation?:(block:string,name:string)=>Promise<NativeAnimation|undefined>;
  /** Which script object each of the colliders belongs to. */
@@ -647,11 +657,13 @@ export class ScriptObjectViews{
  }
  /** The group an object is drawn in, for a caller checking where it ended up. */
  groupFor(handle:number){return this.views.get(handle)?.group;}
- /** Only the drawn prop follows the interpolated hand. Physics already ran for this frame. */
- placeCarriedLoot(object:ScmObject){
+ /** Follow the interpolated hand visually and queue the next kinematic pose.
+  * Recording the transform also suppresses update()'s unchanged-pose path. */
+ placeHeldObject(object:ScmObject){
   const view=this.views.get(object.handle);
   if(view?.object!==object)return;
   this.place(view.group,object);
+  if(view.physical&&!view.dyn)ScriptObjectViews.pose(view.physical.body,object,false);
   ScriptObjectViews.record(object,view.applied);
  }
  /** The txd an IDE gives a model of that name (a cutscene's cast member from gta3.img). */
@@ -877,6 +889,7 @@ export class ScriptObjectViews{
       }
      }
      physical.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true);
+     registerObjectCamera(physical.body,record.flags,this.objectData?.(record.model));
      ScriptObjectViews.pose(physical.body,object,true);
      ScriptObjectViews.applyCollision(physical.body,collision,object);
      for(const collider of physical.sources.keys())this.owners.set(collider,object.handle);
@@ -1093,7 +1106,10 @@ export class ScriptObjectViews{
   // SHRANGE enables collision on breakable pieces attached to a frame
   // without marking them for aim assist. Shots must still reach those pieces.
   const breakablePart=object.attachedTo.kind==='object'&&object.colDamageEffect>=COL_DAMAGE_EFFECT.breakable;
-  return object.targetable||breakablePart?'attached-target':'off';
+  // NF_PED_COLL is an invisible hit volume. RYDER2 reads its health at
+  // 833911 even though it has no break effect and no aim-assist flag.
+  const pedHitVolume=object.model===3090||typeof object.model==='string'&&object.model.toLowerCase()==='nf_ped_coll';
+  return object.targetable||breakablePart||pedHitVolume?'attached-target':'off';
  }
  private static applyCollision(body:RAPIER.RigidBody,collision:ObjectCollision,object:ScmObject){
   const poolGravity=object.poolBall?.applyGravity;

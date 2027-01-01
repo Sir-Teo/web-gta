@@ -113,3 +113,61 @@ test('a script-created business reward restores its pickup and script handle aft
  await enter();
  expect(await asset()).toBeNull();
 });
+
+test('Flint keeps sub-$10 income and pays the accumulated whole dollars only once',async({page})=>{
+ test.setTimeout(105000);
+ const errors:string[]=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ const initial=Math.fround(9.99);
+ await page.addInitScript(balance=>{
+  const key='web-gta.progress.v1';
+  if(localStorage.getItem(key))return;
+  localStorage.setItem(key,JSON.stringify({
+   version:1,money:112422,cityUnlocked:2,scriptAssetRevenue:[[-82.25,-1135.5,.5,2000,2000]],
+   assetRevenue:[['-658,-9084,4',balance]],savedLocation:{x:-87.25,y:-1135.5,z:1,heading:0,timeMinutes:720},
+  }));
+ },initial);
+ const enter=async()=>{
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,s=g?.state(),r=g?.missionForProfiling()?.runtime;
+   return s?.player.grounded&&!s.terrainHold&&!s.fadeAlpha&&Math.abs(s.player.position.x+87.25)<2&&
+    r?.game.pickups.at(r.globals.getInt32(7732,true))?.type===16;
+  });
+ };
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,at=(n:number)=>r.globals.getInt32(n,true);
+  const p=g.state().pickups.scripted.find((p:any)=>p.id==='script:'+at(7732));
+  return {balance:p?.balance,cash:g.sim.money,count:at(32636),complete:at(5968)};
+ });
+ const place=async(x:number,ms:number)=>{
+  const start=await page.evaluate(x=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime,y=g.groundAt(x,1135.5,8);
+   if(y==null)throw Error('No ground at depot');
+   r.world.setPedCoordinatesNoOffset(1,x,-1135.5,y);
+   return g.gameTimeMs();
+  },x);
+  await page.waitForFunction(({start,ms,x})=>{
+   const g=(window as any).__game;
+   return Math.abs(g.sim.player.position.x-x)<1&&g.gameTimeMs()-start>=ms;
+  },{start,ms,x});
+ };
+ await page.goto('/');
+ await enter();
+ await place(-82.25,1500);
+ expect(await read()).toEqual({balance:initial,cash:112422,count:8,complete:1});
+ await place(-97,4500);
+ await place(-87.25,1000);
+ const accrued=await read();
+ expect(accrued.balance).toBeGreaterThan(10);
+ expect(accrued.cash).toBe(112422);
+ await place(-82.25,1500);
+ const paid={...accrued,cash:112422+Math.floor(accrued.balance),balance:0};
+ expect(await read()).toEqual(paid);
+ await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+ await page.reload();
+ await enter();
+ await place(-82.25,1500);
+ expect(await read()).toEqual(paid);
+ expect(errors).toEqual([]);
+});

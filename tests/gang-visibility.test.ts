@@ -72,3 +72,25 @@ test('creator 2 remains visible even if represented in the street roster',()=>{
  expect(collision).not.toHaveBeenCalled();
  expect(person.ped).toEqual({visible:true,collision:true,keep:false});
 });
+
+test.each([false,true])('cleanup releases the old mission follower before the next passenger takes her place (keep=%s)',keep=>{
+ const {mission,w}=fixture();
+ const setFollows=vi.fn();
+ mission['world'].setScriptPedFollowsPlayer=setFollows;
+ const original={follow:true};
+ const h=mission.peds.adopt(original,23,294,at,0);
+ mission.peds.setKeepTask(h,keep);
+ mission['cleanupPeds'].add(h);
+ mission.playerGroup.addFollower(h);
+ mission['followingPlayer'].add(h);
+ w.missionCleanUp!();
+ expect(mission.playerGroup.isFollower(h)).toBe(keep);
+ if(keep)expect(setFollows).not.toHaveBeenCalled();
+ else{
+  expect(setFollows).toHaveBeenCalledWith(original,false);
+  expect(mission['followingPlayer'].has(h)).toBe(false);
+  const replacement=mission.peds.adopt({},5,290,at,0);
+  expect(mission.playerGroup.addFollower(replacement)).toBe(true);
+  expect(mission.playerGroup.followerSlot(replacement)).toBe(0);
+ }
+});

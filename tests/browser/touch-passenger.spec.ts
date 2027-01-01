@@ -20,7 +20,9 @@ test('a phone passenger has no pedals, wheel or horn, and gets out with Exit',as
  await expect(page.locator('.help-box')).toHaveText('Tap MISSION to start the side mission.');
  await page.evaluate(c=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCarAsPassenger(1,c,0),car);
  const controls=page.locator('.touch-controls');await expect(controls).toHaveAttribute('data-mode','vehicle');
- const shown=(label:string)=>page.locator(`.touch-button[aria-label="${label}"]:not([hidden])`);
+ // The inactive casino panels also contain Exit buttons. Check the
+ // accessible controls, including duplicates from an active help prompt.
+ const shown=(label:string)=>controls.getByRole('button',{name:label,exact:true});
  for(const label of ['Gas','Brake','H-brake','Horn'])await expect(shown(label)).toHaveCount(0);
  for(const label of ['Fire','Look back','Exit'])await expect(shown(label)).toHaveCount(1);await expect(shown('Radio')).toHaveCount(0);
  // A passenger can lean out of either side: ◀ Look and Look ▶ come up as round buttons under the left thumb, left first.

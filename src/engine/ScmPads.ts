@@ -63,6 +63,38 @@ export class ScmPads {
   * phone's) by the count moving, and puts a touch button up for it though no help text names it. */
  reads(padIndex:number,button:number){return this.readCounts[padIndex*BUTTON_ORDER.length+button]??0;}
  private readonly readCounts=new Array<number>(2*BUTTON_ORDER.length).fill(0);
+ // A brief touch can end while the phone script is loading its first
+ // ringtone. Give only that call one press, never a held L1 on the pad.
+ private phoneTap?:object;
+ get phoneTapPending(){return !!this.phoneTap;}
+ stepPhoneTap(caller:object|undefined,tap:boolean){
+  if(this.justOutOfFrontEnd||!caller)this.phoneTap=undefined;
+  else if(tap)this.phoneTap=caller;
+  else if(this.phoneTap!==caller)this.phoneTap=undefined;
+ }
+ takePhoneTap(caller:object){
+  if(this.phoneTap!==caller)return false;
+  this.phoneTap=undefined;
+  return !this.justOutOfFrontEnd;
+ }
+ // GFDATE +503 distributes 17 checks over consecutive script passes.
+ // Only +725 reads Action. Keep a touch edge for that same thread until
+ // its next check. The shared L1 state stays available to other readers.
+ private dateAction?:{owner:object;remaining:number;tappedWith?:number};
+ get dateActionOffered(){return !!this.dateAction;}
+ stepDateAction(owner:object|undefined,weapon:number,tap:boolean){
+  const action=this.dateAction;
+  if(!action)return;
+  if(action.owner!==owner||this.justOutOfFrontEnd||--action.remaining<0){this.dateAction=undefined;return;}
+  // Putting flowers away before the next poll must not turn a gift into a kiss.
+  if(action.tappedWith!==weapon)action.tappedWith=undefined;
+  if(tap)action.tappedWith=weapon;
+ }
+ dateActionPressed(owner:object,down:boolean){
+  const pressed=down||(this.dateAction?.owner===owner&&this.dateAction.tappedWith!==undefined);
+  this.dateAction=pressed||this.justOutOfFrontEnd?undefined:{owner,remaining:17};
+  return pressed&&!this.justOutOfFrontEnd;
+ }
  /** IS_BUTTON_PRESSED: the state is non-zero and the menu did not just close. */
  isPressed(padIndex:number,button:number){return this.state(padIndex,button)!==0&&!this.justOutOfFrontEnd;}
  /* CPad::StartShake (0x53F8E0): the vibration a pad is asked for. A request is taken up when it outlasts what is
@@ -133,6 +165,8 @@ export class ScmPads {
  }
  /** CMissionCleanup::Process clears pad 0's script-controlled buttons and drunk input delay. */
  resetMissionButtons(){
+  this.dateAction=undefined;
+  this.phoneTap=undefined;
   const buttons=this.disabled[0];
   buttons.duck=buttons.enterCar=buttons.fireWeapon=buttons.jump=buttons.cycleWeapon=buttons.displayVitalStats=false;
   this.drunkInputDelay[0]=0;
@@ -145,6 +179,7 @@ export class ScmPads {
   this.pad(padIndex)[button]=value;
  }
  clear(padIndex:number){
+  if(padIndex===0){this.dateAction=undefined;this.phoneTap=undefined;}
   this.pads[padIndex]=emptyPadState();
   this.steeringHistory[padIndex].fill(0);
   this.drunkInputDelay[padIndex]=0;

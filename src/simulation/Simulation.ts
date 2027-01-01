@@ -70,6 +70,8 @@ export interface Controls { x: number; y: number; sprint: boolean; walk?: boolea
   holdMove?: boolean;
   /** The RUN and SPRINT associations' blends at the jump (CTaskSimpleJump::Launch), from the character's move anims. */
   moveAssociations?: { run?: number; sprint?: number };
+  /** A pair of foot probes verified support across a seam in the deck. */
+  deckCarry?: Vec3;
   /** SetRealMoveAnim can override the input blend during sprint startup. */
   sprintBlendRatio?:number;
   /** An aimed gun's weapon.dat row: CTaskSimpleUseGun moves the ped on the GunMove clips at `moveSpeed`. */
@@ -688,7 +690,7 @@ export class Simulation {
    * The vertical line excludes peds. A nearby building can still support
    * the feet when the line narrowly misses the edge. */
   groundNearPed(feet:Vec3, collider:RAPIER.Collider, body:RAPIER.RigidBody, allowed?:(c:RAPIER.Collider)=>boolean) {
-    const filter=(c:RAPIER.Collider)=>c.solverGroups()!==PED_SOLVER_GROUPS&&(!allowed||allowed(c));
+    const filter=(c:RAPIER.Collider)=>c.solverGroups()!==PED_SOLVER_GROUPS&&!this.ignoresCollider(body,c)&&(!allowed||allowed(c));
     const ray=new RAPIER.Ray({x:feet.x,y:feet.y+1,z:feet.z},{x:0,y:-1,z:0});
     if(this.world.castRay(ray,1.5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,collider,body,filter))return true;
     return this.world.intersectionWithShape(feet,{x:0,y:0,z:0,w:1},FOOT_SUPPORT,
@@ -697,8 +699,7 @@ export class Simulation {
   }
   private groundNearBelow() {
     const p = this.playerBody.translation();
-    const filter = this.playerPairs.size ? (c:RAPIER.Collider)=>!this.excludesPlayerCollider(c) : undefined;
-    return this.groundNearPed({x:p.x,y:p.y-this.playerCenterHeight,z:p.z},this.playerCollider,this.playerBody,filter);
+    return this.groundNearPed({x:p.x,y:p.y-this.playerCenterHeight,z:p.z},this.playerCollider,this.playerBody);
   }
   /** A ride ending off the ground: set out beside the vehicle he stands, bailed out above nothing he is in the air
    * from the first step, so the clip chosen for that step does not take the speed the exit handed him. */
@@ -743,9 +744,12 @@ export class Simulation {
     this.exitIgnored={body,climbing};
     this.syncPlayerPairs();
   }
-  private excludesPlayerCollider(c:RAPIER.Collider){
-    const body=c.parent();
-    return !!body&&this.playerPairs.has(body);
+  /** Character casts and ground queries bypass Rapier's contact hooks.
+   * Respect the same ignored pairs here, including a just-released prop. */
+  ignoresCollider(ped:RAPIER.RigidBody,c:RAPIER.Collider){
+    if(!this.ignoredBodyPairs.size)return false;
+    const other=c.parent();
+    return !!other&&this.ignoresPair(ped,other);
   }
   private clearPlayerVehiclePairs(){
     this.jumpVehicle=undefined;this.exitIgnored=undefined;
@@ -836,7 +840,7 @@ export class Simulation {
   /** The same short probe supplies +6f8 for pedestrians standing on boats. */
   supportingBody(p:Vec3,collider:RAPIER.Collider,ped:RAPIER.RigidBody,mode: 'dynamic' | 'includeKinematicVehicles' = 'includeKinematicVehicles') {
     const hit = this.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y + .3, z: p.z }, { x: 0, y: -1, z: 0 }), .6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS | RAPIER.QueryFilterFlags.EXCLUDE_FIXED, undefined, collider, ped,
-      ped===this.playerBody&&this.playerPairs.size?c=>!this.excludesPlayerCollider(c):undefined);
+      this.ignoredBodyPairs.size?c=>!this.ignoresCollider(ped,c):undefined);
     const body = hit?.collider.parent(); if (!hit || !body) return undefined;
     if (!body.isDynamic() && (mode === 'dynamic' || !isVehicleCollisionPart(hit.collider))) return undefined;
     return { body, hit };
@@ -1065,7 +1069,7 @@ export class Simulation {
     if (pushSpeed > 1e-3) { requested.x += push.x * dt; requested.z += push.z * dt; }
     const shift = this.collisionShift; requested.x += shift.x; requested.z += shift.z;
     let carryY = 0;
-    if (wasGrounded) { const carry = this.carrySpeed(); if (carry) { requested.x += carry.x * dt; requested.z += carry.z * dt; carryY = Math.max(0, carry.y) * dt; } }
+    if (wasGrounded) { const carry = this.carrySpeed() ?? controls.deckCarry; if (carry) { requested.x += carry.x * dt; requested.z += carry.z * dt; carryY = Math.max(0, carry.y) * dt; } }
     // Keep the closing velocity before sliding. Separation shifts and the
     // controller's downward snap on a support are not physical impacts.
     const surface = this.playerImpactSurface;
@@ -1080,10 +1084,10 @@ export class Simulation {
     // Keep that collider enabled for weapon, vehicle and other world queries.
     const stationary = wasGrounded && requested.x === 0 && requested.z === 0 && !launched;
     const pedestrians = controls.pedBodies, pushing = this.pushingBodies;
-    const filter = pedestrians?.size || pushing.size || this.playerPairs.size ? (collider: RAPIER.Collider) => {
+    const filter = pedestrians?.size || pushing.size || this.ignoredBodyPairs.size ? (collider: RAPIER.Collider) => {
       const parent = collider.parent();
       if (!parent) return true;
-      if (pushing.has(parent.handle) || this.playerPairs.has(parent)) return false;
+      if (pushing.has(parent.handle) || this.ignoresPair(this.playerBody,parent)) return false;
       return !pedestrians?.has(parent.handle) || (this.playerUsesCollision && !stationary && collider.shape.type !== RAPIER.ShapeType.Ball);
     } : undefined;
     const resolved = characterMovement(this.character, this.playerCollider,
@@ -1425,9 +1429,9 @@ export class Simulation {
     }
     this.releaseExitIgnored();
     const pushing = this.pushingBodies;
-    const filter = pushing.size || this.playerPairs.size ? (collider: RAPIER.Collider) => {
+    const filter = pushing.size || this.ignoredBodyPairs.size ? (collider: RAPIER.Collider) => {
       const parent = collider.parent();
-      return !parent || !this.playerPairs.has(parent) && !pushing.has(parent.handle);
+      return !parent || !this.ignoresPair(this.playerBody,parent) && !pushing.has(parent.handle);
     } : undefined;
     // Separate the overlapping shapes without carrying the correction into the stroke.
     const separation = this.collisionShift;
@@ -1510,7 +1514,8 @@ export class Simulation {
     this.player.verticalSpeed=velocity.z*50;
     this.player.moveBlend=0;
     const requested={x:velocity.x*50*dt,z:-velocity.y*50*dt};
-    const resolved=characterMovement(this.character,this.playerCollider,{x:requested.x,y:velocity.z*50*dt,z:requested.z});
+    const resolved=characterMovement(this.character,this.playerCollider,{x:requested.x,y:velocity.z*50*dt,z:requested.z},
+      this.ignoredBodyPairs.size?c=>!this.ignoresCollider(this.playerBody,c):undefined);
     this.lastMove={hits:[...resolved.hits],velocity:{x:dt>0?requested.x/dt:0,z:dt>0?requested.z/dt:0}};
     const movement=resolved.movement,translation=this.playerBody.translation();
     this.playerBody.setNextKinematicTranslation({x:translation.x+movement.x,y:translation.y+movement.y,z:translation.z+movement.z});
@@ -1541,6 +1546,8 @@ export class Simulation {
   onPlayerTeleport?: () => void;
   /** ThePaths.FindNodeClosestToCoors(PATH_TYPE_PED) for CWorld::RemoveFallenPeds, which the host answers. */
   nearestPedNode?: (position: Vec3) => Vec3 | undefined;
+  nearestExitNode?: (position: Vec3) => Vec3 | undefined;
+  exitSurface?: import('./nativeCarExit').ExitSurface;
   /** CWorld::RemoveFallenPeds for the player: fallen through the map, he is put 2 units over the nearest pedestrian node
    * (or at -95 where there is none) with his speed reset. Health, armour and the rest stay as they were. */
   private removeFallenPlayer() {
@@ -1586,10 +1593,12 @@ export class Simulation {
   /** CCollision::BuildCacheOfCameraCollision's entity filter for this frame (peds, the car being entered, vehicles
    * moving too fast relative to the player's, objects while driving fast); set by the host. */
   cameraCollisionFilter?: () => {body?: (body: RAPIER.RigidBody) => boolean; fixed?: (collider: RAPIER.Collider) => boolean};
-  cameraDistance(origin: Vec3, direction: Vec3, distance: number, filter=this.cameraCollisionFilter?.()) {
+  /** A shoulder offset can collapse to zero. The follow arm keeps a minimum
+   * distance so that its eye and look-at point never coincide. */
+  cameraDistance(origin: Vec3, direction: Vec3, distance: number, filter=this.cameraCollisionFilter?.(), minimum=0.45) {
     const nearest = currentShapeCast(this.world, origin, CAMERA_SHAPE_ROTATION, direction, CAMERA_SHAPE, 0.03, distance,
       this.cameraExcludedBody, this.playerCollider, undefined, filter);
-    return nearest === undefined ? distance : Math.max(0.45, nearest - 0.1);
+    return nearest === undefined ? distance : Math.max(minimum, nearest - 0.1);
   }
   /** Static scene collision approximates the native building-only corona LOS query.
    * Dynamic/kinematic actors and sensors must not hide the sun corona. */

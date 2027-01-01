@@ -92,19 +92,21 @@ export class ScmCamera {
  /** Which entity the camera follows once it is restored: the player's vehicle, or the player. */
  target:'vehicle'|'player'='player';
  /** CCamera::SetCamPositionForFixedMode (0x50BEC0). */
- setCamPositionForFixedMode(source:Vec3,upOffset:Vec3){
+ setCamPositionForFixedMode(source:Vec3,upOffset:Vec3,script?:string){
   requireAsset([source.x,source.y,source.z,upOffset.x,upOffset.y,upOffset.z].every(Number.isFinite),'Invalid fixed camera position.');
+  this.fixedSourceScript=script;
   this.fixedModeSource={...source};this.fixedModeUpOffset={...upOffset};this.garageFixedCamPositionSet=false;
  }
  // SET_FIXED_CAMERA_POSITION stages the next source. Only a camera
  // switch copies it into the active CCam (0x46f508–52c).
- private activeFixed?:{source:Vec3;offset:Vec3};
+ private fixedSourceScript?:string;
+ private activeFixed?:{source:Vec3;offset:Vec3;script?:string};
  get fixedShot(){
-  return this.startInterScript||!this.activeFixed?{source:this.fixedModeSource,offset:this.fixedModeUpOffset}:this.activeFixed;
+  return this.startInterScript||!this.activeFixed?{source:this.fixedModeSource,offset:this.fixedModeUpOffset,script:this.fixedSourceScript}:this.activeFixed;
  }
  acceptSwitch(){
   if(!this.startInterScript)return;
-  this.activeFixed={source:this.fixedModeSource,offset:this.fixedModeUpOffset};
+  this.activeFixed={source:this.fixedModeSource,offset:this.fixedModeUpOffset,script:this.fixedSourceScript};
   this.startInterScript=false;this.restoreByJumpCut=false;this.cameraJustRestored=false;
  }
  /** m_pTargetEntity while the script has the camera on an entity (TakeControl), by the script's handle. */

@@ -219,6 +219,8 @@ export class ScmStats {
 interface PendingCustomPlate {text?:string;design?:number;spawn?:Promise<void>}
 
 export type PedRelationshipEdit=[from:number,to:number,set:number,cleared:number];
+// MISSION1 through MISSION8 occupy the high eight bits in CPedType.
+export const involvesMissionPedType=(from:number,to:number)=>from>=24||to>=24;
 export class ScmGameState {
  /** CPedType starts from ped.dat. Keep the last SET and any subsequent
   * CLEARs per directed pair, without storing individual peds' tables. */

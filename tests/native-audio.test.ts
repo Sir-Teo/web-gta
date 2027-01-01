@@ -797,3 +797,51 @@ test('the train driver modulates the motor and releases the player loop on exit'
  expect(front.skid.active).toBeFalsy();
  expect(front.engineSounds[1]!.volume-2*front.eventVolume).toBeCloseTo(0,5);
 });
+
+test('the two trailer clunks exclude each other on one tractor and follow its position',async()=>{
+ const e=engine(),key={},other={},model=514;
+ await flush();
+ const v=car();
+ await frames(e,key,model,()=>v,6);
+ const cab=e.vehicle(key,model)!,second=e.vehicle(other,model)!;
+ const active=()=>e.manager.sounds.filter(s=>s.inUse&&(s.event===113||s.event===114));
+ const idle=cab.engineSounds[2]!.volume;
+ cab.service({...v,towSound:'attach',towing:true});
+ expect(cab.engineSounds[2]!.volume).toBeCloseTo(idle+6);
+ cab.addAudioEvent(AE.trailerDetach);
+ cab.addAudioEvent(AE.trailerAttach);
+ expect(active()).toHaveLength(1);
+ const clunk=active()[0];
+ expect(clunk.entity).toBe(cab);
+ expect(clunk).toMatchObject({event:113,slot:SLOT.weaponGen,sound:70,rollOff:2,speed:.56,speedVariance:.05,volume:e.defaultVolume(113)});
+ const position={x:7,y:4,z:12};
+ cab.service({...v,position,towing:false});
+ expect(cab.engineSounds[2]!.volume).toBeCloseTo(idle);
+ expect(clunk.physical?.position()).toEqual(position);
+ second.service({...v,towSound:'detach'});
+ second.addAudioEvent(AE.trailerAttach);
+ expect(active()).toHaveLength(2);
+ expect(active().find(s=>s.entity===second)).toMatchObject({event:114,slot:SLOT.weaponGen,sound:70,rollOff:2,speed:.5,speedVariance:.05,volume:e.defaultVolume(114)});
+ cab.terminate();
+ expect(clunk.physical?.position()).toBeUndefined();
+});
+
+test('a combine contact needs the player engine bank and cannot restart a live event',async()=>{
+ const e=engine(),key={},v=car({status:'player',playerDriver:true,playerInVehicle:true});
+ const combine=e.vehicle(key,532)!;
+ const hits=()=>e.manager.sounds.filter(s=>s.inUse&&s.event===115);
+ combine.addAudioEvent(115);
+ expect(hits()).toHaveLength(0);
+ await frames(e,key,532,()=>v,6);
+ combine.service({...v,harvestSound:true});
+ combine.addAudioEvent(115);
+ expect(hits()).toHaveLength(1);
+ const [sound]=hits();
+ expect(sound.entity).toBe(combine);
+ expect(sound).toMatchObject({slot:40,sound:4,rollOff:2,speedVariance:.05,volume:e.defaultVolume(115)});
+ const position={x:12,y:5,z:-3};
+ combine.service({...v,position});
+ expect(sound.physical?.position()).toEqual(position);
+ combine.terminate();
+ expect(sound.physical?.position()).toBeUndefined();
+});

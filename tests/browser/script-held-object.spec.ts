@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** TASK_PICK_UP_OBJECT with no clip: CTaskSimpleHoldEntity puts the object in the ped's hand (PED_NODE_RIGHT_HAND,
  * the bone's own matrix with HOLD_ENTITY_UPDATE_TRANSLATION_ONLY) and takes its collision; IS_CHAR_HOLDING_OBJECT
- * says so; DROP_OBJECT sets it down under the ped with its collision back. */
+ * says so. A clear DROP_OBJECT starts a fall from the hand. */
 test('the player holds a script object in his hand and drops it',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
@@ -24,10 +24,21 @@ test('the player holds a script object in his hand and drops it',async({page})=>
  expect(held.held).toBe(true);expect(held.collision).toBe(false);
  // The right hand is beside him, about a metre above his feet (the dev state's position).
  expect(held.d).toBeLessThan(.8);expect(held.dz).toBeGreaterThan(.3);expect(held.dz).toBeLessThan(1.6);
- await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedDropsObject(1,true));
- const dropped=await read();
- // Set down under him: its base on the ground his feet stand on.
- expect(dropped.held).toBe(false);expect(dropped.collision).toBe(true);expect(dropped.dz).toBeGreaterThan(-.1);expect(dropped.dz).toBeLessThan(.6);
+ // A direct command call doesn't have the interpreter's COL retry loop.
+ await page.waitForFunction(h=>(window as any).__game.scriptObjectViews().bodyOf(h)?.numColliders()>0,handle);
+ const release=await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime,w=r.world,o=r.game.objects.at(h);
+  const from={...o.position},frame=w.pedMatrix(1);
+  w.setPedDropsObject(1,true);
+  const v=r.game.objects.getVelocity(h),dot=(axis:typeof v)=>axis.x*v.x+axis.y*v.y+axis.z*v.z;
+  return {held:!!o.heldBy,collision:o.usesCollision,static:o.isStatic,from,to:{...o.position},
+   forward:dot(frame.forward),right:dot(frame.right),up:dot(frame.up)};
+ },handle);
+ console.log('Release',JSON.stringify(release));
+ expect(release).toMatchObject({held:false,collision:true,static:false,to:release.from});
+ expect(release.forward).toBeGreaterThanOrEqual(1.4999);expect(release.forward).toBeLessThanOrEqual(3.0001);
+ expect(Math.abs(release.right)).toBeLessThanOrEqual(1.5001);expect(release.up).toBeCloseTo(.5,4);
+ await expect.poll(async()=>(await read()).dz,{timeout:5000}).toBeLessThan(held.dz-.25);
  expect(errors).toEqual([]);
 });
 

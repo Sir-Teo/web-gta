@@ -1,9 +1,9 @@
-import {gxtHudText,gxtText} from '../assets/gxt';
+import type {ScmGameState} from '../engine/ScmGameState';
 import {worldZoneAt,type WorldZone,type WorldZones} from '../assets/worldZones';
 import type {ZonePopulation} from '../assets/scmZonePopulation';
 /* CGangWars (gta-reversed ead3051): the turf wars. Provocation from the player's on-foot kills of Ballas and Vagos
  * starts an offensive war in the zone he stands in (three waves, 10 s apart, the zone's gang strength shifting to
- * the Families after each), and a defensive war timer (648 to 1,620 s, LA time; 0.6× elsewhere) picks a Families
+ * the Families after each), and a defensive war timer (648 to 1,620 s, LA time; 0.06× elsewhere) picks a Families
  * zone near enemy turf for an attack the player must reach (200 ms a unit plus 240 s) and beat (30 s more), or
  * lose 30 strength and 30 respect. `CreateAttackWave` (unreversed on PC) is decoded from iOS 0x1001b0b58: what the
  * waves are made of is `attackWaveComposition`; where they stand is still the host's authored placement.
@@ -35,8 +35,15 @@ export function attackWaveWeapon(composition:{a:number;b:number},difficulty:numb
 export function attackBlipSprite(gang:number){return gang===GANG.ballas?59:gang===GANG.vagos||gang===GANG.danang?60:gang===GANG.rifa?58:19;}
 /** The messages CGangWars queues, by TheText label: the port's own wording, used only until AMERICAN.GXT has loaded. */
 export const GANG_WAR_TEXT={GW_PROV:'Gang war started! Defeat three waves to take the territory.',GW_CLR1:'First wave cleared.',GW_CLR2:'Second wave cleared.',GW_YRS:'The territory is yours!',GW_FLEE:'You fled the gang war.',GW_WARN:'Get back to the war or lose it!',GW_ATK:'Your territory is under attack! Get there and defend it.',GW_NOSH:'You failed to defend your territory.',GW_WON:'You defended your territory.',GW_SLOW:'You took too long to beat the attack.'} as const;
-/** TheText.Get of a gang war label, as the HUD draws it. */
-const gangWarText=(key:keyof typeof GANG_WAR_TEXT)=>gxtHudText(gxtText(key,GANG_WAR_TEXT[key]));
+type GangWarNotice=keyof typeof GANG_WAR_TEXT;
+/** PC CGangWars puts the warning about an incoming attack in quick help.
+ * Other notices join the script queue and enter Brief immediately, even
+ * behind a mission line. PC also logs the warning on a retreat. */
+export function queueGangWarNotice({messages,help}:Pick<ScmGameState,'messages'|'help'>,key:GangWarNotice,nowMs:number){
+ if(key==='GW_ATK'){help.set(key,true,false,true,messages);return;}
+ messages.addMessageQ(key,4500,1,true,nowMs);
+ messages.addToPreviousBriefArray(key==='GW_FLEE'?'GW_WARN':key);
+}
 export interface GangWarHost {
  nowMs():number;
  /** The player's native position. */
@@ -61,8 +68,7 @@ export interface GangWarHost {
  releaseCarsInAttackWave():void;
  tellGangMembersTo(warEnding:boolean):void;
  clearTheStreets():void;
- message(text:string):void;
- help(text:string):void;
+ message(key:GangWarNotice):void;
  respect(delta:number):void;
  /** CGangWars::CanPlayerStartAGangWarHere for a zone info: the training zone only, or the script's specific zones,
   * or anywhere when it has named none. */
@@ -195,7 +201,7 @@ export class GangWars {
  startDefensiveGangWar(){
   if(this.pickZoneToAttack()){
    this.difficulty=this.territoryUnderControlPercentage;
-   this.host.help(gangWarText('GW_ATK'));
+   this.host.message('GW_ATK');
    this.state2=ATTACK_STATE.notified;
    const player=this.host.player();
    this.fightTimer=Math.hypot(this.pointOfAttack.x-player.x,this.pointOfAttack.y-player.y)*200+240000;
@@ -222,7 +228,7 @@ export class GangWars {
   this.gang1=gang1;this.gang2=gang2;
   if(sum&&(gang1===GANG.ballas||gang1===GANG.vagos)){
    if(this.state2!==ATTACK_STATE.none)return;
-   this.host.message(gangWarText('GW_PROV'));
+   this.host.message('GW_PROV');
    this.timeStarted=this.host.nowMs();this.state=WAR_STATE.preFirstWave;
    this.host.clearTheStreets();
    // The reference's override of this from the territory share sits behind STAT_CITY_UNLOCKED < 0, which never holds.
@@ -247,7 +253,7 @@ export class GangWars {
  /** CGangWars::DoStuffWhenPlayerVictorious. */
  doStuffWhenPlayerVictorious(){
   this.host.releasePedsInAttackWave(true,false);this.host.releaseCarsInAttackWave();
-  this.state=WAR_STATE.notInWar;this.host.message(gangWarText('GW_YRS'));this.provocation=0;
+  this.state=WAR_STATE.notInWar;this.host.message('GW_YRS');this.provocation=0;
   this.host.tellGangMembersTo(true);this.host.respect(45);this.zoneColours(undefined);
   this.timeTillNextAttack=Math.max(this.timeTillNextAttack-240000,30000);
  }
@@ -282,7 +288,7 @@ export class GangWars {
     if(!this.host.attackWaveOvercome())break;
     this.host.releasePedsInAttackWave(false,false);this.host.releaseCarsInAttackWave();
     if(this.makePlayerGainInfluenceInZone(.3)){victorious=true;break;}
-    this.host.message(this.state===WAR_STATE.firstWave?gangWarText('GW_CLR1'):gangWarText('GW_CLR2'));
+    this.host.message(this.state===WAR_STATE.firstWave?'GW_CLR1':'GW_CLR2');
     this.state=this.state+1;this.timeStarted=now;break;
    }
    case WAR_STATE.thirdWave:if(this.host.attackWaveOvercome()){this.makePlayerGainInfluenceInZone(1);victorious=true;}break;
@@ -293,8 +299,8 @@ export class GangWars {
    if(this.host.inInterior?.()||this.inside(this.zoneToFightOver,player.x,player.y,50))this.lastTimeInArea=now;
    else if(now-this.lastTimeInArea>30000){
     this.state=WAR_STATE.notInWar;this.provocation=0;this.host.releasePedsInAttackWave(true,false);this.host.releaseCarsInAttackWave();this.zoneColours(undefined);
-    this.host.message(gangWarText('GW_FLEE'));
-   }else if(now-this.lastTimeInArea>10000&&previous-this.lastTimeInArea<=10000)this.host.message(gangWarText('GW_WARN'));
+    this.host.message('GW_FLEE');
+   }else if(now-this.lastTimeInArea>10000&&previous-this.lastTimeInArea<=10000)this.host.message('GW_WARN');
   }
   if(this.state!==WAR_STATE.notInWar||onMission||player.z>950)this.timeTillNextAttack=Math.max(this.timeTillNextAttack,30000);
   if(this.state2!==ATTACK_STATE.none){
@@ -303,19 +309,19 @@ export class GangWars {
     if(distance>=70){
      this.fightTimer-=dtMs;
      if(this.fightTimer<0){
-      this.host.message(gangWarText('GW_NOSH'));this.state2=ATTACK_STATE.none;this.makeEnemyGainInfluenceInZone(this.gang1,30);
+      this.host.message('GW_NOSH');this.state2=ATTACK_STATE.none;this.makeEnemyGainInfluenceInZone(this.gang1,30);
       this.zoneColours(undefined);this.timeTillNextAttack=this.calculateTimeTillNextAttack();this.host.respect(-30);
      }
     }else if(this.host.createDefendingGroup(this.gang1,this.pointOfAttack,this.difficulty)){this.fightTimer+=30000;this.state2=ATTACK_STATE.playerCame;}
    }else if(this.state2===ATTACK_STATE.playerCame){
     if(this.host.attackWaveOvercome()){
-     this.host.message(gangWarText('GW_WON'));this.state2=ATTACK_STATE.none;this.strengthenPlayerInfluenceInZone(10);
+     this.host.message('GW_WON');this.state2=ATTACK_STATE.none;this.strengthenPlayerInfluenceInZone(10);
      this.zoneColours(undefined);this.timeTillNextAttack=this.calculateTimeTillNextAttack();this.host.releasePedsInAttackWave(true,false);
      this.host.releaseCarsInAttackWave();
     }else{
      this.fightTimer-=dtMs;
      if(this.fightTimer<0){
-      this.host.message(gangWarText('GW_SLOW'));this.state2=ATTACK_STATE.none;
+      this.host.message('GW_SLOW');this.state2=ATTACK_STATE.none;
       this.makeEnemyGainInfluenceInZone(this.gang1,3*this.host.releasePedsInAttackWave(true,false));
       this.host.releaseCarsInAttackWave();
       this.zoneColours(undefined);this.timeTillNextAttack=this.calculateTimeTillNextAttack();this.host.respect(-30);

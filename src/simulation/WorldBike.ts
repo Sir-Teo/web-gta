@@ -1,3 +1,4 @@
+import {slowForExit} from './nativeVehicleExitSpeed';
 import {stepCheatFlight} from './nativeCheatFlight';
 import {nativeForceVelocityDelta} from './nativeSpring';
 import {BIKE_KNOCK_OFF,type BikeKnockOffMode} from '../engine/bikeKnockOffMode';
@@ -13,7 +14,7 @@ import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScri
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
 import {CHEATS} from './nativeCheats';
-import {collisionDamageShare,collisionHealthLoss} from './nativeCarDamage';
+import {ENGINE_DAMAGE,collisionEngineDamage,collisionDamageShare,collisionHealthLoss} from './nativeCarDamage';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {fixedImpactFrame,strongestFixedImpact,readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
@@ -95,7 +96,7 @@ import {applyNativeBikeBuoyancy,type NativeBuoyancyBody,type NativeVec} from './
 import {NATIVE_GRAVITY_MS2} from './nativeGravity';
 import {cullAirResistance,nativeAirResistance,nativeCarAirResistance} from './nativeAirResistance';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
-import {carDamageHost,blastBombTimerMs,refusesCollisionDamage,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
+import {npcBodyShotBurstsTyre,carDamageHost,finishBikeOrBoatHit,refusesCollisionDamage,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import type {NativeBikeAssets} from '../assets/fixedWorldBike';
 /** Rideable bike/quad models by ID with HUD names. */
@@ -161,7 +162,7 @@ export class WorldBike extends DrivableVehicle {
  /** CCullZones::CamStairsForPlayer and FindZoneWithStairsAttributeForPlayer: the player stands in a stairs zone. */
  static playerOnStairs?:()=>boolean;
  /** Whether a ped of the script's sits on the bike's saddle: such a bike is not abandoned, so it never rests. */
- static hasDriverPed?:(bike:WorldBike)=>boolean;
+ static hasDriverPed?:(bike:WorldBike,copOnly?:boolean)=>boolean;
  static playerHopStats?:()=>BicycleHopStats|undefined;
  static playerPedalPower?:()=>number;
  /** Presence of the first passenger pointer, including a passenger dead in the seat. */
@@ -284,6 +285,8 @@ export class WorldBike extends DrivableVehicle {
  private visual:ReturnType<typeof modelObject>|undefined;private ambient=nativePhysicalAmbientState();
  /** Native hull health: 1000, burning below 250, then BlowUpCar after 5000 ms (authored same-as-boat; CBike::BlowUpCar is not reversed). */
  health=1000;burnTimer=0;wrecked=false;
+ /** Only the quad uses CAutomobile engine damage. */
+ engineStatus=0;
  /** Set by blowUp until the weapon system spawns its explosion. */
  pendingExplosion=false;
  throttle=0;steer=0;brake=false;message?:string;
@@ -318,7 +321,7 @@ export class WorldBike extends DrivableVehicle {
  canJumpOut(seconds=1/50){
   const driverBlocked=!this.quad&&this.occupied&&(!!this.pillion||!!WorldBike.hasPassengerPed?.(this));
   if(driverBlocked)return false;
-  const v=vehicleLinearVelocity(this.body),s=1/50;
+  const v=vehicleLinearVelocity(this.body);
   if(bikeCanJumpOut(v,false,this.quad,this.tippedAfterCrash))return true;
   if(!this.quad){
    const w=vehicleAngularVelocity(this.body);
@@ -327,14 +330,14 @@ export class WorldBike extends DrivableVehicle {
    return false;
   }
   if(!this.tippedAfterCrash||this.canStepOut())return false;
-  const tenth=Math.pow(.9,seconds*30),w=this.body.angvel();this.body.setAngvel({x:w.x*tenth,y:w.y*tenth,z:w.z*tenth},true);
-  const ts=seconds*50,m2=(v.x*v.x+v.y*v.y+v.z*v.z)*s*s,mult=m2/100>(ts*.008)**2?tenth:Math.max(0,1-ts/Math.sqrt(m2)*.016);
-  this.body.setLinvel({x:v.x*mult,y:v.y*mult,z:v.z*mult},true);return false;
+  slowForExit(this.body,seconds,v,vehicleAngularVelocity(this.body));
+  return false;
  }
  /** CAutoPilot's pedals while a script drives the bike (ScriptCarMissions), and whether the player's own bike is on a
   * script's driving task. */
  autopilot?:import('./WorldCar').WorldCar['autopilot'];scriptDriven?:boolean;
  /** The civilian traffic system owns this rider until the bike is taken or abandoned. */
+ lawEnforcer=false;
  ambientRider=false;
  onAmbientRiderLeave?:(ejection?:MotorcycleEjection)=>void;
  /** CPhysical::ProcessCollision supplies support from the active path link in STATUS_GHOST. */
@@ -644,7 +647,7 @@ export class WorldBike extends DrivableVehicle {
  }
  // CBike::Fix (Android 0x6bc67c) clears the two wheel statuses and fire.
  repairBike(){
-  this.burnTimer=0;this.audio.burst.fill(false);this.quadWheels.burst.fill(false);
+  this.engineStatus=0;this.burnTimer=0;this.audio.burst.fill(false);this.quadWheels.burst.fill(false);
  }
  lastWeaponDamage=-1;lastDamagedBy?:VehicleDamager;
  /** CQuadBike derives from CAutomobile. Ordinary bikes and bicycles skip FightHitCar. */
@@ -656,24 +659,31 @@ export class WorldBike extends DrivableVehicle {
   *   otherwise takes playerVehicleDamage's share;
   * - only health left is taken. Damage that takes the last of it destroys the vehicle and returns true. A blast's
   *   victim waits on the bomb timer; anything else blows it up at once (BlowUpCar). */
- damage(amount:number,_collider?:number,explosive=false,_shotDir?:unknown,options:{kind?:'bullet'|'fire'|'melee';byPlayer?:boolean;weapon?:number;by?:VehicleDamager|null}={}){
+ damage(amount:number,_collider?:number,explosive=false,_shotDir?:unknown,options:{kind?:'bullet'|'fire'|'melee';byPlayer?:boolean;weapon?:number;by?:VehicleDamager|null;point?:WorldPoint;shooterOnBike?:boolean}={}){
   const weapon=options.weapon??(explosive?51:options.kind==='fire'?37:options.kind==='melee'?0:22);
   if(this.wrecked||vehicleRefusesWeaponDamage(this,weapon,options.byPlayer))return false;
+  if(options.point&&this.motorbike&&!this.tyresDontBurst&&!explosive&&(!options.kind||options.kind==='bullet')){
+   const policeBike=this.modelId===523&&(this.ambientRider||!!WorldBike.hasDriverPed?.(this,true));
+   if(npcBodyShotBurstsTyre(options,policeBike)){
+    // FindTyreNearestPoint projects onto the ground. Only a quad uses
+    // both sides of the vehicle or applies the automobile's impulse.
+    const p=this.body.translation(),q=this.body.rotation(),dx=options.point.x-p.x,dz=options.point.z-p.z;
+    const forward=rotate(q,{x:0,y:0,z:-1}),right=rotate(q,{x:1,y:0,z:0});
+    const axle=dx*forward.x+dz*forward.z>0?0:1;
+    this.burstTyre(axle+(this.quad&&dx*right.x+dz*right.z>0?2:0),this.quad);
+   }
+  }
   recordVehicleDamage(this,options.weapon??(explosive?51:options.kind==='fire'?37:-1),options.byPlayer,options.by);
-  if(this.occupied)amount=playerVehicleDamage(amount);
-  notePlayerVehicleHarm(amount,options.byPlayer);
-  if(this.health<=0)return false;
-  if(this.health>amount){this.health-=amount;return false;}
-  this.health=0;
-  if(explosive){this.bombTimerMs=blastBombTimerMs();this.bombDetonatedByPlayer=options.byPlayer===true;}else this.blowUp(options.byPlayer===true);
-  return true;
+  const before=this.health,destroyed=finishBikeOrBoatHit(this,amount,explosive,options.byPlayer,options.by);
+  if(before>=250&&this.health>0&&this.health<250&&this.quad)this.engineStatus=ENGINE_DAMAGE.burning;
+  return destroyed;
  }
  /** m_wBombTimer (ms): a blast's victim blows up when ProcessDelayedExplosion has counted it down. */
  bombTimerMs=0;bombDetonatedByPlayer=false;explosionByPlayer=false;
  /** CBike::BlowUpCar; CBmx overrides it with a NOP, so the BMX, Chopper and Mountain Bike never explode (the
   * blow-up-cars cheat and a wreck included). */
  blowUp(byPlayer=false){
-  if(this.wrecked||!this.motorbike||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('road',this);
+  if(this.wrecked||!this.motorbike||this.canBeDamaged===false)return;this.lawEnforcer=false;this.explosionByPlayer=byPlayer;this.wrecked=true;if(this.quad)this.engineStatus=ENGINE_DAMAGE.destroyed;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('road',this);
   if(this.playersVehicle){this.occupied=false;this.playerPassengerSeat=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
  }
  /** A Rapier bicycle can balance on its nose or tail. Rolling about
@@ -778,13 +788,14 @@ export class WorldBike extends DrivableVehicle {
  }
  /** Boarding with a short jumpon mount (vault onto the saddle). */
  finishEnter(){
+  this.lawEnforcer=false;
   this.releaseAmbientRider();
   if(this.motorbike)this.engineRunning=!this.wrecked&&!this.engineBroken;
   this.sim.setCrouched(false);this.occupied=true;this.mountTimer=0.6;this.sim.seatPlayer(this.body);this.syncPlayer();return `${this.name} · W/S pedal · A/D steer · Space brake · F exit`;
  }
  releaseAmbientRider(ejection?:MotorcycleEjection){
   if(!this.ambientRider)return;
-  this.ambientRider=false;this.autopilot=undefined;this.riderAnimation=undefined;
+  this.lawEnforcer=false;this.ambientRider=false;this.autopilot=undefined;this.riderAnimation=undefined;
   const leave=this.onAmbientRiderLeave;this.onAmbientRiderLeave=undefined;leave?.(ejection);
  }
  finishExit(foot?:{x:number;y:number;z:number}){
@@ -1224,19 +1235,41 @@ export class WorldBike extends DrivableVehicle {
     // CBike applies both tyre forces to the motion already updated by the springs.
     if(drivenMotorcycle)motion=this.stepBikeTyres(dt,q,forward,motion,centerOfMass,drivenMotorcycle,
      {steering:steerAngle,thrust,brake:nativeBrake,handbrake:this.brake||!!input.disabled,burnout:burnout&&!this.brake,player});
-    if(player&&drivenMotorcycle&&this.riderForward){
-     // The suspension already contributed pitch. Keep just the additional
-     // torque from the tyres around the rider's shifted centre of mass.
-     const {front,rear}=drivenMotorcycle,skill=WorldBike.ridingSkill?.()??0;
-     const velocity=Math.hypot(v.x,v.y,v.z);
-     const delta=browserBikeSpeed(motion.angular);
-     let impulse=(delta.x-angular.x)*right.x+(delta.y-angular.y)*right.y+(delta.z-angular.z)*right.z;
-     impulse+=motorcycleLeanImpulse(this.assets.bike,this.riderForward,velocity,gas,nativeBrake,this.brake,!!(front||rear),skill,dt);
-     impulse+=this.balancePitch(!!front,!!rear,forward.y,velocity,skill,dt);
-     angular.x+=right.x*impulse;angular.y+=right.y*impulse;angular.z+=right.z*impulse;
-    }
     if(pivot)angular.y=motion.angular.z*50;
     Object.assign(linear,browserBikeSpeed(motion.linear));
+    if(player&&drivenMotorcycle){
+     const {front,rear}=drivenMotorcycle,skill=WorldBike.ridingSkill?.()??0;
+     const velocity=Math.hypot(v.x,v.y,v.z);
+     // CBike::ProcessControl applies the balance correction on one axle
+     // even with no rider lean (PC Bike.cpp:2040-2087).
+     let impulse=this.balancePitch(!!front,!!rear,forward.y,Math.hypot(linear.x,linear.y,linear.z),skill,dt);
+     if(this.riderForward){
+      // Only the additional torque from the shifted centre of mass.
+      const delta=browserBikeSpeed(motion.angular);
+      impulse+=(delta.x-angular.x)*right.x+(delta.y-angular.y)*right.y+(delta.z-angular.z)*right.z;
+      impulse+=motorcycleLeanImpulse(this.assets.bike,this.riderForward,velocity,gas,nativeBrake,this.brake,!!(front||rear),skill,dt);
+     }
+     angular.x+=right.x*impulse;angular.y+=right.y*impulse;angular.z+=right.z*impulse;
+     if(rear&&!front&&forward.y>0){
+      // The unit lever is along the frame. Its cross product with right
+      // turns around the bike's own up axis, even with the nose high.
+      const gain=this.assets.bike.wheelieSteer,turn=bicycleWheelieYaw(0,steerAngle,gain,dt);
+      angular.x-=suspensionDown.x*turn;angular.y-=suspensionDown.y*turn;angular.z-=suspensionDown.z*turn;
+      const side=(linear.x**2+linear.y**2+linear.z**2)*.01*dt*steerAngle*gain;
+      linear.x+=side*right.x;linear.y+=side*right.y;linear.z+=side*right.z;
+     }else if(front&&!rear&&forward.y<0){
+      // CBike::ProcessControl (PC Bike.cpp:2089-2094). The stoppie
+      // rudder uses a horizontal arm measured from the model origin.
+      const r=nativeBikeVector(right),v=motion.linear,length=Math.hypot(r.x,r.y);
+      if(length>0){
+       const force=-(r.x*v.x+r.y*v.y+r.z*v.z)*h.turnMass*dt*50*.05;
+       const delta=nativeForceVelocityDelta({point:{x:r.y/length,y:-r.x/length,z:0},centerOfMass,
+        force:{x:r.x*force,y:r.y*force,z:r.z*force},mass:h.mass,turnMass:h.turnMass});
+       const turn=browserBikeSpeed(delta.angular);
+       angular.x+=turn.x;angular.y+=turn.y;angular.z+=turn.z;
+      }
+     }
+    }
    }
   }
   this.body.setLinvel(linear,!this.onGhostRoad);
@@ -2159,6 +2192,7 @@ export class WorldBike extends DrivableVehicle {
    const previous=this.health;
    this.health=Math.max(0,previous-loss);
    if(this.quad?this.health<=0&&previous>0:this.health<=1&&previous>1)this.health=1;
+   if(this.quad)collisionEngineDamage(this);
   }
  }
  /** The strongest contact supplies both the damage intensity and impact direction.

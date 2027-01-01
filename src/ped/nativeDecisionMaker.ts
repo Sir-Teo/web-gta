@@ -21,6 +21,7 @@ export const EVENT={vehicleCollision:1,pedCollision:2,pedCollisionWithPlayer:3,o
 /** CEvent::GetEventPriority of those events (Events/*.h). */
 export const EVENT_PRIORITY:Readonly<Record<number,number>>={[EVENT.vehicleCollision]:58,[EVENT.pedCollision]:60,[EVENT.pedCollisionWithPlayer]:60,[EVENT.objectCollision]:57,[EVENT.buildingCollision]:59,[EVENT.potentialWalkIntoObject]:27,[EVENT.knockOffBike]:70,[EVENT.onFire]:66,[EVENT.fireNearby]:17,[EVENT.potentialWalkIntoFire]:31,[EVENT.damage]:65,[EVENT.shotFiredWhizzedBy]:36,
  [EVENT.draggedOutCar]:40,[EVENT.pedEnteredMyVehicle]:39,[EVENT.chatPartner]:5,[EVENT.sexyPed]:4,[EVENT.sexyVehicle]:3,[EVENT.pedToFlee]:2,[EVENT.pedToChase]:1,[EVENT.potentialWalkIntoPed]:28,[EVENT.potentialWalkIntoVehicle]:29,
+ [EVENT.lowAngerAtPlayer]:33,[EVENT.highAngerAtPlayer]:34,
  [EVENT.potentialGetRunOver]:51,[EVENT.gunAimedAt]:50,[EVENT.inAir]:61,[EVENT.inWater]:62,[EVENT.shotFired]:35,
  [EVENT.acquaintancePedHate]:26,[EVENT.acquaintancePedDislike]:24,[EVENT.acquaintancePedRespect]:23,[EVENT.acquaintancePedLike]:22,
  [EVENT.soundQuiet]:8,[EVENT.seenPanickedPed]:13,[EVENT.danger]:20,[EVENT.deadPed]:15,[EVENT.carUpsideDown]:18,[EVENT.vehicleOnFire]:54,[EVENT.vehicleDied]:72,

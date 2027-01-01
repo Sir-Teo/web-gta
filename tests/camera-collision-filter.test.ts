@@ -46,6 +46,21 @@ test('the gameplay camera finds sleeping and teleported actors without scanning 
   expect(scan).not.toHaveBeenCalled();
  }finally{simulation.dispose();}
 });
+test('a lane divider limits the shoulder offset without collapsing the follow arm',()=>{
+ const simulation=new Simulation(),world=simulation.world;
+ try{
+  const eye={x:0,y:1.3,z:0},right={x:1,y:0,z:0},back={x:0,y:0,z:1};
+  const divider=world.createCollider(RAPIER.ColliderDesc.cuboid(.05,1,2).setTranslation(.75,1.3,0));
+  world.step();
+  const behind=(x:number)=>simulation.cameraDistance({...eye,x},back,2.4);
+  expect(behind(.55)).toBe(.45);
+  const shift=simulation.cameraDistance(eye,right,.55,undefined,0);
+  expect(shift).toBeCloseTo(.7-.2-.03-.1,3);
+  expect(behind(shift)).toBe(2.4);
+  expect(simulation.cameraDistance(eye,right,.55,{fixed:c=>c.handle===divider.handle},0)).toBe(.55);
+  expect(simulation.cameraDistance({...eye,x:.48},right,.55,undefined,0)).toBe(0);
+ }finally{simulation.dispose();}
+});
 test('a moving ceiling can block standing as soon as its pose reaches the player',()=>{
  const simulation=new Simulation(),world=simulation.world;
  try{

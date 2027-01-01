@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 
-test('a close rammer keeps wanted cruise and reverses only after contact with the suspect car',async({page})=>{
+test('a close rammer slows at short range and reverses only after contact with the suspect car',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{WantedSystem},{WorldPolice},{VehicleAnimationLibrary},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/WantedSystem.ts','/src/simulation/WorldPolice.ts','/src/assets/vehicleAnimations.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
@@ -12,7 +12,7 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
   const law=new WantedSystem();law.setLevel(2);
   const clips=new VehicleAnimationLibrary(base);await clips.load(car.animGroup);
   const police=new WorldPolice(sim,fleet,law,clips,base,()=>.99);
-  car.randomSeed=128;
+  car.randomSeed=128;car.lawEnforcer=true;
   const unit={car,wanted:2,member:{model:'lapd1',weapon:22,accuracy:60},seats:[true,false,false,false],seatHealth:[100,100,100,100],deadSeats:[false,false,false,false],mission:'far',pursuit:'ram',siren:false,cruise:34,
    slowTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0} as any;
   police.units.push(unit);
@@ -27,10 +27,18 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
   };
   let rhino:Awaited<ReturnType<typeof spawn>>|undefined;
   try{
-   move(20.01,-25,-20);tick();const boundary=unit.mission;
-   move(20,-25,-20);const entered=tick(),close=unit.mission;
+   let warnings=0;
+   police.onPursuitPassenger=()=>{warnings++;};
+   move(20,-25,-20);tick();const boundary=unit.mission;
+   move(19.99,-25,-20);const entered=tick(),close=unit.mission;
    move(8,-25,-20);tick();const aim=unit.aim;
    const closeControls=tick(),noContact=car.hasBodyContact(suspect);
+   const nearCruise=unit.cruise;
+   suspect.car.body.setTranslation({x:0,y:10,z:0},true);
+   const raised=tick(),raisedCruise=unit.cruise;
+   const atLimit=warnings;
+   move(8,-25,-20.01);tick();
+   const aboveLimit=warnings;
    move(2,0,0);sim.world.step();car.afterStep();
    const contact=car.hasBodyContact(suspect);
    suspect.car.body.setLinvel(velocity(-10),true);car.car.body.setLinvel(velocity(0),true);
@@ -38,15 +46,30 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
    suspect.car.body.setLinvel(velocity(0),true);
    const slowReverse=tick(),slowDuration=unit.reverseUntil-unit.seconds;
    move(8,0,-10);sim.world.step();car.afterStep();
-   const separated=!car.hasBodyContact(suspect),resumed=tick(.81);
+   const separated=!car.hasBodyContact(suspect),clearing=tick(.81);
+   const reset=unit.jam.timeToStartMission===police.gameTimeMs&&unit.reverseUntil===undefined;
+   const resumed=tick();
    unit.pursuit='block';
    move(8,0,0);const blocking=tick();
-   move(4,0,0);const finalApproach=tick(),holding=tick();
+   move(5,0,0);tick();const onBlockBoundary=!!unit.blockStop;
+   move(4.99,0,0);const finalApproach=tick(),holding=tick();
+   unit.slowTimer=2500;
+   move(10,0,0);police.beforeStep(1/60,suspect);
+   const onStopBoundary={mission:unit.mission,stop:unit.blockStop,timer:unit.slowTimer,exits:unit.leaving.length};
+   unit.slowTimer=0;
    move(11,0,0);const leaving=tick(),blockingAgain=tick();
+   // The blocker aims ahead of a runner, then checks the real gap while braking.
+   sim.player.position=position(0);sim.player.previous=position(-8/60);
+   move(12,0,0);police.beforeStep(1/60);
+   const sprint={aim:unit.aim,stop:unit.blockStop};
+   move(10,0,0);police.beforeStep(1/60);
+   const footHold={stop:unit.blockStop,brake:car.autopilot?.native?.handbrake,mission:unit.mission};
+   move(11,0,0);police.beforeStep(1/60);
+   const footRelease={stop:unit.blockStop,brake:car.autopilot?.native?.handbrake};
+   sim.player.previous=position(0);
    police.startPursuit(unit);
    const selected={mission:unit.mission,pursuit:unit.pursuit,stop:unit.blockStop};
-   move(4,0,0);const selectedStop=tick();
-   move(11,0,0);tick();const selectedResume=tick();
+   move(4,0,0);const selectedClose=tick(),selectedMission=unit.mission;
    police.startPursuit(unit);
    move(80,0,0);const distantResume=tick(),distantMission=unit.mission;
    const [{NativeCullZones},{readCullZoneLine}]=await Promise.all(['/src/world/nativeCullZones.ts','/src/assets/ipl.ts'].map(p=>import(p)));
@@ -63,19 +86,21 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
    police.beforeStep(1/60,suspect);
    const closeZone={mission:unit.mission,cruise:unit.cruise,exits:unit.leaving.map((l:{seat:number})=>l.seat),brake:car.autopilot?.brake};
    zones.update(14,elsewhere,elsewhere,false);
-   rhino=await spawn(432,20);fleet.cars.add(rhino);
+   rhino=await spawn(432,19.99);fleet.cars.add(rhino);
    rhino.randomSeed=10000;
    const tank={...unit,car:rhino,mission:'far',siren:false,seats:[true,false,false,false],leaving:[],entering:[],returning:new Map(),driverExitAt:undefined};
    police.units.push(tank);
    police.beforeStep(1/60);
    const tankApproach={mission:tank.mission,siren:tank.siren};
-   rhino.car.body.setTranslation(position(10),true);
+   rhino.car.body.setTranslation(position(9.99),true);
    rhino.lawEnforcer=true;
    police.beforeStep(1/60);
    const tankAtCutoff=tank.mission;
    rhino.randomSeed=10001;rhino.lawEnforcer=false;police.beforeStep(1/60);
    const inactiveTank=tank.mission;
-   rhino.lawEnforcer=true;police.beforeStep(1/60);
+   rhino.lawEnforcer=true;rhino.car.body.setTranslation(position(10),true);
+   police.beforeStep(1/60);const tankAtExitDistance=tank.mission;
+   rhino.car.body.setTranslation(position(9.99),true);police.beforeStep(1/60);
    const tankAboveCutoff={mission:tank.mission,cruise:tank.cruise};
    fleet.occupiedBike={body:suspect.body,wrecked:false};
    Object.assign(unit,{mission:'close',pursuit:'ram',seats:[true,true,false,false],leaving:[],driverExitAt:undefined,slowTimer:2490});
@@ -88,16 +113,20 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
    fleet.occupiedBike=undefined;
    police.beforeStep(1/60,undefined,undefined,passengerBike);
    const stoppedBike={mission:unit.mission,exits:unit.leaving.map((l:{seat:number})=>l.seat)};
-   return {boundary,close,aim,entered,closeControls,noContact,contact,fastReverse,fastDuration,slowReverse,slowDuration,separated,resumed,
-    blocking,finalApproach,holding,leaving,blockingAgain,selected,selectedStop,selectedResume,distantResume,distantMission,cameraOnly,inactiveCloseZone,closeZone,tankApproach,tankAtCutoff,inactiveTank,tankAboveCutoff,movingBike,bikeAtCutoff,stoppedBike};
+   return {atLimit,aboveLimit,sprint,footHold,footRelease,nearCruise,raised,raisedCruise,boundary,onBlockBoundary,onStopBoundary,tankAtExitDistance,close,aim,entered,closeControls,noContact,contact,fastReverse,fastDuration,slowReverse,slowDuration,separated,clearing,reset,resumed,
+    blocking,finalApproach,holding,leaving,blockingAgain,selected,selectedClose,selectedMission,distantResume,distantMission,cameraOnly,inactiveCloseZone,closeZone,tankApproach,tankAtCutoff,inactiveTank,tankAboveCutoff,movingBike,bikeAtCutoff,stoppedBike};
   }finally{police.dispose();rhino?.dispose();car.dispose();suspect.dispose();sim.dispose();}
  });
  expect(result.boundary).toBe('far');
  expect(result.close).toBe('close');
  expect(result.aim).toEqual({x:0,z:0});
  expect(result.entered.gas).toBeGreaterThan(0);
- expect(result.closeControls.gas).toBeGreaterThan(0);
- expect(result.closeControls.brake).toBe(0);
+ expect([result.atLimit,result.aboveLimit]).toEqual([0,1]);
+ expect(result.nearCruise).toBe(27);
+ expect(result.closeControls.gas).toBe(0);
+ expect(result.closeControls.brake).toBeCloseTo(.15,5);
+ expect(result.raisedCruise).toBe(30);
+ expect(result.raised.brake).toBeCloseTo(0,5);
  expect(result.noContact).toBe(false);
  expect(result.contact).toBe(true);
  expect(result.fastReverse.gas).toBe(-.5);
@@ -105,16 +134,23 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
  expect(result.slowReverse.gas).toBe(-.5);
  expect(result.slowDuration).toBeCloseTo(.8,5);
  expect(result.separated).toBe(true);
+ expect(result.clearing.gas).toBe(-.5);
+ expect(result.reset).toBe(true);
  expect(result.resumed.gas).toBeGreaterThan(0);
  expect(result.blocking.handbrake).toBe(false);
+ expect(result.onBlockBoundary).toBe(false);
+ expect(result.onStopBoundary).toEqual({mission:'close',stop:true,timer:2513,exits:0});
  expect(result.finalApproach.handbrake).toBe(false);
  expect(result.holding).toMatchObject({gas:0,brake:1,handbrake:true});
  expect(result.leaving.handbrake).toBe(true);
  expect(result.blockingAgain.handbrake).toBe(false);
- expect(result.selected).toEqual({mission:'close',pursuit:'block',stop:true});
- expect(result.selectedStop).toMatchObject({gas:0,brake:1,handbrake:true});
- expect(result.selectedResume.handbrake).toBe(false);
- expect(result.selectedResume.gas).toBeGreaterThan(0);
+ expect(result.sprint).toMatchObject({aim:{x:0,z:7.8},stop:true});
+ expect(result.footHold).toEqual({stop:true,brake:true,mission:'close'});
+ expect(result.footRelease).toEqual({stop:false,brake:true});
+ expect(result.selected).toEqual({mission:'far',pursuit:'ram',stop:false});
+ expect(result.selectedMission).toBe('close');
+ expect(result.selectedClose.handbrake).toBe(false);
+ expect(result.selectedClose.gas).toBeGreaterThan(0);
  expect(result.distantMission).toBe('far');
  expect(result.distantResume.handbrake).toBe(false);
  expect(result.distantResume.gas).toBeGreaterThan(0);
@@ -124,6 +160,7 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
  expect(result.tankApproach).toEqual({mission:'close',siren:false});
  expect(result.tankAtCutoff).toBe('close');
  expect(result.inactiveTank).toBe('close');
+ expect(result.tankAtExitDistance).toBe('close');
  expect(result.tankAboveCutoff).toEqual({mission:'stopped',cruise:0});
  expect(result.movingBike).toEqual({mission:'close',pursuit:'block',slowTimer:0,exits:0});
  expect(result.bikeAtCutoff).toEqual({mission:'close',slowTimer:2500,exits:0});
@@ -192,7 +229,7 @@ test('cops who climbed out run back to their car and drive off when the suspect 
   };
   // On foot beside the car: the crew climbs out.
   for(let i=0;i<60*20&&officers.length<2;i++)step();
-  const out={officers:officers.length,seats:[...u.seats],driverOut:car.driverOut};
+  const out={officers:officers.length,seats:[...u.seats],driverOut:car.driverOut,lawEnforcer:car.lawEnforcer};
   const parkedAt=car.car.body.translation();
   getaway.car.body.setTranslation({x:parkedAt.x+25,y:1.2,z:parkedAt.z},true);
   let alarmDivertedCrew=false;
@@ -226,7 +263,7 @@ test('cops who climbed out run back to their car and drive off when the suspect 
     boardingFrames++;
     const inOrAtCar=police.presence(car.body.translation(),20,car);
     if(inOrAtCar+officers.length!==2)missingWitnesses++;
-    if(!car.lawEnforcer)throw new Error('An ordinary dismount must preserve the police flag');
+    if(!u.seats.some(Boolean)&&car.lawEnforcer)throw new Error('The cruiser became active before either cop returned');
    }
   }
   for(let i=0;i<30;i++)step(getaway);
@@ -260,7 +297,7 @@ test('cops who climbed out run back to their car and drive off when the suspect 
    waitsForStillCar,resumesForVerticalMotion,resumesBeyondVerticalRange,cancelledForDeadSuspect};
  });
  console.log(JSON.stringify(result));
- expect(result.out).toEqual({officers:2,seats:[false,false,false,false],driverOut:true});
+ expect(result.out).toEqual({officers:2,seats:[false,false,false,false],driverOut:true,lawEnforcer:false});
  expect(result.alarmDivertedCrew).toBe(false);
  expect(result.swatReturning).toBe(0);
  expect(result.parked).toEqual({returning:0,officers:2});
@@ -296,12 +333,24 @@ test('a chasing cop car goes back to cruising when the police back off, though t
   police.units.push({car,wanted:2,member:{model:'lapd1',weapon:22},seats:[true,true,false,false],mission:'far',siren:false,cruise:34,slowTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0,seatHealth:[100,100,100,100],deadSeats:[false,false,false,false]});
   for(let i=0;i<30;i++){police.beforeStep(1/60);car.beforeStep(1/60,{x:0,y:0},false);sim.world.step();car.afterStep(1/60);}
   const chasing=police.units[0].mission;
+  car.lawEnforcer=true;
+  const step=(now:number,swimming:boolean)=>{
+   sim.player.swimming=swimming;
+   police.beforeStep(1/60,undefined,now);
+   return car.autopilot?.native;
+  };
+  const shore=[step(550,true),step(950,true),step(1600,false),step(1950,false),step(1951,false)];
+  const resumed=step(1968,false);
   law.native.policeBackOff=true;police.beforeStep(1/60);
   const backedOff={mission:police.units[0].mission,level:law.level};
   law.native.policeBackOff=false;police.noPoliceZone=()=>true;police.beforeStep(1/60);
-  return {chasing,backedOff,noPolice:police.units[0].mission,brake:car.autopilot?.brake};
+  return {chasing,shore,resumed,backedOff,noPolice:police.units[0].mission,brake:car.autopilot?.brake};
  });
  expect(result.chasing).not.toBe('cruise');
+ const wait={gas:0,steerAngle:0,brake:.2,handbrake:false};
+ expect(result.shore).toEqual(Array(5).fill(wait));
+ expect(result.resumed).toBeDefined();
+ expect(result.resumed).not.toEqual(wait);
  expect(result.backedOff).toEqual({mission:'cruise',level:2});
  expect(result.noPolice).toBe('cruise');expect(result.brake).toBe(1);
 });
@@ -318,7 +367,7 @@ test('a cruising patrol breaks a head-on standoff once the blocking car carries 
   await RAPIER.init();
   const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base));
   const road=await loadWorldRoadMaterials(base),sim=new Simulation(),scene=new THREE.Scene();
-  const nodes=[0,40,80].map((y,node)=>({address:{area:0,node},position:[0,y,0],kind:'vehicle',baseLink:node,linkCount:node<2?1:0}));
+  const nodes=[0,40,80,120].map((y,node)=>({address:{area:0,node},position:[0,y,0],kind:'vehicle',baseLink:node,linkCount:node<3?1:0}));
   const navigation=nodes.slice(1).map((node,i)=>({position:[0,(nodes[i].position[1]+node.position[1])/2],attachedTo:node.address,
    direction:[0,1],width:5,sameLanes:1,oppositeLanes:1,trafficLightDirection:false,trafficLightState:0,bridgeLights:false,flags:0}));
   const addresses=navigation.map((_,node)=>({area:0,node}));
@@ -335,7 +384,7 @@ test('a cruising patrol breaks a head-on standoff once the blocking car carries 
   car.randomSeed=0;
   const unit={car,member:{model:'lapd1',weapon:22},seats:[true,false,false,false],seatHealth:[100,100,100,100],
    deadSeats:[false,false,false,false],mission:'cruise',avoidTraffic:false,cruise:12,slowTimer:0,leaving:[],entering:[],returning:new Map(),
-   link,cruiseNext:next,lane:0,nextLane:0,speedCode:-1,speedMult:.5,stuck:0,recoveryMode:0,route:[],routeAt:-Infinity,seconds:0};
+   link,cruiseNext:next,lane:0,nextLane:0,laneCountdown:2,speedCode:-1,speedMult:.5,stuck:0,recoveryMode:0,route:[],routeAt:-Infinity,seconds:0};
   police.units.push(unit);
   const tick=(now:number)=>{
    police.beforeStep(.02,undefined,now);
@@ -345,7 +394,11 @@ test('a cruising patrol breaks a head-on standoff once the blocking car carries 
    blocker.playerPassengerSeat=1;
    const initial=tick(1000),exactly15s=tick(16000),withPlayer=tick(16001);
    blocker.playerPassengerSeat=0;
-   return {initial,exactly15s,withPlayer,proceeds:tick(16002),nextFrame:tick(16022)};
+   const proceeds=tick(16002),nextFrame=tick(16022);
+   car.body.setTranslation({...at,z:-lane.y},true);
+   tick(16042);
+   const longLink={node:unit.link.to.address.node,countdown:unit.laneCountdown};
+   return {initial,exactly15s,withPlayer,proceeds,nextFrame,longLink};
   }finally{blocker.dispose();car.dispose();sim.dispose();}
  });
  const stopped={avoids:false,gas:0,blocking:true};
@@ -355,4 +408,125 @@ test('a cruising patrol breaks a head-on standoff once the blocking car carries 
  // The 20% floor averages with the uncapped limit because the scan has selected AVOID_CARS.
  expect(result.proceeds).toEqual({avoids:true,gas:expect.closeTo(12*.5*.6*.25),blocking:true});
  expect(result.nextFrame).toEqual({avoids:true,gas:1,blocking:false});
+ expect(result.longLink).toEqual({node:2,countdown:1});
+});
+
+test('a desert patrol rejects the long detour and waits for a valid road before resuming pursuit',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{WantedSystem},{WorldPolice},{VehicleAnimationLibrary},{THREE,RAPIER},{worldPaths},{trafficLinks},{WEATHER_REGION}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/WantedSystem.ts','/src/simulation/WorldPolice.ts',
+   '/src/assets/vehicleAnimations.ts','/tests/fixtures/native-render-dependencies.ts','/src/assets/worldPaths.ts','/src/simulation/trafficRoute.ts','/src/world/weatherRegion.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href,archive=await openStaticWorld(base),paths=worldPaths(archive);
+  await paths.loadAround(625,-2485);
+  const catalog=await openStaticWorldVehicles(archive),road=await loadWorldRoadMaterials(base);
+  const assets=await loadFixedWorldCar(catalog,{modelId:596,primaryColor:-1,secondaryColor:-1});
+  const sim=new Simulation(),car=new WorldCar(sim,new THREE.Scene(),assets,{x:625.125,y:30.25,z:-2485.5},road,0);
+  const law=new WantedSystem();law.setLevel(2);
+  const police=new WorldPolice(sim,{cars:new Set([car]),removeTrafficCar:()=>{}},law,new VehicleAnimationLibrary(base),base,()=>.99);
+  const link=trafficLinks(paths.areas,paths.areas.get(60).nodes[112],true).find((l:any)=>l.to.address.node===113);
+  const unit:any={car,wanted:2,member:{model:'lapd1',weapon:22},seats:[true,false,false,false],mission:'far',pursuit:'block',siren:false,cruise:34,
+   slowTimer:0,leaving:[],entering:[],returning:new Map(),route:[],routeAt:-Infinity,seconds:0,link,seatHealth:[100,100,100,100],deadSeats:[false,false,false,false]};
+  car.lawEnforcer=true;police.units.push(unit);police.paths=paths;
+  let region=WEATHER_REGION.desert;
+  police.weatherRegion=()=>region;
+  const tick=(x:number)=>{
+   sim.player.previous=sim.player.position={x,y:30.05,z:-2451.375};
+   police.beforeStep(1/60);
+   return {mission:unit.mission,siren:unit.siren,aim:unit.aim,route:unit.route.length,from:unit.link?.from.address.node,to:unit.link?.to.address.node,horn:car.horn.counter};
+  };
+  try{
+   const shortcut=tick(640.75);
+   // Put the chase across a missing path area. A failed coordinate join
+   // preserves the close mission, siren and horn. Restore the same roads.
+   unit.siren=true;car.horn.counter=12;
+   police.paths={areas:new Map(),hasArea:()=>false,loadAround:async()=>{}};
+   const waiting=tick(680);
+   police.paths=paths;region=WEATHER_REGION.la;
+   const joined=tick(680);
+   return {shortcut,waiting,joined};
+  }finally{police.dispose();car.dispose();sim.dispose();}
+ });
+ expect(result.shortcut).toMatchObject({mission:'close',siren:false,route:0,aim:{x:640.8,z:-2451.4}});
+ expect(result.waiting).toMatchObject({mission:'close',siren:true,horn:12,route:0});
+ expect(result.joined).toMatchObject({mission:'far',siren:false,horn:0});
+ expect(result.joined.route).toBeGreaterThan(0);
+});
+
+test('traffic patrol and scripted rammer agree on overtakes, velocity boosts and oncoming turns',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{WantedSystem},{WorldPolice},{VehicleAnimationLibrary},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/WantedSystem.ts','/src/simulation/WorldPolice.ts','/src/assets/vehicleAnimations.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
+  await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base);
+  const sim=new Simulation(),scene=new THREE.Scene();
+  const position=(z:number)=>({x:0,y:2,z}),velocity=(z:number)=>({x:0,y:0,z});
+  const spawn=async(modelId:number,z:number)=>new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1}),position(z),road,0);
+  const car=await spawn(596,20),suspect=await spawn(492,0),fleet={cars:new Set([car,suspect]),removeTrafficCar:()=>{}} as any;
+  const law=new WantedSystem();law.setLevel(2);
+  const clips=new VehicleAnimationLibrary(base);await clips.load(car.animGroup);
+  const police=new WorldPolice(sim,fleet,law,clips,base,()=>.99);
+  car.randomSeed=128;car.lawEnforcer=true;
+  const unit={car,wanted:2,member:{model:'lapd1',weapon:22,accuracy:60},seats:[true,false,false,false],seatHealth:[100,100,100,100],deadSeats:[false,false,false,false],mission:'far',pursuit:'ram',siren:false,cruise:34,
+   slowTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0} as any;
+  police.units.push(unit);
+  const move=(distance:number,policeSpeed:number,suspectSpeed:number)=>{
+   car.car.body.setTranslation(position(distance),true);suspect.car.body.setTranslation(position(0),true);
+   car.car.body.setLinvel(velocity(policeSpeed),true);suspect.car.body.setLinvel(velocity(suspectSpeed),true);
+  };
+  const path='/src/simulation/ScriptCarMissions.ts',{ScriptCarMissions}=await import(/* @vite-ignore */path);
+  const check=(script:boolean)=>{
+   const missions=new ScriptCarMissions(()=>undefined);
+   missions.player=()=>({vehicle:suspect,position:suspect.body.translation(),velocity:suspect.body.linvel()});
+   const tick=(dt:number)=>{
+    if(script)missions.step(dt);else police.beforeStep(dt,suspect);
+    const active=script?missions.inTempAction(car):!!unit.maneuver;
+    return {active,...car.autopilot?.native,speed:-car.body.linvel().z};
+   };
+   move(-14,-15,-25);
+   if(script)missions.carMission(car,{mission:3,cruise:25,style:2});
+   const waiting=tick(.02);
+   move(8,-15,-15);
+   const clear=tick(.26),resume=tick(.02);
+   move(-14,-15,-40);
+   const boost=tick(.02);
+   suspect.body.setTranslation({x:3,y:2,z:0},true);
+   const redirect=tick(.02);
+   move(8,-15,-15);
+   const end=tick(.26);
+   move(18,-26,16);
+   suspect.body.setRotation({x:0,y:1,z:0,w:0},true);
+   suspect.body.setTranslation({x:-1,y:2,z:0},true);
+   const turn=tick(.02);
+   suspect.body.setRotation({x:0,y:0,z:0,w:1},true);
+   move(8,-15,-15);
+   const held=tick(1.99),release=tick(.02),after=tick(.02);
+   car.body.setRotation({x:1,y:0,z:0,w:0},true);
+   const rollover=tick(.02);
+   tick(1.2);
+   car.body.setRotation({x:0,y:0,z:0,w:1},true);
+   const upright=tick(.99),done=tick(.02),driving=tick(.02);
+   return {waiting,clear,resume,boost,redirect,end,turn,held,release,after,rollover,upright,done,driving};
+  };
+  try{return [check(false),check(true)];}
+  finally{police.dispose();car.dispose();suspect.dispose();sim.dispose();}
+ });
+ for(const s of result){
+  expect(s.waiting).toMatchObject({active:true,brake:.2,gas:0,handbrake:false});
+  expect(s.clear).toMatchObject({active:false,brake:.2,gas:0});
+  expect(s.resume.gas).toBeGreaterThan(0);
+  expect(s.boost).toMatchObject({active:true,gas:1,brake:0,steerAngle:0});
+  expect(s.boost.speed).toBeCloseTo(15.6,5);
+  expect(s.redirect.steerAngle).toBeCloseTo(-Math.atan(3/82),6);
+  expect(s.redirect.speed).toBeCloseTo(16.2,5);
+  expect(s.end.active).toBe(false);
+  for(const frame of [s.turn,s.held,s.release])expect(frame).toMatchObject({handbrake:true,gas:0,brake:0,steerAngle:1});
+  expect([s.turn.active,s.held.active,s.release.active]).toEqual([true,true,false]);
+  expect(s.after.handbrake).toBe(false);
+  for(const frame of [s.rollover,s.upright,s.done])expect(frame).toMatchObject({brake:.2,gas:0,handbrake:false});
+  expect([s.rollover.active,s.upright.active,s.done.active]).toEqual([true,true,false]);
+  expect(s.driving.gas).toBeGreaterThan(0);
+ }
 });

@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect,test} from 'vitest';
+import {WeaponInventory} from '../src/weapons/Inventory';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../src/engine/ScmGameState';
 import {captureIntroCheckpoint,readIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
@@ -151,6 +152,33 @@ test.each([0,1])('Badlands retry with drive flag %i offers only the earned skip'
  expect(offers).toEqual(seen?[[-2767.8828,-1634.1143,140.3939,.0569].map(Math.fround)]:[]);
  expect(runtime.game.stats.get(STAT_MISSIONS_PASSED)).toBe(27);
  expect(new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset).getInt32(1972,true)).toBe(0);
+});
+
+test('Badlands clears the proof film before the award and returns 36 shots in cleanup',()=>{
+ const inventory=new WeaponInventory(),writes:number[][]=[];
+ inventory.give(43,59999);
+ const {runtime,header}=ScmRuntime.load(file,{
+  fade(){},isPlayerPlaying:()=>true,pedExists:()=>true,pedIsDeadForScript:()=>false,markModelNotNeeded(){},
+  pedHasWeapon:(_,id)=>inventory.owned.has(id),
+  setPedAmmo:(_,id,total)=>{
+   inventory.setScriptAmmo(id,total);
+   const {clip,reserve}=inventory.ammo.get(id)!;
+   writes.push([runtime.game.stats.get(STAT_MISSIONS_PASSED),id,clip,reserve]);
+  }
+ });
+ runtime.game.stats.set(STAT_MISSIONS_PASSED,27);
+ runtime.loadAndLaunchMission(39);
+ const t=runtime.active[0].thread,base=t.base-header.missions[39].start;
+ // Resume the first GOSUB at the successful on-foot check. Follow its
+ // RETURN into the shared cleanup and stop before the bike is released.
+ t.restoreMainStack([base+1190789]);
+ t.ip=base+1203391;
+ runtime.scriptSpace.set([1,0,4,0],base+1204531);
+ expect(t.run(0)).toBe('waiting');
+ expect(writes).toEqual([[27,43,0,0],[28,43,0,36]]);
+ expect(runtime.game.missionPassedKey).toBe('BCRASH1');
+ expect(runtime.game.stats.get(319)).toBe(1);
+ expect(new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset).getInt32(5680,true)).toBe(15000);
 });
 
 test('leaving Los Santos retires only the pending Grove Street revenue site',()=>{

@@ -16,14 +16,62 @@ test('Just Business exits area 18 onto the adjacent plaza at the same height',as
   r.world.setPedAreaVisible(1,area);
   r.world.setPedCoordinates(1,x,y,z);
  },{area,x,y,z});
+ // DRUGS1 creates the guards while CJ is still on the street. The plaza
+ // under the atrium must not become their ground while the scene loads.
+ await move(0,1722.57,-1597.92,12.45);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state();
+  return !s.terrainHold&&s.player.grounded&&Math.abs(s.player.position.x-1722.57)<2;
+ });
+ const guards=await page.evaluate(async()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const bytes=new Uint8Array(await(await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  // Both decision makers and the contiguous block of eleven CREATE_CHAR
+  // instructions, with their area, health and weapon setup.
+  const space=new Uint8Array([...bytes.subarray(917828,917876),...bytes.subarray(920693,921910),0x4e,0]);
+  const {thread}=r.start(0,[],{space,mission:true});
+  thread.usesMissionCleanup=false;
+  // Model and weapon requests can suspend the thread between placements.
+  const deadline=performance.now()+25000;
+  while(!thread.terminated){
+   if(performance.now()>deadline)throw Error('Guard setup stalled at '+thread.ip);
+   await new Promise(requestAnimationFrame);
+  }
+  return [42,43,44,45,46,47,48,51,52,53,54].map(slot=>({slot,handle:thread.locals.getInt32(slot*4,true)}));
+ });
+ const actors=()=>page.evaluate(guards=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  return guards.flatMap(({slot,handle})=>{
+   const ped=m.peds.entity(handle);
+   if(!ped)return [];
+   return [{slot,z:w.pedPosition(handle).z,area:w.pedAreaCode(handle),active:ped.body.isEnabled(),
+    ready:!ped.collisionWait&&ped.actor.player.grounded}];
+  });
+ },guards);
+ const checkGuards=async(active:boolean)=>{
+  await expect.poll(async()=>(await actors()).filter(p=>p.active===active&&(!active||p.ready)).length,
+   {timeout:15000}).toBe(11);
+  const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(t=>(window as any).__game.gameTimeMs()-t>1500,start);
+  const samples=await actors();
+  expect(samples).toHaveLength(11);
+  for(const guard of samples){
+   expect(guard).toMatchObject({area:18,active});
+   const level=[51,53,54].includes(guard.slot)?23.74:20.2;
+   expect(Math.abs(guard.z-level),`guard ${guard.slot} at ${guard.z}`).toBeLessThan(.35);
+  }
+ };
+ await checkGuards(false);
  await move(18,1725.93,-1638.37,19.22);
  await expect.poll(async()=>(await state(page)).lighting.area,{timeout:45000}).toBe(18);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:15000}).toBe(true);
+ await checkGuards(true);
  // Both locations are within the same streaming radius and height band.
  await move(0,1696.34,-1666.9,19.2);
  await expect.poll(async()=>(await state(page)).lighting.area,{timeout:15000}).toBe(0);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:15000}).toBe(true);
  expect((await state(page)).following?.enabled).toBe(true);
+ await checkGuards(false);
 });
 
 // A script's SET_AREA_VISIBLE and SET_CHAR_COORDINATES take CJ between an interior and the street without a door, as

@@ -737,10 +737,39 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
   // __game.fireAt takes renderer coordinates: x, height, -y.
   return g.fireAt(target.x,target.z+.6,-target.y);
  };
- if(!vehicle&&(compoundStage===4||compoundStage===8)){
+ const drugs3=r.active.find(({thread}:any)=>thread.base>0&&thread.name==='DRUGS3')?.thread;
+ const drugsLocal=(i:number):number=>drugs3?.locals.getInt32(i*4,true)??0;
+ // After the keypad, the dealer is the only marked target. Guards on
+ // the warehouse floor and in the office can shoot CJ during the chase.
+ // DRUGS3 reuses 83–90 outside, so read the handles each tick.
+ const warehouse=drugsLocal(141)>=9;
+ const chase=warehouse&&w.__sweep?.followDealer?w.__sweep.drugs3Docks:undefined;
+ const followDealer=chase&&!chase.moving;
+ if(chase?.moving&&!vehicle&&alive(drugsLocal(101))&&world.pedVehicle(drugsLocal(101))===drugsLocal(54)){
+  const car=drugsLocal(54),at=world.vehiclePosition(car),now=g.gameTimeMs();
+  // Stage only CJ at a clear firing position beside the moving car.
+  // Ammo, damage, AI steering and the mission's escape checks stay live.
+  if(distance(at)>38&&now-(chase.lastIntercept??0)>3000){
+   for(const [dx,dy] of [[10,1],[-10,-1],[1,10],[-1,-10]]){
+    const x=at.x+dx,y=at.y+dy,floor=g.groundAt(x,-y,at.z+2);
+    if(floor===null||Math.abs(floor-at.z)>2.5||!clearLine({x,y,z:floor+1.3},at))continue;
+    world.setPedCoordinatesNoOffset(1,x,y,floor);
+    chase.lastIntercept=now;chase.placements=(chase.placements??0)+1;
+    return {action:'intercept the Banshee',target:car};
+   }
+  }
+  if(distance(at)<55){
+   if(!chase.armed){world.givePedWeapon(1,38,1000);world.setPedCurrentWeapon(1,38);chase.armed=true;}
+   g.turnPlayer(Math.atan2(at.x-me.x,me.y-at.y));
+   if(shoot({...at,z:at.z-.45},true))chase.shots=(chase.shots??0)+1;
+   return {action:'fire at the moving Banshee',target:car};
+  }
+ }
+ if(!vehicle&&(warehouse||compoundStage===4||compoundStage===8)){
   const now=g.gameTimeMs(),fight=mem.compoundFight??={blocked:new Map<number,number>(),handle:0,health:0,since:0};
-  const slots=compoundStage===4?[130,131,132,133]:[151,152,153,154];
-  const guards=slots.map(i=>ryderCompound.locals.getInt32(i*4,true)).filter(h=>alive(h)&&(fight.blocked.get(h)??0)<=now);
+  const slots=warehouse?[101,83,84,85,86,87,88,89,90,92,93,94,95,96,97,98,99,100,109,110]:
+   compoundStage===4?[130,131,132,133]:[151,152,153,154];
+  const guards=slots.map(i=>warehouse?drugsLocal(i):ryderCompound.locals.getInt32(i*4,true)).filter(h=>h>1&&(!followDealer||h!==drugsLocal(101))&&alive(h)&&(fight.blocked.get(h)??0)<=now);
   const visible=nearest(guards.flatMap(handle=>{
    const torso=m.pedByHandle(handle)?.view?.bonePosition(3);
    if(!torso)return [];
@@ -752,19 +781,27 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    if(fight.handle!==visible.handle||health<fight.health)Object.assign(fight,{handle:visible.handle,health,since:now});
    if(now-fight.since<2000){
     shoot({...visible.position,z:visible.position.z-.6});
-    return {action:'shoot compound guard at torso height',target:visible.handle};
+    return {action:warehouse?'shoot visible warehouse target':'shoot compound guard at torso height',target:visible.handle};
    }
    fight.blocked.set(visible.handle,now+4000);
    fight.handle=0;
   }
+ }
+ if(!vehicle&&followDealer&&alive(drugsLocal(101))){
+  const dealer=drugsLocal(101),target=world.pedPosition(dealer);
+  // 743419 requires CJ inside the upstairs office before the dealer
+  // runs. Only leave space for the Banshee after that check.
+  if(drugsLocal(173)<3){
+   // Use the upper landing, then step inside both angled rectangles at 742042 and 743419.
+   glide({x:2129,y:me.z<19?-2275:-2278,z:20.67},.1);
+  }else glide(target,12);
+  return {action:'follow the dealer to his car',target:dealer,at:[Math.round(target.x),Math.round(target.y)],office:drugsLocal(173),step:drugsLocal(182)};
  }
  if(!vehicle&&compoundStage===9){
   const climb={x:2287.147,y:-1121.702,z:25.89};
   glide(climb,.75);
   return {action:'approach the original compound climb'};
  }
- const drugs3=r.active.find(({thread}:any)=>thread.base>0&&thread.name==='DRUGS3')?.thread;
- const drugsLocal=(i:number):number=>drugs3?.locals.getInt32(i*4,true)??0;
  const dockLock=drugsLocal(51),dockObjects=r.game.objects;
  const gate=drugsLocal(141)===8&&dockObjects.exists(dockLock)?dockObjects.at(dockLock):undefined;
  if(vehicle&&gate&&Math.abs(me.x-gate.position.x)<=15&&Math.abs(me.y-gate.position.y)<=15&&Math.abs(me.z-gate.position.z)<=4){
@@ -1093,7 +1130,9 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
  }
  // A homie of CJ's group on foot beside his ride is getting on it (SMOKE3's Big Smoke climbing onto the bike behind
  // him): CJ waits for him, up to fifteen seconds, before setting off after anyone.
- if(vehicle&&enemies.length){
+ // After the rescue the only blip can be the destination. Give Denise
+ // time to reach a passenger door before accepting the drive order.
+ if(vehicle&&(enemies.length||crash1&&members.includes(crashLocal(95)))){
   const boarding=members.find((h:number)=>{try{if(world.pedVehicle?.(h)>0)return false;const p=world.pedPosition(h);return distance(p)<12;}catch{return false;}});
   if(boarding!==undefined&&(mem.boardWait=(mem.boardWait??0)+dtSeconds)<15){
    if(mem.drive){mem.drive=undefined;try{world.clearPedTasks?.(1);}catch{}}

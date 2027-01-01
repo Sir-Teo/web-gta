@@ -87,3 +87,32 @@ test('Greenwood entry with fire • '+scenario,async({page})=>{
   }else expect(result.distance).toBeLessThan(.1);
  }
 });
+
+test('IS_CAR_ON_FIRE reads same-tick attachments, engine damage and health independently',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const states=await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const id=m.vehicles.create(492,{x:2501,y:-1680,z:-100},0);
+  await m.vehicles.whenSettled(id);
+  const car=m.vehicles.entity(id),out:any[]=[];
+  const sample=()=>out.push([w.vehicleIsOnFire(id),car.engineStatus,w.vehicleHealth(id)]);
+  const attach=()=>{const fire=w.startVehicleFire(id);sample();m.runtime.game.fires.removeScriptFire(fire);sample();};
+  attach();
+  w.setVehicleHealth(id,250);sample();
+  w.setVehicleHealth(id,249);sample();
+  w.setVehicleHealth(id,300);
+  car.damage(60);sample();
+  w.setVehicleHealth(id,1000);sample();
+  attach();
+  car.fix();sample();
+  return out;
+ });
+ expect(states).toEqual([
+  [true,0,1000],[false,0,1000],[false,0,250],[true,0,249],
+  [true,225,240],[true,225,1000],[true,215,1000],[false,215,1000],[false,0,1000],
+ ]);
+});

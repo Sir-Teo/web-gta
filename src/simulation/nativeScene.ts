@@ -21,6 +21,7 @@ import { lodDistMultiplier } from '../render/lodDistance';
 import { nativeDayNightBalance } from '../world/nativeDayNight';
 import { buildingLightingState, type BuildingLightingState } from '../assets/buildingMaterial';
 import { sampleTimecycle } from '../world/timecycle';
+import {registerObjectCamera} from './objectCamera';
 import {placedEntityKind,type ObjectDataRecord} from '../assets/objectData';
 import {nativeShadowReceivers} from './nativeShadowReceivers';
 import {NativeInteriorGroups} from './nativeInteriorGroups';
@@ -404,6 +405,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
       for(const part of indices)placementBodies[part].forEach((object,placement)=>{
         const body=object.body,handle=object.sources.keys().next().value;
         if(handle===undefined||!body.isValid()||object.uprooted||swingDoors.has(object)||hangingObjects.has(object))return;
+        registerObjectCamera(body,parts[part].definition?.flags,data);
         const local=rotationOnly(parts[part].placements[placement]);
         const height=hanging?hangingCentre(parts[part].collision!.bounds.min[2]):0;
         if(!body.isDynamic()){
@@ -970,6 +972,8 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     for(const h of owner.object.sources.keys()){const c=world.getCollider(h);if(c){c.setDensity(0);c.setRestitution(o.elasticity);}}
     body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);forgetColliderReach(world,owner.object.sources.keys());
     owner.object.uprooted=true;
+    const part=parts[owner.part];
+    registerObjectCamera(body,part.definition?.flags,objectData?.get(part.name.toLowerCase())?.values);
     // CObject's centre of mass is its origin, which is where the fixed body was placed.
     body.setAdditionalMassProperties(o.mass,{x:0,y:0,z:0},{x:o.turnMass,y:o.turnMass,z:o.turnMass},{x:0,y:0,z:0,w:1},true);
     // A blast applies its impulse in this same call stack, before the next Rapier step updates inertia.

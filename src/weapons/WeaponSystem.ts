@@ -1,3 +1,4 @@
+import {engineOnFire} from '../simulation/nativeCarDamage';
 import {canLeanOut,driveByRayOrigin,passengerCameraPoint,type PassengerCamera,type DriveByFace} from '../simulation/passengerDriveBy';
 import {vehicleGunDirection} from './nativeVehicleGun';
 import {hunterGunOrigin,tigerGunOrigin,vehicleGunReady,type HunterGunMatrix} from '../simulation/nativeHunterGun';
@@ -89,7 +90,7 @@ import {nextChainIndex} from '../combat/meleeChain';
 import {playerMeleeDamage,playerMeleeModifier,playerMeleePower} from '../ped/damage';
 import {inWhipArc,meleeSphereContact,meleePathClear,meleeCarContacts,meleeColliderContact,meleeObjectContacts,meleeStrikeProbes,type MeleeObjectContact} from '../combat/meleeContact';
 import {NativeFireManager,explosionFireCount,type FireTarget,type FireWorld} from '../combat/nativeFire';
-import {shotgunObjectContacts} from './shotgunObject';
+import {shotgunBodyContacts} from './shotgunObject';
 import {bulletLine,pelletContact,type PelletContact} from './bulletLine';
 import {pedBulletBoxHit,type PedBulletIntersection,type SkinnedPedBulletTarget} from './skinnedPedBulletLine';
 import {EXPLOSION,NativeExplosionSlots,explosionDirection,explosionFalloff,explosionOnPed,explosionOnVehicle,explosionParams,type ExplosionParams} from '../combat/nativeExplosion';
@@ -1384,7 +1385,7 @@ export class WeaponSystem {
  }
  /** Player-status Predator guns; independent of the driver's drive-by permission and inventory. */
  fireBoatFixedGuns(boat:import('../simulation/WorldBoat').WorldBoat,pressed:boolean,forward:boolean,gunOff=false,nowMs=this.nowMs){
-  if(boat.modelId!==430||!boat.occupied||boat.wrecked)return false;
+  if(boat.modelId!==430||(!boat.occupied&&!boat.lawEnforcer)||boat.wrecked)return false;
   let guns=this.fixedBoatGuns.get(boat);if(!guns){guns=new NativeFixedMachineGuns();this.fixedBoatGuns.set(boat,guns);}
   const native=(v:Vec3):[number,number,number]=>[Math.fround(v.x),Math.fround(-v.z),Math.fround(v.y)];
   const shots=guns.step(nowMs,pressed,forward,gunOff||boat.gunSwitchedOff,()=>{
@@ -1970,7 +1971,9 @@ export class WeaponSystem {
    fx.bulletHit({...impact,ped:sniper?{head:false,dead:false}:current},!sniper&&weapon>=25&&weapon<=27?4:amount);
   });
   const vehicle=[...(this.fleet()?.cars??[])].some(c=>{for(let i=0;i<c.car.body.numColliders();i++)if(c.car.body.collider(i).handle===handle)return true;return false;})||[...(this.fleet()?.boats??[])].some(b=>{for(let i=0;i<b.body.numColliders();i++)if(b.body.collider(i).handle===handle)return true;return false;});
-  fx.bulletHit({...impact,vehicle},amount);
+  if(options.pelletHits&&isVehicleCollisionPart(hit.collider)){
+   for(const contact of options.pelletHits)fx.bulletHit({...contact,vehicle:true},2);
+  }else fx.bulletHit({...impact,vehicle},amount);
   return finish();
  }
  /** FireM16_1stPerson checks the vehicle type after the occupant query.
@@ -2096,12 +2099,26 @@ export class WeaponSystem {
    const accepted=this.damage(hit.collider.handle,pointBlankDamage(w.id,muzzle,target,info.damage),direction,false,'bullet',{weapon:w.id,point:end,piece:hit.pedPiece});blood?.(accepted);
    if(lockTraining===undefined&&this.hitTrains)this.onHit?.(w.id);return true;
   }
-  // All shapes on a prop share its damage state. Ped and vehicle hits keep
-  // their existing piece and panel rules.
-  const prop=hit&&this.sim.isObjectCollider?.(hit.collider.handle,true)?
-   shotgunObjectContacts(hit,end,direction,this.sim.player.heading,info,at=>this.tracer(muzzle,at,'player',.065)):undefined;
-  const pelletHits:PelletContact[]=prop??[];
-  const pellets=prop?.length??pelletContacts(end,hit?.timeOfImpact??info.weaponRange,(dir,reach,i)=>{
+  // One model may have several panels or prop shapes. Count each line
+  // once even if it crosses several shapes of the same victim.
+  const model=hit&&(isVehicleCollisionPart(hit.collider)||this.sim.isObjectCollider?.(hit.collider.handle,true))?
+   shotgunBodyContacts(hit,end,direction,this.sim.player.heading,info,at=>this.tracer(muzzle,at,'player',.065)):undefined;
+  if(hit&&model&&isVehicleCollisionPart(hit.collider)){
+   this.effect('impact',end);
+   const blood=this.hitFx(hit,end,8,w.id,direction,{pelletHits:model,lockTraining});
+   let accepted=false;
+   for(const contact of model){
+    const collider=this.sim.world.getCollider(contact.collider);
+    if(!collider)continue;
+    this.pushShotVehicle({collider,normal:contact.normal},contact.point,w.id);
+    const applied=this.damage(contact.collider,info.damage,direction,false,'bullet',{weapon:w.id,point:contact.point});
+    if(applied)accepted=true;
+    if(lockTraining===undefined&&this.hitTrains)this.onHit?.(w.id);
+   }
+   blood?.(accepted);return true;
+  }
+  const pelletHits:PelletContact[]=model??[];
+  const pellets=model?.length??pelletContacts(end,hit?.timeOfImpact??info.weaponRange,(dir,reach,i)=>{
    const pellet=this.ray(source,dir,reach,exclude),stop=add(source,dir,pellet?.timeOfImpact??Math.min(reach,info.weaponRange));
    if(i<8)this.tracer(muzzle,stop,'player',.065);
    if(!pellet||!hit||pellet.collider.handle!==hit.collider.handle)return false;
@@ -2119,7 +2136,7 @@ export class WeaponSystem {
   return true;
  }
  /** DoBulletImpact applies the impulse at the point of contact, including on proofed vehicles. */
- private pushShotVehicle(hit:RAPIER.RayColliderIntersection,point:Vec3,weapon:number){
+ private pushShotVehicle(hit:Pick<RAPIER.RayColliderIntersection,'collider'|'normal'>,point:Vec3,weapon:number){
   const fleet=this.fleet(),body=hit.collider.parent();
   if(!fleet||!body)return;
   for(const car of fleet.cars)if(car.car.body.handle===body.handle)return pushShotVehicle(car,hit.normal,point,weapon);
@@ -2253,7 +2270,7 @@ export class WeaponSystem {
  private fireClock(){return {nowMs:this.nowMs,random:Math.random,waterLevel:this.waterLevelNoWaves??this.waterLevel};}
  roadblockFire(position:Vec3,car?:import('../simulation/WorldCar').WorldCar){
   const key=car??new Vector3(position.x,position.y,position.z);
-  const fire=this.fires.startFireOn({kind:car?'vehicle':'object',key},this.toNative(position),60000,2,this.fireClock(),undefined,{fireproof:car?.proofs?.fire,engineDamaged:car?.onFire});
+  const fire=this.fires.startFireOn({kind:car?'vehicle':'object',key},this.toNative(position),60000,2,this.fireClock(),undefined,{fireproof:car?.proofs?.fire,engineDamaged:engineOnFire(car)});
   // The native entity overload ignores size (2.8), and vehicles override the requested 60 s duration.
   if(fire)fire.removalDistance=92;
   return ()=>{if(fire?.target?.key===key)fire.extinguish();};
@@ -2276,9 +2293,9 @@ export class WeaponSystem {
    ...[...(f?.boats??[])].map(v=>({v,body:v.body,automobile:false,crime:`boat:${v.body.handle}`})),
   ];
  }
- /** StartFire checks engine damage only on automobiles (including quads). The host tracks engine fire via onFire. */
- private vehicleFireOptions(v:{modelId:number;proofs?:{fire?:boolean};onFire:boolean},automobile:boolean){
-  return {modelId:v.modelId,fireproof:!!v.proofs?.fire,engineDamaged:automobile&&v.onFire};
+ /** StartFire checks engine damage only on automobiles (including quads). */
+ private vehicleFireOptions(v:{modelId:number;proofs?:{fire?:boolean}},automobile:boolean){
+  return {modelId:v.modelId,fireproof:!!v.proofs?.fire,engineDamaged:automobile&&engineOnFire(v)};
  }
  /** CWorld::SetCarsOnFire (0x4d0c98): strict per-axis limits. */
  private setCarsOnFire(position:Vec3,radius:number,creator:FireCreator='player'){

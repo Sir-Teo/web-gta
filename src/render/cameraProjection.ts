@@ -19,10 +19,8 @@ export function cameraGenerationMultiplier(drawFov:number){
   return f(.875*f(70/f(Math.max(3,drawFov))));
 }
 
-/** CDraw::CalculateAspectRatio uses 5:4 for the original letterboxed camera.
- * Keep that shot's height on wider displays by showing more to either side. */
-export function letterboxedCameraFov(sourceFov:number,aspect:number){
-  const reference=5/4;
+/** Preserve a scripted shot's vertical framing on wider displays. */
+export function framedCameraFov(sourceFov:number,aspect:number,reference:number){
   if(aspect<=reference)return sourceFov;
   return Math.atan(Math.tan(sourceFov*Math.PI/360)*aspect/reference)*360/Math.PI;
 }

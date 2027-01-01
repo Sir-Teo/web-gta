@@ -104,6 +104,18 @@ export function gangCarShare(row:PopulationCycleRow,gangStrengths:readonly numbe
 export function copCarShare(row:PopulationCycleRow,zoneType:number,gangStrengths:readonly number[]|undefined,dealerStrength=0){
  return Math.max(0,Math.min(1,row.cops/100*zonePercentages(zoneType,gangStrengths,dealerStrength).cops));
 }
+/** PC CCarCtrl::ChooseModel (carctrl.cpp:1736–1752). The integer roll
+ * stays in the earlier slot on equality, including zero in slot 0. */
+export function trafficGang(strengths:readonly number[],random:()=>number=Math.random){
+ const total=strengths.reduce((a,b)=>a+b,0);
+ if(total<=0)return -1;
+ let roll=Math.floor(Math.fround(Math.floor(random()*32768)/32768*total));
+ for(let gang=0;gang<strengths.length;gang++){
+  if(roll<=strengths[gang])return gang;
+  roll-=strengths[gang];
+ }
+ return -1;
+}
 /** CPopCycle::PickGangToCreateMembersOf: the gang with the greatest strength in the zone, -1 when none. */
 export function dominantGang(gangStrengths:readonly number[]|undefined){
  if(!gangStrengths?.length)return -1;

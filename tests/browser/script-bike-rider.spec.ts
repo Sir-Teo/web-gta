@@ -154,6 +154,39 @@ test('a script ped on the back of a bike is drawn there, in the passenger clip',
   return {clip:v.view.snapshot().vehicleClip,visible:v.view.root.visible,off:Math.hypot(root.x-at.x,root.y-at.y,root.z-at.z)};},made.bike);
  await expect.poll(async()=>(await drawn())?.clip??null,{timeout:30000}).toBe('bikes_passenger');
  const pose=await drawn();expect(pose!.visible).toBe(true);expect(pose!.off).toBeLessThan(.05);
+
+ // Point above the parked bike. Ride through the aim hold, then take the
+ // bike out of the abort radius while the passenger still has ammunition.
+ const trace=await page.evaluate(async({bike,ped})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const b=m.vehicles.entity(bike),rider=m.peds.entity(ped),p=w.vehiclePosition(bike);
+  const view=g.occupants().views.get(`script:${b.car.body.handle}:pillion`).view;
+  const update=view.updateVehicle,frames:{clip:string;pitch?:number;fade?:number}[]=[];
+  w.freezeVehiclePosition(bike,true);
+  w.givePedWeapon(ped,32,60);
+  w.givePedScriptedTask(ped,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:p.x,y:p.y+10,z:p.z+6,
+   radius:20,type:8,rightHandCarSeat:false,fireRate:60},0x0713);
+  const task=rider.driveBy,start=g.gameTimeMs();
+  view.updateVehicle=function(frame:unknown,pose:any){
+   if(pose.clip.startsWith('pass_driveby_'))frames.push({clip:pose.clip,pitch:pose.passengerTorso?.pitch,
+    fade:pose.overlay?.clip==='bikes_passenger'?pose.overlay.amount:undefined});
+   return update.call(this,frame,pose);
+  };
+  try{
+   while(!task.shots&&g.gameTimeMs()-start<5000)await new Promise(requestAnimationFrame);
+   const shots=task.shots,body=b.car.body,at=body.translation(),away={...at,x:at.x+25};
+   body.setTranslation(away,true);body.setNextKinematicTranslation(away);
+   while(rider.driveBy===task&&g.gameTimeMs()-start<8000)await new Promise(requestAnimationFrame);
+   return {frames,shots,final:task.shots,ended:task.finished,duration:task.returnDuration};
+  }finally{delete view.updateVehicle;}
+ },made);
+ expect(trace.shots).toBeGreaterThan(0);
+ expect(trace.final).toBe(trace.shots);
+ expect(trace.ended).toBe(true);
+ expect(trace.duration).toBeGreaterThan(.43);
+ expect(trace.frames.some(f=>Math.abs(f.pitch??0)>.02)).toBe(true);
+ expect(trace.frames.some(f=>f.fade!==undefined&&f.fade>0&&f.fade<1)).toBe(true);
+ await expect.poll(async()=>(await drawn())?.clip).toBe('bikes_passenger');
  expect(errors).toEqual([]);
 });
 

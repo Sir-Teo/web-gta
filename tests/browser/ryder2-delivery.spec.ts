@@ -1,3 +1,4 @@
+import {loadRyderCargo} from './ryder2Loading';
 import {expect,test} from '@playwright/test';
 import {endStoryMission,stopDrawing} from './freeRoam';
 
@@ -72,183 +73,7 @@ test(fullLoad?'RYDER2 accepts six physical deliveries with one forklift':
   const g=(window as any).__game,{t}=g.ryderDelivery,id=t.locals.getInt32(93*4,true);
   return t.locals.getInt32(196*4,true)===1&&id>0&&!!g.scriptObjectViews().bodyOf(id);
  },undefined,{timeout:7000});
- const result=await page.evaluate(async({full,route})=>{
-  const g=(window as any).__game,{t,van,fork}=g.ryderDelivery,m=g.missionForProfiling(),r=m.runtime,w=r.world;
-  const local=(i:number)=>t.locals.getInt32(i*4,true),objects=r.game.objects;
-  const loader=m.vehicles.entity(fork),body=loader.body,truck=w.vehicleMatrix(van);
-  const offset=(axis:'x'|'y'|'z')=>truck.position[axis]-2.61*truck.forward[axis]+1.04*truck.up[axis];
-  const target={x:offset('x'),y:offset('y'),z:offset('z')};
-  const collision=objects.at(local(93)).model;
-  const originals=route.map(slot=>{
-   const id=local(slot);
-   return {slot,id,position:{...objects.at(id).position}};
-  });
-  let box=originals[0].id,load=objects.at(box),carryingAt:number|undefined;
-  const sample=()=>{
-   const p=body.translation(),u=body.linvel();
-   return {x:p.x,y:-p.z,heading:w.vehicleHeading(fork),speed:Math.hypot(u.x,u.z),yaw:body.angvel().y,
-    lift:loader.movingComponentOffset(),crate:{...load.position},attached:objects.exists(box)&&w.objectIsAttached(box),
-    loaded:local(127),cutaway:local(271)};
-  };
-  type State=ReturnType<typeof sample>;
-  const keys=new Set<string>();
-  const press=(...codes:(string|undefined)[])=>{
-   const wanted=new Set(codes.filter((code):code is string=>!!code));
-   for(const code of new Set([...wanted,...keys])){
-    const down=wanted.has(code);
-    if(keys.has(code)===down)continue;
-    document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code,bubbles:true,cancelable:true}));
-    if(down)keys.add(code);else keys.delete(code);
-   }
-  };
-  const until=async(label:string,done:(s:State)=>boolean,ms=full?5000:6000)=>{
-   const end=g.gameTimeMs()+ms;
-   for(;;){
-    const state=sample();
-    if(carryingAt===state.loaded&&!state.attached)throw Error('Lost crate '+box+' while '+label+' '+JSON.stringify(state));
-    if(done(state))return;
-    await new Promise(requestAnimationFrame);
-    if(g.gameTimeMs()>end)throw Error(label+' for crate '+box+': '+JSON.stringify(sample()));
-   }
-  };
-  const stop=async()=>{
-   press('Space');
-   await until('braking',s=>s.speed<(full?.12:.17));
-  };
-  // Steer toward a point in native XY, compensating for the current yaw rate.
-  const direction=(error:number,threshold:number)=>error>threshold?'KeyA':error< -threshold?'KeyD':undefined;
-  const aim=(s:State,x:number,y:number,stack=false)=>{
-   const dest=Math.atan2(s.x-x,y-s.y)*180/Math.PI;
-   return direction((dest-s.heading+540)%360-180-s.yaw*(stack?10:9),stack?3:2);
-  };
-  const backAim=(s:State,x:number,y:number)=>{
-   const dest=Math.atan2(x-s.x,s.y-y)*180/Math.PI;
-   return direction(-((dest-s.heading+540)%360-180-s.yaw*12),2);
-  };
-  const raise=async(height:number)=>{
-   press('Space','Numpad2');
-   await until('lifting',s=>s.lift>height);
-   const lifted=sample();
-   if(!lifted.attached)throw Error('Load missed the forks '+JSON.stringify(lifted));
-   carryingAt=lifted.loaded;
-   return lifted;
-  };
-  const turnInAisle=async()=>{
-   press('KeyW','KeyA');await until('turning north',s=>s.heading>330||s.heading<60);await stop();
-   // A diagonal pickup backs closer to the south wall. Leave three metres
-   // for the reversing arc before steering the counterweight toward it.
-   if(sample().y< -2417.8){
-    press('KeyW');await until('clearing the south wall',s=>s.y>= -2417.55);await stop();
-   }
-   press('KeyS','KeyD');await until('turning west',s=>s.heading<120&&s.heading>23);await stop();
-  };
-  // Take the first outdoor box around the corner and turn in the warehouse aisle.
-  const firstOutdoor=async()=>{
-   press('KeyW');await until('inserting forks',s=>s.crate.x-s.x<2.35);await stop();
-   const lifted=await raise(.98);
-   press('KeyW');await until('clearing the stack',s=>s.x>2766.35);
-   press('KeyD','KeyW');await until('turning south',s=>s.heading<211);await stop();
-   await until('passing the corner',s=>{
-    press('KeyW',aim(s,2773,-2415.3));
-    return s.y< -2411.4;
-   });
-   press('KeyA','KeyW');await until('turning east',s=>s.heading>246);await stop();
-   await until('entering the aisle',s=>{
-    press('KeyW',aim(s,2789,-2417.15));
-    return s.x>2785.8;
-   },8000);
-   await stop();
-   await turnInAisle();
-   return lifted;
-  };
-  // Approach the second outdoor box from the east and reverse back into the aisle.
-  const secondOutdoor=async()=>{
-   press('KeyS','Numpad8');await until('clearing van',s=>s.x>2776.25);await stop();
-   press('Space','Numpad8');await until('lowering',s=>!s.lift);
-   press('KeyW','KeyD');await until('turning north',s=>s.heading<23||s.heading>300);await stop();
-   await until('north road',s=>{
-    press(s.speed>6?'Space':'KeyW',aim(s,2772.3,-2400.72));
-    return s.y> -2405.6;
-   });
-   press('KeyW','KeyA');await until('turning west',s=>s.heading>60&&s.heading<130);await stop();
-   await until('approaching second crate',s=>{
-    press(s.speed>4?'Space':'KeyW',aim(s,s.crate.x,s.crate.y));
-    return s.x<s.crate.x+2.15+s.speed*s.speed/50;
-   });
-   await stop();
-   const lifted=await raise(.98);
-   press();
-   press('KeyS');await until('reversing',s=>s.x>2767.65);
-   press('KeyS','KeyA');
-   await until('turning back',s=>{
-    press(s.speed>6.1?'Space':'KeyS','KeyA');
-    return s.heading<24||s.heading>310;
-   });
-   await stop();
-   await until('reversing along road',s=>{
-    press(s.speed>6?'Space':'KeyS',backAim(s,2773.2,-2417));
-    return s.y< -2414.1;
-   });
-   press('KeyS','KeyD');await until('reversing into aisle',s=>s.heading>59&&s.heading<145);await stop();
-   await until('making room to turn',s=>{
-    press('KeyS',backAim(s,2785,-2417.24));
-    return s.x>2783.5;
-   });
-   await stop();
-   return lifted;
-  };
-  const warehouse=async(first:boolean)=>{
-   if(first){
-    // The shorter test starts facing the first warehouse box.
-    press('KeyW');await until('inserting forks',s=>s.crate.x-s.x<2.84);
-   }else{
-    press('KeyS','Numpad8');await until('leaving van',s=>s.x>2780);await stop();
-    press('Space','Numpad8');await until('lowering',s=>!s.lift);
-    press('KeyS','KeyD');await until('turning south',s=>s.heading>151);await stop();
-    await until('returning to stack',s=>{
-     const dx=s.crate.x-s.x;
-     press(dx>6||s.speed<4?'KeyW':'Space',dx<4.5?undefined:aim(s,s.crate.x,s.crate.y,true));
-     return dx<2.21+s.speed*s.speed/50;
-    },9000);
-   }
-   await stop();
-   const lifted=await raise(.97);
-   press('KeyS');await until('backing clear',s=>s.x<2790);await stop();
-   await turnInAisle();
-   return lifted;
-  };
-  try{
-   const delivered=[];
-   for(const [i,original] of originals.entries()){
-    const {slot,id}=original;
-    box=local(slot);load=objects.at(box);
-    const before=sample();
-    if(!w.pedIsSittingInCar(1,fork)||before.attached||box!==id)throw Error('Unexpected starting state for slot '+slot);
-    const lifted=await (slot===75?firstOutdoor():slot===82?secondOutdoor():warehouse(i===0));
-    const turn=sample();
-    if(!turn.attached)throw Error('Lost crate on turn '+slot);
-    let inRange=false;
-    await until('van loading',s=>{
-     if(s.loaded>i)return true;
-     const {x,y,z}=s.crate;
-     if(Math.abs(x-target.x)<.71&&Math.abs(y-target.y)<1&&Math.abs(z-target.z)<1.12)inRange=true;
-     const straight=full?s.x<2774:s.x<target.x+3.3;
-     press('KeyW',straight?undefined:aim(s,target.x,target.y,!full));
-     return false;
-    },full?10000:9000);
-    carryingAt=undefined;
-    const count=local(127),index=local(272),removed=!objects.exists(box);
-    if(!inRange||index!==slot-62||!removed||count!==i+1)throw Error('Unexpected acceptance for slot '+slot+' '+JSON.stringify(sample()));
-    const accepted=sample();
-    press();
-    await until('end of loading cutaway',s=>s.cutaway===0&&m.playerControl);
-    delivered.push({original,before,lifted,turn,accepted,inRange,count,index,removed,
-     freed:!g.scriptObjectViews().bodyOf(box),seated:w.pedIsSittingInCar(1,fork)});
-   }
-   if(full)await until('six-crate completion',()=>local(35)===99);
-   return {delivered,collision,target,count:local(127),step:local(35),required:local(200),faults:g.state().subsystemFaults};
-  }finally{press();}
- },{full:fullLoad,route});
+ const result=await page.evaluate(loadRyderCargo,{full:fullLoad,route});
  console.log('RYDER2 delivery',JSON.stringify(result));
  expect(result.collision.toUpperCase()).toBe('FAKE_MULE_COL');
  expect(result.target.x).toBeCloseTo(2770.84334,3);
@@ -264,5 +89,33 @@ test(fullLoad?'RYDER2 accepts six physical deliveries with one forklift':
   expect(delivery.turn.attached).toBe(true);
   expect(delivery).toMatchObject({count:i+1,inRange:true,removed:true,freed:true,seated:true});
  }
+ // RYDER2 unfreezes the Mule at 828616 while CJ is still in the
+ // forklift. The replacement collision model survives until he gets out.
+ const handoff=await page.evaluate(async()=>{
+  const g=(window as any).__game,{t,van}=g.ryderDelivery,m=g.missionForProfiling(),w=m.runtime.world;
+  const mule=m.vehicles.entity(van),body=mule.body,at=body.translation().y;
+  const shell=t.locals.getInt32(93*4,true),objects=m.runtime.game.objects;
+  const ready=()=>objects.exists(shell)&&!body.collider(0).isEnabled()&&!mule.frozen;
+  w.freezeVehiclePosition(van,false);
+  const start=g.gameTimeMs();
+  let rise=0,contacts=0;
+  do{
+   await new Promise(requestAnimationFrame);
+   if(!ready())throw Error('Lost the replacement collision during the handoff');
+   rise=Math.max(rise,Math.abs(body.translation().y-at));
+   contacts=Math.max(contacts,mule.wheelsOnGround);
+  }while(g.gameTimeMs()-start<1800);
+  w.warpPedFromCarToCoord(1,2774.8,-2420,12.7);
+  const end=g.gameTimeMs()+3000;
+  while(g.gameTimeMs()<end){
+   await new Promise(requestAnimationFrame);
+   if(!objects.exists(shell)&&body.collider(0).isEnabled()&&mule.wheelsOnGround===4)break;
+  }
+  return {rise,contacts,removed:!objects.exists(shell),restored:body.collider(0).isEnabled(),
+   wheels:mule.wheelsOnGround,height:body.translation().y,faults:g.state().subsystemFaults};
+ });
+ expect(handoff).toMatchObject({contacts:0,removed:true,restored:true,wheels:4,faults:[]});
+ expect(handoff.rise).toBeLessThan(.01);
+ expect(handoff.height).toBeCloseTo(13.71,0);
  expect(errors).toEqual([]);
 });

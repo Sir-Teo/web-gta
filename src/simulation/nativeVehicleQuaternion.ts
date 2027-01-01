@@ -25,3 +25,10 @@ export function vehicleQuaternionRotation(basis:NativeVehicleBasis){
  requireAsset(Number.isFinite(length)&&length>0,'Invalid vehicle quaternion matrix.');
  return {x:q.x/length,y:q.z/length,z:-q.y/length,w:q.w/length};
 }
+
+/** CCarAI::UpdateCarAI tests the up vector before the pursuit maneuvers.
+ * Rapier's vertical axis is Y, so a roll or pitch uses X and Z. */
+export function vehicleOnRoof(q:{x:number;z:number}){
+ const x=f(q.x),z=f(q.z);
+ return f(1-f(f(x*f(x+x))+f(z*f(z+z))))<f(-.7);
+}

@@ -31,12 +31,22 @@ describe('TheCamera script commands',()=>{
  test('SET_FIXED_CAMERA_POSITION stores the source and its up offset',()=>{
   const {bytes,instruction}=find('SET_FIXED_CAMERA_POSITION');
   const game=new ScmGameState();
-  runOne(threadAt(bytes,instruction.offset,game));
+  const thread=threadAt(bytes,instruction.offset,game);
+  thread.name='GYMTREA';
+  runOne(thread);
+  game.camera.takeControlNoEntity({x:0,y:1,z:0},SWITCH_JUMPCUT,1);
+  game.camera.acceptSwitch();
+  expect(game.camera.fixedShot.script).toBe('GYMTREA');
   const values=instruction.parameters.map(p=>p.value as number);
   expect(game.camera.fixedModeSource.x).toBeCloseTo(values[0],3);
   expect(game.camera.fixedModeSource.z).toBeCloseTo(values[2],3);
   expect(game.camera.fixedModeUpOffset.y).toBeCloseTo(values[4],3);
   expect(game.camera.garageFixedCamPositionSet).toBe(false);
+  // Staging a source cannot change the framing of the live shot.
+  game.camera.setCamPositionForFixedMode({x:1,y:1,z:1},{x:0,y:0,z:0});
+  expect(game.camera.fixedShot.script).toBe('GYMTREA');
+  game.camera.takeControlNoEntity({x:2,y:2,z:2},SWITCH_JUMPCUT,1);
+  expect(game.camera.fixedShot.script).toBeUndefined();
  });
 
  test('POINT_CAMERA_AT_POINT takes control and fixes the camera on the point',()=>{

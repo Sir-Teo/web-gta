@@ -886,3 +886,30 @@ test('deep water interrupts a passive drop and records the transition once',asyn
  expect(ped.highestEvent).toBeUndefined();
  expect(crowd.isPedInAir(ped)).toBe(false);
 });
+
+test('an evasive step backs away on the clip, recovers part of the distance and keeps sway in the pose',async()=>{
+ const {sim,ped,tick,uncover}=await setup(492,.1,'standing');
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20).setTranslation(0,-.525,0));
+ uncover();ped.frozen=false;
+ const actor=ped.actor.player;
+ actor.heading=0;
+ ped.evade={kind:'step',phase:'turn',time:0,heading:0,avoid:{x:0,z:-1},byPlayer:true};
+ tick();
+ expect(ped.view.reactionName).toBe('ev_step');
+ const sample=(frames:number)=>{
+  for(let i=0;i<frames;i++)tick();
+  return actor.position.z;
+ };
+ const launch=sample(4),first=sample(12),peak=sample(24),end=sample(25);
+ expect(launch).toBeLessThan(-.02);
+ expect(launch).toBeGreaterThan(-.08);
+ expect(first).toBeLessThan(-.6);
+ expect(peak).toBeLessThan(-1.2);
+ expect(end-peak).toBeCloseTo(.448,2);
+ expect(ped.evade).toBeUndefined();
+ expect(actor.position.x).toBeCloseTo(0,3);
+ for(const clip of ['ev_step','ev_dive']){
+  const root=ped.view.reactionClipMotion(clip,0,.2);
+  expect(root.x).toBe(0);expect(root.y).not.toBe(0);
+ }
+});

@@ -93,7 +93,7 @@ test.skipIf(!process.env.GTA_CONTENT_DIR)('the player boards a Predator on conta
   sim.player.position={x:50,y:0,z:0};
   expect(boat.interact()).toMatch(/Move closer/);
   expect(boat.occupied).toBe(false);
-  // Alongside: immediate warp aboard (no boat entry clips exist).
+  // Exercise the direct interaction after contact. Player F starts BoatApproach.
   sim.player.position={x:2,y:1,z:0};
   expect(boat.interact()).toMatch(/W\/S throttle/);
   expect(boat.occupied).toBe(true);

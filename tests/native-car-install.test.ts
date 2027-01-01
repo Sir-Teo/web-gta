@@ -20,6 +20,28 @@ function assets(){
     handling:prepareHandling(readHandling('TEST 1000 2000 0 0 0 0 75 .8 .9 .5 5 180 24 10 R P 8 .6 0 35 1.2 .15 .02 .25 -.25 .5 0 .25 .7 12345 0 0 1 2 3').records[0],0)};
 }
 const pose={position:{x:10,y:3,z:-20},rotation:{x:0,y:0,z:0,w:1}},response={friction:.4,restitution:0};
+test('the car damage mask needs a component with both intact and damaged geometry',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const a=assets(),{frames,atomics}=a.model;
+  for(const base of ['wing_lf','wing_rf','windscreen','bonnet','boot']){
+    const parent=frames.push({name:base+'_dummy',parent:0,matrix:new Matrix4().toArray()})-1;
+    for(const tag of ['ok','dam']){
+      const owner=base==='boot'&&tag==='dam'?0:parent;
+      const frame=frames.push({name:base+'_'+tag,parent:owner,matrix:new Matrix4().toArray()})-1;
+      if(base==='wing_rf'&&tag==='dam'||base==='windscreen'&&tag==='ok')continue;
+      atomics.push({...atomics[0],frame});
+    }
+  }
+  const car=installNativeCar(world,new Scene(),a,pose,response);
+  try{
+    expect(car.hasDamageModel('wing_lf')).toBe(true);
+    expect(car.hasDamageModel('wing_rf')).toBe(false);
+    expect(car.hasDamageModel('windscreen')).toBe(false);
+    expect(car.hasDamageModel('bonnet')).toBe(true);
+    expect(car.hasDamageModel('boot')).toBe(false);
+    expect(car.hasDamageModel('door_lr')).toBe(false);
+  }finally{car.dispose();}
+});
 test('car assembly owns model, collision and controller and interpolates the shared chassis pose',()=>{
   world=new RAPIER.World({x:0,y:-9.81,z:0});const scene=new Scene(),car=installNativeCar(world,scene,assets(),pose,response);
   expect(scene.children).toContain(car.root);expect(car.sources.size).toBe(3);expect(car.root.position.toArray()).toEqual([10,3,-20]);
@@ -221,4 +243,41 @@ test('the Vortex uses car suspension but keeps its CPlane body when invisible ca
   car.root.traverseVisible(o=>{if(o instanceof Mesh)meshes.push(o);});
   expect(meshes).toHaveLength(1);
  }finally{CHEATS.disable('invisibleCar');car.dispose();}
+});
+
+test('opening a passenger window affects only that door’s original alpha materials across damage and clump fades',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const a=assets(),{frames,atomics,geometries}=a.model;
+ const glass=structuredClone(geometries[atomics[0].geometry]);
+ for(const m of glass.materials)m.color[3]=110;
+ const geometry=geometries.push(glass)-1;
+ for(const name of ['door_lf','door_rf']){
+  const parent=frames.push({name:name+'_dummy',parent:0,matrix:new Matrix4().toArray()})-1;
+  for(const tag of ['ok','dam']){
+   const frame=frames.push({name:name+'_'+tag,parent,matrix:new Matrix4().toArray()})-1;
+   atomics.push({...atomics[0],frame,geometry},{...atomics[0],frame});
+  }
+ }
+ const car=installNativeCar(world,new Scene(),a,pose,response);
+ const materials=(name:string)=>car.root.getObjectByName(name)!.children.flatMap(n=>n instanceof Mesh?[n.material].flat():[]);
+ try{
+  const left=materials('door_lf_ok'),right=materials('door_rf_ok');
+  expect(right.some(m=>m.opacity===110/255)).toBe(true);
+  expect(right.some(m=>m.opacity===1)).toBe(true);
+  car.setAlpha(.3);
+  car.setWindowOpen(3,true);
+  for(const name of ['door_rf_ok','door_rf_dam']){
+   const masked=materials(name);
+   expect(masked.some(m=>!m.visible)).toBe(true);
+   expect(masked.some(m=>m.visible&&m.opacity===.3)).toBe(true);
+  }
+  expect(materials('door_lf_ok')).toEqual(left);
+  expect(left.every(m=>m.visible)).toBe(true);
+  car.setComponentDamage({door_rf:2});
+  car.setAlpha(1);car.setWindowOpen(3,true);
+  expect(materials('door_rf_dam').some(m=>!m.visible)).toBe(true);
+  car.setWindowOpen(3,false);
+  expect(materials('door_rf_ok')).toEqual(right);
+  expect(right.every(m=>m.visible)).toBe(true);
+ }finally{car.dispose();}
 });

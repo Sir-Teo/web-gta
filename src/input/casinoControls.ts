@@ -27,6 +27,8 @@ export function touchCasinoActions(owner:Table|undefined){
  if(!owner)return;
  const local=(index:number)=>owner.locals.getInt32(index*4,true);
  switch(owner.name){
+  case 'VIDPOK':return waiting; // The machine's own sprites receive taps.
+  case 'BANDIT':return waiting; // +1195 to +2799 spins without further input.
   case 'WOF':
    return local(5)===1&&local(6)===1?spin:local(5)===6?again:waiting;
   case 'ROULETE':{

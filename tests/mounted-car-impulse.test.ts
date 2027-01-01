@@ -69,7 +69,7 @@ test('an enemy 0541 hit on an occupied Rustler scales health damage but keeps th
  expect(hit).toHaveBeenCalledOnce();
  const [{normal,collider},point]=hit.mock.calls[0];
  expect(collider.parent().handle).toBe(plane.body.handle);
- expect(plane.health).toBeCloseTo(health-140*.95*.4,4);
+ expect(plane.health).toBeCloseTo(health-140*.4,4);
  checkImpulse(plane,normal,point,20);
 });
 

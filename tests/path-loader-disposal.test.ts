@@ -8,6 +8,19 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 
 vi.mock('../src/assets/worldPedestrians',()=>({openWorldPedestrians:vi.fn()}));
 
+test('leaving the title before starting gameplay never opens the driver catalog',async()=>{
+ const open=vi.mocked(openWorldPedestrians);
+ open.mockClear();
+ let start!:()=>void;
+ const ready=new Promise<void>(resolve=>{start=resolve;});
+ const occupants=new VehicleOccupants(new Scene(),'',ready);
+ expect(open).not.toHaveBeenCalled();
+ occupants.dispose();
+ start();
+ await ready;
+ expect(open).not.toHaveBeenCalled();
+});
+
 for(const owner of ['crowd','occupants'])for(const late of [true,false])
 test(`${owner} drops its path loader when disposed ${late?'before':'after'} catalog readiness`,async()=>{
  type Catalog=Awaited<ReturnType<typeof openWorldPedestrians>>;

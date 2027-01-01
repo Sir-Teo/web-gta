@@ -111,3 +111,65 @@ test('a static vehicle rotates its offset bound through both sector edges only w
  // Rotating about browser X sends the native up offset towards negative native Y.
  expect(vehicleSectorCenter(v.body.translation(),{x:h,y:0,z:0,w:h},[2,1,3])).toEqual({x:51,y:46});
 });
+
+// Park the hitch on the sector boundary. Use the real scan and bodies,
+// replacing only the model-specific attachment frames and link physics.
+function towingYard(){
+ const trailer=car(584),hitch={x:50,y:25,z:4};
+ const place=(v:WorldCar,x:number)=>{
+  v.body.setTranslation({x,y:4,z:-25},true);
+  fleet.cars.add(v);
+  return v;
+ };
+ Object.assign(trailer,{
+  driverless:true,recordingSlot:-1,assets:{...asset(),vehicle:{type:'trailer'}},trailerLegs:{extension:1},
+  towHitchPos:()=>hitch,setTowLink:(cab:WorldCar,move:boolean)=>{expect(move).toBe(false);linked=cab;return true;}
+ });
+ let linked:WorldCar|undefined;
+ const rig=(x:number)=>place(Object.assign(car(514),{towBarPos:()=>hitch}),x);
+ const scan=()=>{
+  linked=undefined;
+  trailer.scanForTowLink(fleet.vehicleSectors);
+  return linked;
+ };
+ return {trailer,place,rig,scan};
+}
+
+test('a free trailer searches by sector before fleet insertion order',()=>{
+ const {trailer,place,rig,scan}=towingYard();
+ const east=rig(52),west=rig(48);
+ place(trailer,51);
+ fleet.vehicleSectors.step();
+ expect(scan()).toBe(west);
+ west.body.setTranslation({x:40,y:4,z:-25},true);
+ fleet.vehicleSectors.step();
+ expect(scan()).toBe(east); // strict 10-unit radius
+});
+
+test('the trailer and nearby bikes consume entries in the 16 vehicle tow search',()=>{
+ const {trailer,place,rig,scan}=towingYard();
+ const cab=rig(48);
+ place(trailer,51);
+ for(let i=0;i<14;i++)place(Object.assign(car(400),{towBarPos:()=>undefined}),46);
+ const bike:WorldBike=Object.assign(Object.create(WorldBike.prototype),{modelId:522,car:{body:body(47)},assets:asset()});
+ fleet.bikes.add(bike);
+ // Move the trailer to the western sector and put the tractor last.
+ trailer.body.setTranslation({x:49,y:4,z:-25},true);
+ fleet.vehicleSectors.teleport(trailer);
+ expect(scan()).toBeUndefined();
+ fleet.bikes.delete(bike);
+ expect(scan()).toBe(cab);
+ fleet.bikes.add(bike);
+ fleet.vehicleSectors.step();
+ expect(scan()).toBe(cab);
+});
+
+test('only an abandoned trailer scans for a new tow vehicle',()=>{
+ const {trailer,place,rig,scan}=towingYard();
+ const cab=rig(48);
+ place(trailer,51);
+ trailer.driverless=false;
+ expect(scan()).toBeUndefined();
+ trailer.driverless=true;
+ expect(scan()).toBe(cab);
+});

@@ -173,3 +173,35 @@ test('ZERO2 hands its RC Baron to player input while CJ stays in the mission van
  const end=await probe();expect(end.ride).toBe(start.ride);expect(Math.hypot(end.cj.x-start.cj.x,end.cj.y-start.cj.y,end.cj.z-start.cj.z)).toBeLessThan(.1);
  expect(end.gaveUp).toEqual([]);expect(end.skipped).toEqual([]);expect(errors).toEqual([]);
 });
+
+test('an inverted remote Bandit keeps its health while CJ controls it',async({page})=>{
+ test.setTimeout(120000);
+ await boot(page);
+ const id=await page.evaluate(()=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setEnableRcDetonate(false);w.setEnableRcDetonateOnContact(false);
+  w.giveRemoteControlledModelToPlayer(0,2505,-1680,13.5,180,441);
+  return w.getRemoteControlledCar(0);
+ });
+ await page.waitForFunction(h=>{
+  const v=(window as any).__game.missionForProfiling().vehicles.entity(h);
+  return v?.remoteControlled&&!v.waitingForCollision&&v.wheelsOnGround>=2;
+ },id);
+ const start=await page.evaluate(h=>{
+  const g=(window as any).__game,v=g.missionForProfiling().vehicles.entity(h),body=v.car.body;
+  // Keep the roof down through contact with the road.
+  const p=body.translation();
+  body.setTranslation({x:p.x,y:p.y+1.5,z:p.z},true);
+  body.setRotation({x:0,y:0,z:1,w:0},true);
+  body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
+  body.lockRotations(true,true);
+  return {time:g.gameTimeMs(),health:v.health};
+ },id);
+ await page.waitForFunction(ms=>(window as any).__game.gameTimeMs()>ms+1500,start.time);
+ const after=await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(h),q=v.car.body.rotation();
+  return {remote:v.remoteControlled,driver:v.occupied,enabled:v.car.body.isEnabled(),inverted:1-2*(q.x*q.x+q.z*q.z)<0,
+   health:v.health,canBeDamaged:v.canBeDamaged,protected:v.noUpsideDownDamage,faults:g.state().subsystemFaults};
+ },id);
+ expect(after).toEqual({remote:true,driver:false,enabled:true,inverted:true,health:start.health,canBeDamaged:true,protected:false,faults:[]});
+});

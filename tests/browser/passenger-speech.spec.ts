@@ -131,3 +131,47 @@ test('the live HJ thread detects takeoff and asks the passenger once during a lo
  expect(banks).toEqual(['bank-675.bin']);
  expect(state).toMatchObject({installed:true,overrides:0});
 });
+
+test('a close police ram requests the passenger pursuit context only over the planar speed limit',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);await stageGroveStreet(page);
+ const ids=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.pedPosition(1);
+  const car=m.vehicles.create(492,{...p,x:p.x-4,z:-100},0);
+  const patrol=m.vehicles.create(596,{...p,x:p.x-4,y:p.y-8,z:-100},0);
+  return {car,patrol,ped:m.peds.createInCar(8,'FAM3',car,0)};
+ });
+ await page.waitForFunction(({car,patrol,ped})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return [car,patrol].every(h=>m.vehicles.entity(h)?.car.body.isEnabled()&&m.vehicles.positionOf(h).z>-50)
+   &&m.peds.entity(ped)?.rider;
+ },ids);
+ await page.evaluate(car=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,car),ids.car);
+ await page.waitForFunction(car=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===car,ids.car);
+ const result=await page.evaluate(({car,patrol,ped})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,controller=g.scriptCars();
+  const calls:unknown[]=[],original=m.world.sayPedContext,body=m.vehicles.entity(car).car.body;
+  const cop=m.vehicles.entity(patrol);
+  cop.randomSeed=128;cop.lawEnforcer=true;
+  controller.carMission(cop,{mission:3,cruise:20,style:2});
+  // Observe the selected speaker even when optional voice recordings are absent.
+  m.world.sayPedContext=(cue:number,_position:unknown,key:unknown,force:boolean,front:boolean)=>{
+   calls.push([cue,key===m.peds.entity(ped),force,front]);return -1;
+  };
+  const tick=(z:number)=>{
+   body.setLinvel({x:0,y:35,z},true);controller.step(1/60);
+   return calls.length;
+  };
+  try{
+   const edge=tick(-20);
+   w.disablePedSpeech(ped,true);
+   const muted=tick(-20.01);
+   w.enablePedSpeech(ped);
+   const above=tick(-20.01);
+   return {edge,muted,above,calls,mission:controller.mission(cop),shared:g.police()?.onPursuitPassenger===controller.onPursuitPassenger};
+  }finally{m.world.sayPedContext=original;}
+ },ids);
+ expect(result).toEqual({edge:0,muted:0,above:1,calls:[[38,true,false,true]],mission:'ramPlayerClose',shared:true});
+});

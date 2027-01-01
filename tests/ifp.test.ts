@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
 import { readIfp } from '../src/assets/ifp';
-import { loadWorldAnimationBlock, loadWorldPedAnimations } from '../src/assets/worldPedAnimations';
+import { loadedArchiveAnimationBlock, loadWorldAnimationBlock, loadWorldPedAnimations } from '../src/assets/worldPedAnimations';
 import { animationTime, sampleTrack } from '../src/animation/sample';
 const fixture = (version = 'anp3') => new Uint8Array(readFileSync(`tests/fixtures/animation-${version}.ifp`));
 const mutate = (edit: (view: DataView, bytes: Uint8Array) => void) => { const bytes = fixture(); edit(new DataView(bytes.buffer), bytes); return bytes; };
@@ -97,9 +97,25 @@ test('model and clip readers share one decoded animation block by its case-insen
   const source={file,entry,manifest:{resources:[]},resource:vi.fn()};
   const loaded=loadWorldAnimationBlock(source,'COLT45');
   expect(loadWorldAnimationBlock(source,'colt45')).toBe(loaded);
+  expect(loadedArchiveAnimationBlock(source,'COLT45')).toBeUndefined();
   const decoded=await loaded;
   expect(decoded?.animations[0].name).toBe('diagnostic_turn');
+  expect(loadedArchiveAnimationBlock(source,'Colt45')).toBe(decoded);
+  expect(loadedArchiveAnimationBlock({...source},'colt45')).toBeUndefined();
+  expect(loadedArchiveAnimationBlock(source,'missing')).toBeUndefined();
   expect(await loadWorldAnimationBlock(source,'Colt45')).toBe(decoded);
   expect(entry).toHaveBeenCalledExactlyOnceWith('colt45.ifp');
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+test('a failed archive block never appears ready and a successful retry is visible immediately',async()=>{
+ const bytes=fixture(),file=Object.assign(new File([bytes],'animation.img'),{
+  readRange:vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(bytes)});
+ const source={file,entry:()=>({name:'shop.ifp',offset:0,length:bytes.length,archivedSectors:0}),manifest:{resources:[]},resource:vi.fn()};
+ await expect(loadWorldAnimationBlock(source,'SHOP')).rejects.toThrow('offline');
+ expect(loadedArchiveAnimationBlock(source,'shop')).toBeUndefined();
+ const decoded=await loadWorldAnimationBlock(source,'shop');
+ expect(decoded?.animations[0].name).toBe('diagnostic_turn');
+ expect(loadedArchiveAnimationBlock(source,'SHOP')).toBe(decoded);
+ expect(file.readRange).toHaveBeenCalledTimes(2);
 });

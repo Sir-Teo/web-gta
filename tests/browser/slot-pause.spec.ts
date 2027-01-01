@@ -1,6 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
-import {STAT_CITY_UNLOCKED} from '../../src/engine/ScmGameState';
-import {endStoryMission} from './freeRoam';
+import {stageCasinoMachine} from './casinoMachine';
 import {watchPauseWrites,checkPauseWrites} from './slot-pause';
 
 const state=(page:Page)=>page.evaluate(()=>{
@@ -38,31 +37,8 @@ async function spin(page:Page){
 test('Resume at a slot machine keeps the deducted stake and allows a fresh spin',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/?campaign');
- for(const name of ['Start Game','New Game','Start new game'])
-  await page.getByRole('button',{name,exact:true}).click({timeout:60000});
- await endStoryMission(page);
- const area=await page.evaluate(city=>{
-  const g=(window as any).__game,r=g.missionForProfiling().runtime;
-  const door=g.entryExits().pool.find((o:any)=>o.name==='TRICAS'&&o.area===0);
-  r.game.stats.set(city,3);g.sim.money=5000;
-  r.world.switchEntryExit(door.name,true);
-  r.world.setPedCoordinates(1,(door.rect[0]+door.rect[2])/2,(door.rect[1]+door.rect[3])/2,door.entranceZ-1);
-  return door.link.area;
- },STAT_CITY_UNLOCKED);
+ const area=await stageCasinoMachine(page,'KB_BANDIT_U');
  const idle={area,stack:['TRICAS'],ready:true,mini:false,control:true,faults:[]};
- await expect.poll(()=>state(page),{timeout:30000}).toMatchObject({...idle,money:5000});
- // BANDIT +590 tests the player's position relative to this real machine.
- await page.waitForFunction(()=>{
-  const g=(window as any).__game,r=g.missionForProfiling().runtime,p=r.world.pedPosition(1);
-  const d=(o:any)=>Math.hypot(p.x-o.position.x,p.y-o.position.y,p.z-o.position.z);
-  const machine=r.game.objects.all.filter((o:any)=>o.model==='KB_BANDIT_U').sort((a:any,b:any)=>d(a)-d(b))[0];
-  if(!machine)return false;
-  const {position:a,forward:b}=r.game.objects.matrix(machine.handle);
-  const x=a.x-b.x,z=-a.y+b.y;
-  g.placePlayer(x,g.groundAt(x,z,a.z+1.5)??p.z-1,z);
-  return true;
- },undefined,{timeout:15000});
  const prompt={...idle,help:expect.stringMatching(/^SLOT_02#\d+$/),machine:'BANDIT',phase:2};
  await expect.poll(()=>state(page),{timeout:15000}).toMatchObject({...prompt,money:5000});
  const saved=await spin(page);
@@ -74,4 +50,44 @@ test('Resume at a slot machine keeps the deducted stake and allows a fresh spin'
  expect(Math.hypot(resumed!.position.x-saved.x,resumed!.position.y-saved.y)).toBeLessThan(.5);
  await spin(page);
  expect(errors).toEqual([]);
+});
+
+test.describe('slot machine on a phone',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:568,height:320}});
+ test('touch takes one stake and settles from the three stopped reels',async({page},info)=>{
+  test.setTimeout(120000);
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  const area=await stageCasinoMachine(page,'KB_BANDIT_U',{touch:true});
+  const ready={area,ready:true,control:true,mini:false,phase:2,machine:'BANDIT',faults:[]};
+  await expect.poll(()=>state(page),{timeout:15000}).toMatchObject({...ready,money:5000});
+  const stake=(await state(page))!.stake;
+  expect([1,5,10,20,50]).toContain(stake);
+  await watchPauseWrites(page);
+  const controls=page.locator('.touch-controls');
+  await controls.locator('.enter').tap();
+  await expect.poll(()=>state(page),{timeout:10000}).toMatchObject({phase:5,control:false,mini:true,money:5000-stake});
+  await checkPauseWrites(page,'BANDIT',1195,5000-stake);
+  await expect(controls.getByRole('button')).toHaveCount(1);
+  await expect(controls.getByRole('button',{name:'Pause'})).toBeVisible();
+  const machine=await page.evaluateHandle(()=>(window as any).__game.missionForProfiling().runtime.game.miniGameOwner);
+  await expect.poll(()=>machine.evaluate(t=>t.locals.getInt32(24,true)),{timeout:15000,intervals:[100]}).toBe(2);
+  await page.screenshot({path:info.outputPath('spin.png')});
+  await expect.poll(()=>state(page),{timeout:12000}).toMatchObject(ready);
+  // Keep the random spin. +2549 converts each resting angle into one of
+  // 18 stops. The same three strips supply the displayed symbols at +2873.
+  const result=await machine.evaluate(t=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const stops=[7,8,9].map(i=>t.locals.getFloat32(i*4,true)/20);
+   return {stops,reels:stops.map((stop,i)=>r.globals.getInt32(13652+(18*i+stop)*4,true)),
+    stats:[35,37,38,39].map(i=>r.game.stats.get(i))};
+  });
+  await machine.dispose();
+  for(const stop of result.stops)expect(Number.isInteger(stop)&&stop>=0&&stop<18).toBe(true);
+  const [a,b,c]=result.reels,payout=a===b&&b===c?a*stake:0;
+  expect(result.stats).toEqual([stake,payout,payout,payout?0:stake]);
+  expect(await state(page)).toMatchObject({money:5000-stake+payout,stake});
+  await expect(controls.getByRole('button',{name:'Sprint'})).toBeVisible();
+  await expect(controls.locator('.enter')).toBeVisible();
+  expect(errors).toEqual([]);
+ });
 });

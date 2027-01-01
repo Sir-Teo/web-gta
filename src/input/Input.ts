@@ -29,7 +29,7 @@ export class Input {
   private readonly sources = Object.values(this.buttons);
   private pressed = new Set<string>();
   // The camera and controls can sample several times between mission frames.
-  private scriptPresses = new Set<string>();
+  private scriptPresses = new Map<string, ButtonSource>();
   private missionMouse = {x:0,y:0};
   lookX = 0;
   /** The phone's turn to the left and up while gyro aiming (radians, gyroAim), for the camera to take whole. */
@@ -38,6 +38,7 @@ export class Input {
   pinch = 1;
   lookY = 0;
   private scriptMouseX=0;private scriptMouseY=0;
+  private mouseX=NaN;private mouseY=NaN;
   private drag = false;
   /** Left-button press point and time, to tell a click from a camera drag. */
   private press?: { at: number; moved: number; fired: boolean; scene?: string };
@@ -103,6 +104,7 @@ export class Input {
     window.addEventListener('pointercancel', e => {
       // Touch controls release the canceled finger in their own handlers.
       if (e.pointerType === 'touch') return;
+      this.mouseX=this.mouseY=NaN;
       this.drag = false;
       this.press = undefined;
       for (const code of MOUSE_BUTTONS) {
@@ -110,14 +112,22 @@ export class Input {
       }
     }, options);
     window.addEventListener('mousemove', e => {
-      if (this.press) this.press.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+      const locked=document.pointerLockElement===canvas,looking=locked||this.drag||this.down('MouseAim');
+      if(!looking&&!(e.target&&'nodeType'in e.target&&canvas.contains(e.target as Node))){
+        this.mouseX=this.mouseY=NaN;
+        return;
+      }
+      // WebKit can deliver a whole unlocked drag with zero movementX/Y.
+      // Never add client displacement to a relative or pointer-lock event.
+      let dx=e.movementX||0,dy=e.movementY||0;
+      if(!locked&&!dx&&!dy&&Number.isFinite(this.mouseX)&&Number.isFinite(e.clientX)){
+        dx=e.clientX-this.mouseX;dy=e.clientY-this.mouseY;
+      }
+      this.mouseX=locked?NaN:e.clientX;this.mouseY=e.clientY;
+      if (this.press) this.press.moved += Math.abs(dx) + Math.abs(dy);
       // Scripts read CPad's mouse delta even when player/camera control is disabled (POOL2's cue stroke).
-      if(document.pointerLockElement===canvas||this.drag||this.down('MouseAim')||e.target&&'nodeType'in e.target&&canvas.contains(e.target as Node)){
-        this.scriptMouseX+=e.movementX;this.scriptMouseY+=e.movementY;
-      }
-      if (document.pointerLockElement === canvas || this.drag || this.down('MouseAim')) {
-        this.lookX += e.movementX; this.lookY += e.movementY;
-      }
+      this.scriptMouseX+=dx;this.scriptMouseY+=dy;
+      if(looking){this.lookX+=dx;this.lookY+=dy;}
     }, options);
     canvas.addEventListener('contextmenu', e => e.preventDefault(), options);
   }
@@ -125,6 +135,7 @@ export class Input {
   bindMouseSurface(surface:HTMLElement,signal:AbortSignal,active:()=>boolean) {
     surface.addEventListener('mousedown', e => {
       if(!active())return;
+      this.mouseX=e.clientX;this.mouseY=e.clientY;
       if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false,scene:this.mouseSkipTarget?.()};}
       if(e.button===2)this.holdPhysical('MouseAim');
       if(e.button===1){e.preventDefault();this.beginHold('MouseMiddle','physical',false);}
@@ -204,7 +215,7 @@ export class Input {
     if (held.get(code)?.pendingRelease === false) return;
     // Joining an existing hold (or restoring one after a menu) is not a tap.
     const pressed = recordPress && !this.liveHold(code);
-    if (pressed) { this.queuePress(code); this.scriptPresses.add(code); }
+    if (pressed) { this.queuePress(code); this.scriptPresses.set(code, source); }
     const state: ButtonHold = { pressFrame: pressed ? this.frames : undefined, pendingRelease: false };
     held.set(code, state);
     const right = code === 'KeyD' || code === 'ArrowRight';
@@ -380,15 +391,17 @@ export class Input {
     this.missionMouse.y+=movement.y;
   }
   get scriptMouseMovement():Readonly<{x:number;y:number}> { return this.missionMouse; }
+  /** The source of the new press survives the camera consuming a lifted finger. */
+  scriptTouchPressed(code:string) { return this.scriptPresses.get(code) === 'touch'; }
   scriptDown(code:string) {
     // releaseAfterFrame extends a tap for the camera and gameplay controls.
     // Only a real hold should repeat on the next mission tick in this redraw.
     return this.scriptPresses.has(code) || this.liveHold(code);
   }
   finishScriptFrame(unread?:string) {
-    const keep = unread && this.scriptPresses.has(unread);
+    const keep = unread && this.scriptPresses.get(unread);
     this.scriptPresses.clear();
-    if (unread && keep) this.scriptPresses.add(unread);
+    if (unread && keep) this.scriptPresses.set(unread, keep);
     this.pressed.delete('SceneSkip');
     this.scriptMouseX=this.scriptMouseY=this.missionMouse.x=this.missionMouse.y=0;
   }
@@ -401,6 +414,6 @@ export class Input {
     for (const turn of this.turns) if (turn.end !== Infinity) this.turns.delete(turn);
     this.finishScriptFrame();
   }
-  clear() { this.dropPresses(); this.turns.clear(); this.stepSteer = 0; for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; this.loaderAxis = undefined; }
+  clear() { this.dropPresses(); this.mouseX=this.mouseY=NaN; this.turns.clear(); this.stepSteer = 0; for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; this.loaderAxis = undefined; }
   dispose() { this.abort.abort(); }
 }

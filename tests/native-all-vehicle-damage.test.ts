@@ -23,3 +23,10 @@ test('vehicle fire cleanup preserves wrecked and higher health, clears represent
  const vehicles=[{index:0,health:0,wrecked:true,burnTimer:4},{index:1,health:500,wrecked:false,burnTimer:4},{index:2,health:100,wrecked:false,burnTimer:4}].map(v=>({...v,disposed:false,car:{body:{translation:()=>({x:0,y:0,z:0})}}})),fleet=fleetWith(vehicles),stop=vi.fn();fleet.extinguishVehicleFiresInArea({x:0,y:0,z:0},4000,stop);
  expect(vehicles.map(v=>v.health)).toEqual([0,500,300]);expect(vehicles.map(v=>v.burnTimer)).toEqual([0,4,0]);expect(stop).toHaveBeenCalledTimes(3);
 });
+
+test('extinguishing a quad or aircraft also clears engine fire even after a script health write',()=>{
+ const vehicles=[{index:0,engineStatus:200},{index:1,quad:true,engineStatus:225},{index:2,engineStatus:250}]
+  .map(v=>({...v,health:900,burnTimer:1,car:{body:{translation:()=>({x:0,y:0,z:0})}}}));
+ fleetWith(vehicles).extinguishVehicleFiresInArea({x:0,y:0,z:0},5,vi.fn());
+ expect(vehicles.map(v=>[v.engineStatus,v.burnTimer,v.health])).toEqual([[200,0,900],[215,0,900],[215,0,900]]);
+});

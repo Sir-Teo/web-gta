@@ -1,6 +1,6 @@
 import type {PassengerTorso} from '../simulation/passengerDriveBy';
 import {BikeHandPlacement,type RiderHands} from './bikeHandlebars';
-import {isBikeFallClip} from '../animation/pedReactionMotion';
+import {evasiveBlend,isBikeFallClip,isEvasiveClip} from '../animation/pedReactionMotion';
 import {THROW_BLEND,THROW_CLIP,THROW_START_BLEND,THROW_START_CLIP,THROW_UP_CLIP} from '../weapons/nativeThrowProjectile';
 import {nativeTexture} from '../assets/nativeTexture';
 import {PLAYER_BODY_PARTS} from '../assets/assemblePlayerBody';
@@ -93,7 +93,7 @@ export class NativeCharacter {
   private owner: ReturnType<typeof modelObject>;
   private bikeHands?:BikeHandPlacement;
   private shoulders?: ReturnType<typeof bindPlayerShoulders>;
-  private clips: Partial<Record<Action, { binding: ReturnType<typeof bindAnimation>; motion?: { between(fromSeconds: number, toSeconds: number, parentToWorld: Matrix4, loop?: boolean): { x: number; y?: number; z: number } }; parent: Matrix4; duration: number }>> = {};
+  private clips: Partial<Record<Action, { name:string; binding: ReturnType<typeof bindAnimation>; motion?: { between(fromSeconds: number, toSeconds: number, parentToWorld: Matrix4, loop?: boolean): { x: number; y?: number; z: number } }; parent: Matrix4; duration: number }>> = {};
   private reactions = new Map<string, ReturnType<typeof bindAnimation>>();
   private weaponPose?:string;
   /** The aim pose shown: the weapon's fire clip held at weapon.dat's loop start (CTaskSimpleUseGun::StartAnim with
@@ -103,6 +103,7 @@ export class NativeCharacter {
    * without bMoveAim lowers it on the move. PointGunInDirection and the arm scale by it. */
   private aimBlend=0;
   private aimTransition?:PoseTransition;
+  private fixedGunStandSeconds=0;
   /** g_ikChainMan.PointArm for weapons aimed with the arm (CTaskSimpleUseGun::AimGun): the chain per arm, the time of
    * its blend target, and the IK clock. The solver steps once per 30 Hz frame of the PC game. */
   private pointArm?:{chains:NativeIkChain[];targetTimeMs:number;target:number;point:Vector3};
@@ -517,7 +518,7 @@ export class NativeCharacter {
       const clip=upperBody?{...own,tracks:own.tracks.filter(t=>upperBodyBone(t.boneId))}:own;
       const track=clip.tracks.findIndex(t=>t.boneId===0&&t.translations);
       const nativeName=source.name.toLowerCase();
-      const axes=isBikeFallClip(nativeName)||FORWARD_HIT_CLIPS.has(nativeName)||FORWARD_SWING_CLIPS.has(nativeName)?['y'] as const:['x','y'] as const;
+      const axes=isBikeFallClip(nativeName)||isEvasiveClip(nativeName)||FORWARD_HIT_CLIPS.has(nativeName)||FORWARD_SWING_CLIPS.has(nativeName)?['y'] as const:['x','y'] as const;
       this.reactions.set(name,bindAnimation(this.source.model,this.owner.root,clip,track>=0?{track,axes}:undefined));
     }
   }
@@ -756,6 +757,26 @@ export class NativeCharacter {
   private moveAnims?: NativeMoveAnims;
   private walkRate=1;
   private nextWalkRate=1;
+  // NPCs play one move association. A script changes that association's
+  // clock until it is replaced, independent of WalkAlongsidePed's pacing.
+  private scriptedGait?:{speed:number;playing:boolean};
+  get gaitClip(){
+    if(!this.moveAnims&&(this.action==='idle'||this.action==='walk'||this.action==='run'||this.action==='sprint'))return this.clips[this.action];
+  }
+  get gaitProgress(){
+    const clip=this.gaitClip;
+    if(clip)return (this.seconds%clip.duration)/clip.duration;
+  }
+  get scriptGaitRate(){return this.scriptedGait&&(this.scriptedGait.playing?this.scriptedGait.speed:0);}
+  private get gaitRate(){return (this.scriptGaitRate??1)*(this.action==='walk'?this.walkRate:1);}
+  setGaitAnim(name:string,change:{speed?:number;progress?:number;playing?:boolean}){
+    const clip=this.gaitClip;
+    if(!clip||clip.name!==name.toLowerCase())return;
+    const gait=this.scriptedGait??={speed:1,playing:true};
+    if(change.speed!==undefined)gait.speed=change.speed;
+    if(change.playing!==undefined)gait.playing=change.playing;
+    if(change.progress!==undefined)this.previous=this.seconds=change.progress*clip.duration;
+  }
   /** WalkAlongsidePed asks for animation ID 0 on both clumps. A request
    * lasts one step so an interrupted task cannot retime a later walk. */
   get hasWalkAssociation(){return this.action==='walk'||!!this.moveAnims?.assocs.has('walk');}
@@ -858,10 +879,14 @@ export class NativeCharacter {
   /** CPed::SetMoveAnim for a ped given another anim group (SET_ANIM_GROUP_FOR_CHAR): that walkcycle's walk, run, sprint
    * and idle in place of the ones it was built with, each running move starting the new clip from its first frame. */
   setLocomotion(group: Record<'walk' | 'run' | 'sprint' | 'idle', CharacterClip>) {
-    if (!this.moveDurations) return;
-    for (const [action, assignment] of Object.entries(group)) {
-      this.addClip(action as Action, assignment);
-      this.moveDurations[action as MoveClip].duration = this.clips[action as Action]!.duration;
+    if(this.gaitClip){
+      this.gaitClip.binding.restore();
+      this.previous=this.seconds=0;
+      this.scriptedGait=undefined;
+    }
+    for (const action of ['idle','walk','run','sprint'] as const) {
+      this.addClip(action,group[action]);
+      if(this.moveDurations)this.moveDurations[action].duration=this.clips[action]!.duration;
     }
     for (const a of this.moveAnims?.assocs.values() ?? []) if (a.clip in group) a.time = 0;
     this.movePrevious.clear();
@@ -893,7 +918,7 @@ export class NativeCharacter {
       parent.copy(target.parent.matrixWorld);
       if (motion) for (const time of track.times) motion.between(0, time, parent);
     }
-    this.clips[action] = { binding, motion, parent, duration: clip.duration };
+    this.clips[action] = { name:clip.name.toLowerCase(), binding, motion, parent, duration: clip.duration };
   }
   /** Packaged pedestrian tracks need matching coordinates and unique bones. */
   supportsNativeClips(clips:readonly NativeAnimation[]) {
@@ -929,7 +954,7 @@ export class NativeCharacter {
   supported(sim: Pick<Simulation, 'player'>) { return sim.player.health > 0 && (sim.player.grounded ? !sim.player.crouched || !!this.clips.crouchIdle && !!this.clips.crouchWalk : !!this.clips.airborne); }
   /** A ride ends (CTaskSimpleCarSetPedOut leaves the ped standing): the move blend ratio does not carry over from the
    * run up to the car, which would walk him on after the door closes. */
-  resetLocomotion(){this.moveBlend=0;this.lastGroundAction='idle';this.moveAnims?.reset();}
+  resetLocomotion(){this.scriptedGait=undefined;this.moveBlend=0;this.lastGroundAction='idle';this.moveAnims?.reset();}
   /** A script mount skips locomotion. Its weapon pose and arm IK still advance. */
   stepWeaponAim(dt:number,heading:number,fixed=false){
     // BlendAnimation(aim, 8) on AIM, blend delta -8 on release, -4 when a weapon without bMoveAim lowers on the move.
@@ -937,6 +962,7 @@ export class NativeCharacter {
     this.ikClockMs+=dt*1000;this.ikFrameMs+=dt*1000;this.stepHeading=heading;
     this.stepAimLook(dt*1000);
     this.aimBlend=this.weaponPose&&!lowered?Math.min(1,this.aimBlend+8*dt):Math.max(0,this.aimBlend-(this.weaponPose&&lowered?4:8)*dt);
+    this.fixedGunStandSeconds=fixed&&!this.armAim&&this.aimBlend>0?this.fixedGunStandSeconds+dt:0;
   }
   step(dt: number, controls: Controls, sim: CharacterPoseState&Partial<Pick<Simulation,'previewPlayerSprint'|'playerBodyMovementModifier'>>): Controls {
     if(this.nextWalkRate!==1||this.walkRate!==1){
@@ -953,7 +979,7 @@ export class NativeCharacter {
     this.landingFootContacts = undefined;
     // CTaskComplexInAirAndLand makes no land task after a climb or into water: the swim (and the climb, resetAirborne)
     // ends the air time.
-    if (sim.player.swimming && this.clips.swimTread) { this.wasAirborne = false; this.swamLast = true; return this.stepSwim(dt, controls, sim); }
+    if (sim.player.swimming && this.clips.swimTread) { this.scriptedGait=undefined; this.wasAirborne = false; this.swamLast = true; return this.stepSwim(dt, controls, sim); }
     // Out of the water the on-foot task starts afresh from idle: no run stop from the sprint that ran into the water.
     if (this.swamLast) { this.swamLast = false; this.moveAnims?.reset(); }
     const moving = Math.hypot(controls.x, controls.y) > 0;
@@ -1013,6 +1039,7 @@ export class NativeCharacter {
       if (this.action.startsWith('swim')) this.active.binding.restore();
       const preservePhase = !idleAction(action) && !idleAction(this.action) && !oneShot(action) && !oneShot(this.action) && !rollAction(action) && !rollAction(this.action);
       this.duckRollDone = false;
+      this.scriptedGait=undefined;
       this.action = action;
       this.seconds = preservePhase ? phase * this.active.duration : !idleAction(action) && !oneShot(action) && !rollAction(action) && this.firstCyclePhase !== undefined ? this.firstCyclePhase * this.active.duration : 0;
       if (!idleAction(action) && !oneShot(action)) this.firstCyclePhase = undefined;
@@ -1042,7 +1069,7 @@ export class NativeCharacter {
     if (action === 'gunMove') return this.stepGunMove(dt, controls);
     if (action === 'fightMove') return this.stepGunMove(dt, controls, true);
     if (idleAction(action)) {
-      if (this.clips[action]) this.seconds += dt;
+      if (this.clips[action]) this.seconds += dt*this.gaitRate;
       else this.seconds = this.previous = 0;
       return { ...controls, sprint: false, animationMotionSpace: this.motionSpace, animationMotion: this.motionTransition.advance({x:0,z:0},dt) };
     }
@@ -1057,7 +1084,7 @@ export class NativeCharacter {
       this.duckRollDone = (this.npcRoll(action) ? Math.fround(next) : next) >= this.active.duration;
       this.seconds = this.duckRollDone ? this.active.duration : next;
     }
-    else this.seconds += dt * (duckWalk ? controls.duck!.speed : action==='walk'?this.walkRate:1);
+    else this.seconds += dt * (duckWalk ? controls.duck!.speed : this.gaitRate);
     const motion = rollAction(action) ? this.active.motion!.between(this.previous, this.seconds, this.basis, false) : this.active.motion!.between(this.previous, this.seconds, this.basis);
     return { ...controls, sprint: action === 'sprint' || action === 'run' && !this.clips.sprint, animationMotionSpace: this.motionSpace, animationMotion: this.motionTransition.advance(motion,dt) };
   }
@@ -1347,8 +1374,13 @@ export class NativeCharacter {
     }
     const aimPose=weaponPoseAllowed&&this.aimPose&&this.aimBlend>0&&!reaction&&this.action!=='fightMove'?this.reactions.get(this.aimPose.name):undefined;
     if(aimPose){
-      if(this.aimBlend>=1)aimPose.sample(this.aimPose!.time,false,false);
-      else{this.aimTransition??=new PoseTransition(this.transitionTargets());this.aimTransition.capture();aimPose.sample(this.aimPose!.time,false,false);this.aimTransition.apply(this.aimBlend);}
+      const blend=this.aimBlend<1?(this.aimTransition??=new PoseTransition(this.transitionTargets())):undefined;
+      blend?.capture();
+      // The range skips GunMove. Two-handed fire clips only animate the
+      // upper body and rely on Gun_stand for the rotation of the pelvis.
+      if(this.fixedGunStandSeconds>0)this.clips.gunStand?.binding.sample(this.fixedGunStandSeconds,true,false);
+      aimPose.sample(this.aimPose!.time,false,false);
+      blend?.apply(this.aimBlend);
     }
     if(this.carryPose&&!reaction)this.reactions.get(this.carryPose)?.sample(seconds,true,false);
     if(reaction){
@@ -1368,7 +1400,9 @@ export class NativeCharacter {
       // 1/16 s and snaps to the release clip on the next animation step.
       const throwRate=reaction.name===THROW_START_CLIP?THROW_START_BLEND:
         reaction.name===THROW_CLIP||reaction.name===THROW_UP_CLIP?THROW_BLEND:undefined;
-      const blend=association?.finishBlend??association?.shuffleBlend??association?.heldBlend??association?.forwardBlend??(throwRate&&Math.min(1,reaction.time*throwRate));
+      const entryBlend=throwRate?Math.min(1,reaction.time*throwRate):
+        isEvasiveClip(reaction.name)&&!reaction.extract?evasiveBlend(reaction.time):undefined;
+      const blend=association?.finishBlend??association?.shuffleBlend??association?.heldBlend??association?.forwardBlend??entryBlend;
       const base=blend!==undefined&&blend<1?(this.reactionBlendPose??=new PoseTransition(this.transitionTargets())):undefined;
       base?.capture();
       this.reactions.get(reaction.name)?.sample(reaction.time,reaction.loop,false,
@@ -1539,7 +1573,7 @@ export class NativeCharacter {
   }
   /** The current locomotion action, as snapshot().action gives it, without building the snapshot. */
   get currentAction(){return this.action === 'move' ? this.moveAction() : this.action;}
-  snapshot() { return { motionGroup:this.playerMotionGroup,vehicleClip:this.vehicleClip??null,reload:this.weaponReload??null,reaction:this.reaction?.name??null, gun:this.gunAnims?{cmd:{...this.gunAnims.cmd},lowered:this.gunAimLowered,poses:this.gunAnims.poses().map(a=>({clip:a.clip,blend:+a.blend.toFixed(3),playing:a.playing,speed:+a.speed.toFixed(3)}))}:null, playbackSpeed:landingAction(this.action)?this.landingSpeed:launchAction(this.action)?this.launchSpeed:this.action==='walk'?this.walkRate:1, moveBlend:this.moveBlend, playerBody:!!this.shoulders, bodySwaps:this.bodySwaps, transition: this.transitionTime / this.transitionDuration, action: this.action === 'move' ? this.moveAction() : this.action, moves: this.moveAnims ? [...this.moveAnims.assocs.values()].map(a => ({ clip: a.clip, blend: a.blend, time: a.time, speed:a.speed })) : null, seconds: this.seconds, visible: this.root.visible }; }
+  snapshot() { return { motionGroup:this.playerMotionGroup,vehicleClip:this.vehicleClip??null,reload:this.weaponReload??null,reaction:this.reaction?.name??null, gun:this.gunAnims?{cmd:{...this.gunAnims.cmd},lowered:this.gunAimLowered,poses:this.gunAnims.poses().map(a=>({clip:a.clip,blend:+a.blend.toFixed(3),playing:a.playing,speed:+a.speed.toFixed(3)}))}:null, playbackSpeed:landingAction(this.action)?this.landingSpeed:launchAction(this.action)?this.launchSpeed:this.gaitRate, moveBlend:this.moveBlend, playerBody:!!this.shoulders, bodySwaps:this.bodySwaps, transition: this.transitionTime / this.transitionDuration, action: this.action === 'move' ? this.moveAction() : this.action, moves: this.moveAnims ? [...this.moveAnims.assocs.values()].map(a => ({ clip: a.clip, blend: a.blend, time: a.time, speed:a.speed })) : null, seconds: this.seconds, visible: this.root.visible }; }
   /** The gait the movement associations show, by name. */
   private moveAction(): Action { const a = this.moveAnims!; if (this.stoppingRun) return 'runStop'; if (a.assocs.has('walkStart')) return 'walkStart'; const w = (c: MoveClip) => a.assocs.get(c)?.blend ?? 0; return w('sprint') > .5 ? 'sprint' : w('run') > w('walk') && w('run') > w('idle') ? 'run' : w('walk') > w('idle') ? 'walk' : 'idle'; }
   dispose() { setVehicleRenderOwner(this.root);this.setThermal(false);this.removeAccessories();this.jacket?.map.dispose();this.heatMaterial.dispose();this.root.removeFromParent(); this.owner.dispose(); }

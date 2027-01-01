@@ -138,6 +138,18 @@ export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoor
  const radius=.3+.025,p=local(box,door),a=local(box,from);
  const endGap=Math.abs(p.u)-box.halfLength,sideGap=Math.abs(p.v)-box.halfWidth;
  const gap=Math.max(endGap,sideGap);
+ // Wide attachments can put the authored door inside the projected
+ // bounds. Route to the nearest face, then walk inward to the real
+ // door. A path ending inside the box fails every segment test.
+ if(gap<0){
+  const side=sideGap>endGap,along=side?a.u-p.u:a.v-p.v;
+  const outward=side?Math.sign(p.v)*(a.v-p.v):Math.sign(p.u)*(a.u-p.u);
+  if(Math.abs(along)<=.5&&outward>=-.5)return;
+  const face=side?world(box,p.u,Math.sign(p.v)*(box.halfWidth+WALK_ROUND_PAD)):
+   world(box,Math.sign(p.u)*(box.halfLength+WALK_ROUND_PAD),p.v);
+  route??=doorRouteVia(from,face,door,box,WALK_ROUND_PAD,blocked);
+  return advanceDoorRoute(from,route);
+ }
  // Some door points (the Ranger's front passenger and Enforcer's back
  // doors) are closer than one capsule radius to the body. Approach along
  // its edge. Arrival still uses the authored door and its 0.5 m radius.
@@ -152,17 +164,25 @@ export function stepCarDoorRoute(from:V2,door:V2,box:CarFootprint,route?:CarDoor
  if(!route){
   // Test a close-fitting door against its face without moving the corner waypoints.
   if(approach)box={...box,halfWidth:box.halfWidth+gap,halfLength:box.halfLength+gap};
-  let points:V2[]|undefined;
-  for(const test of [...blocked,undefined])if(points=routeRoundObject(from,door,box,WALK_ROUND_PAD-clearance,test))break;
-  if(!points)return approach;
-  route={door:{x:door.x,z:door.z},points,at:0};
+  route=doorRouteVia(from,door,door,box,WALK_ROUND_PAD-clearance,blocked);
  }
+ return advanceDoorRoute(from,route)??approach;
+}
+
+function doorRouteVia(from:V2,via:V2,door:V2,box:CarFootprint,pad:number,blocked:readonly BlockedLeg[]):CarDoorRoute{
+ let points:V2[]|undefined;
+ for(const test of [...blocked,undefined])if(points=routeRoundObject(from,via,box,pad,test))break;
+ points??=[];
+ if(via!==door)points.push(via);
+ return {door:{x:door.x,z:door.z},points,at:0};
+}
+
+function advanceDoorRoute(from:V2,route:CarDoorRoute){
  while(route.at<route.points.length){
   const point=route.points[route.at];
   if((point.x-from.x)**2+(point.z-from.z)**2>.25)return route;
   route.at++;
  }
- return approach;
 }
 /** The next corner of the shortest clear route around the padded obstacle, when it blocks the straight path.
  * A ped inside the padding steps out across the nearest side before following the corners. */

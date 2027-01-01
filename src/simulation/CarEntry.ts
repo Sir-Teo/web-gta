@@ -1,3 +1,6 @@
+import {exitCheckSeconds} from './nativeVehicleExitSpeed';
+import {carFootprint} from './nativeCarFootprint';
+import {stepCarDoorRoute,type CarDoorRoute} from '../ped/nativeWalkRoundCar';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {CarExitSpace,selectExitDoor,oppositeExitDoor,type ExitDoor,type ExitSurface} from './nativeCarExit';
 import {DRAG_HOLD_SECONDS,dragLineUpFraction,draggedFoot,dragStandingHeight,lineUpExit,settleDragHeight} from '../vehicle/nativeExitLineUp';
@@ -20,7 +23,7 @@ import {DOOR,MODEL_FLAG,sitClip} from './nativeDoor';
 import {carDoorApproach,carDoorInRange} from './nativeScriptedPedTasks';
 import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
-import {CAR_MESH_SOLVER_GROUPS,CAR_SOLVER_GROUPS,PED_SOLVER_GROUPS} from './solverGroups';
+import {PED_SOLVER_GROUPS} from './solverGroups';
 import type {Controls,Simulation} from './Simulation';
 import type {ScriptCarTaskHandle} from './ScriptCarMissions';
 import type {WorldCar} from './WorldCar';
@@ -42,11 +45,6 @@ const doorClearance=new RAPIER.Capsule(.55,.3);
 // The entry approach can step onto a curb beside the ground ray. Keep the same
 // head clearance and radius, with 20 cm underfoot instead of 10 cm.
 const approachClearance=new RAPIER.Capsule(.5,.3);
-const passengerDoorClearance=new RAPIER.Capsule(.55,.35);
-const passengerDoorObstacle=(collider:RAPIER.Collider)=>{
- const group=collider.solverGroups();
- return group!==PED_SOLVER_GROUPS&&group!==CAR_SOLVER_GROUPS&&group!==CAR_MESH_SOLVER_GROUPS;
-};
 export interface EntryPose {car?:WorldCar;local?:V3;localRotation?:import('three').Quaternion;headingOffset?:number;world?:V3;heading?:number;clip:string;seconds:number;blend:number;overlay?:{clip:string;amount:number};
  /** Partial clips laid over the idle in turn, each at its own time (the steering and look-back). */
  overlays?:{clip:string;amount:number;seconds:number}[];partials?:{clip:string;amount:number;seconds:number}[]}
@@ -132,7 +130,7 @@ export interface PassengerCrowd {
   /** Sends a follower running to the door of the seat it was given (`point`), or lets it follow again. */
   sendToSeat?(id:number,point?:{x:number;z:number}):void;
   busDoorInUse?(car:WorldCar):boolean;
-  escapeDriverDoorInUse?(car:WorldCar):boolean;
+  entryDoorInUse?(car:WorldCar,door:number):boolean;
   arrestDoorInUse?(car:WorldCar,door:number):boolean;
   /** `keep`: what the ped takes into the car and out again (his weapon, health and gang), opaque to the car. */
   boardPassenger(id:number):{modelRef:number|string;follow:boolean;gang?:number;keep?:unknown;source?:object}|undefined;
@@ -182,6 +180,7 @@ export class CarEntry {
  private lineUp?:{local:V3;heading:number;time:number};
  private blendDelta=1000;
  private entryElapsed=0;
+ private doorRoute?:CarDoorRoute;
  private bestDistance=Infinity;private stall=0;private waitingAtDoor=false;
  private entryClipLoad?:Promise<void>;
  /** Dev: why the last approach quit silently (CCarEnterExit::IsPlayerToQuitCarEnter terms). */
@@ -301,7 +300,7 @@ export class CarEntry {
  private enteringDoor(car:WorldCar,door:number){
   if(this.crowd?.arrestDoorInUse?.(car,door))return true;
   if(door===DOOR.rightFront&&this.crowd?.busDoorInUse?.(car))return true;
-  if(door===DOOR.leftFront&&this.crowd?.escapeDriverDoorInUse?.(car))return true;
+  if(this.crowd?.entryDoorInUse?.(car,door))return true;
   return this.car===car&&this.door===door&&this.entering&&this.phase!=='approach';
  }
  private exitingDoor(car:WorldCar,door:number){
@@ -627,18 +626,24 @@ export class CarEntry {
   const point=this.seatDoorPoint(car,seat);
   return !!point&&this.roomAtDoor(car.worldPoint(point),car,false,filter,doorClearance);
  }
- /** GetNearestCarPassengerDoor scores eligible seats by horizontal door distance. Buildings and objects can block
-  * the door clearance, and pedestrians can queue for the same door while the seat is free. */
+ /** PC TaskCarAccessories.cpp:183–216 tries unused doors first, then queues
+  * at an occupied door. Both passes require a free seat and the same
+  * IsRoomForPedToLeaveCar probes as an exit (TaskCarUtils.cpp:2433–2550). */
  nearestPassengerSeat(car:WorldCar,from:{x:number;z:number},isFree:(seat:number)=>boolean){
-  let nearest:number|undefined,closest=Infinity;
+  const space=new CarExitSpace(this.sim,car,this.exitSurface);
+  let nearest:number|undefined,closest=Infinity,waiting:number|undefined,queueDistance=Infinity;
   for(let seat=0;seat<car.scriptPassengerCapacity;seat++){
    if(!isFree(seat))continue;
+   const door=initialExitDoor(car,seat),physical=exitDoors[door];
+   if(door>=2&&(car.modelFlags&MODEL_FLAG.forceDoorCheck)&&!car.car.doorPosition(physical))continue;
    const local=this.seatDoorPoint(car,seat);if(!local)continue;
    const point=car.worldPoint(local),distance=(point.x-from.x)**2+(point.z-from.z)**2;
-   if(distance>=closest||!this.roomAtDoor(point,car,false,passengerDoorObstacle,passengerDoorClearance))continue;
-   nearest=seat;closest=distance;
+   const busy=this.enteringDoor(car,physical);
+   if(distance>=(busy?queueDistance:closest)||!space.clear(door,point))continue;
+   if(busy){waiting=seat;queueDistance=distance;}
+   else{nearest=seat;closest=distance;}
   }
-  return nearest;
+  return nearest??waiting;
  }
  private ground(point:V3,car:WorldCar,filter?:(c:RAPIER.Collider)=>boolean){
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+1.5,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,car.car.body,filter??(c=>c.solverGroups()!==PED_SOLVER_GROUPS));
@@ -706,7 +711,7 @@ export class CarEntry {
   // (authored); a car still going faster than that is left to drive on, as before.
   if(!car.occupied&&!car.driverOut&&car.autopilot&&car.speed2D()<=HOLD_FROM_PRESS_SPEED)car.holdForEntry=true;
   this.cancelReason=undefined;
-  this.phase='approach';this.time=this.entryElapsed=0;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
+  this.phase='approach';this.time=this.entryElapsed=0;this.doorRoute=undefined;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
  }
  /** CTaskComplexLeaveCar for the seated player: step out, jump out, or hold the handbrake until one is possible. */
  exit(immediate=false,skipClose=false,preferred:0|1=0){
@@ -867,7 +872,7 @@ export class CarEntry {
   car.animatePedDoor(this.door,kind,this.time,group,this.onPlayerDoorSound);
  }
  /** Controls that run the player to the chosen door (CTaskComplexGoToCarDoorAndStandStill: PEDMOVE_RUN, radius 0.5, 50 m). */
- approach(dt:number,controls:Controls,input:{x:number;y:number;quit:boolean}):Controls{
+ approach(dt:number,controls:Controls,input:{x:number;y:number;quit:boolean;stoppingRun?:boolean}):Controls{
   const car=this.car;if(this.phase!=='approach'||!car)return controls;
   if(car.disposed){this.cancel();return controls;}
   if(this.entryFire?.(car)){this.quit();return controls;}
@@ -900,37 +905,23 @@ export class CarEntry {
    return {...controls,x:0,y:0,jump:false,sprint:false};
   }
   let aim={x:dx,z:dz};
-  // ComputeRouteToDoor: walk around the car's collision bounds instead of into them.
-  const b=car.assets.collision.bounds,center=car.car.body.translation(),h=car.heading(),sin=Math.sin(h),cos=Math.cos(h);
-  const toLocal=(x:number,z:number)=>({x:-(x-center.x)*cos+(z-center.z)*sin,y:(x-center.x)*sin+(z-center.z)*cos});
-  const toWorld=(q:{x:number;y:number})=>({x:center.x-q.x*cos+q.y*sin,z:center.z+q.x*sin+q.y*cos});
-  const from=toLocal(p.x,p.z),to=toLocal(target.x,target.z),m=.45,minX=b.min[0]-m,maxX=b.max[0]+m,minY=b.min[1]-m,maxY=b.max[1]+m;
-  const inside=(q:{x:number;y:number})=>q.x>minX&&q.x<maxX&&q.y>minY&&q.y<maxY;
+  // ComputeRouteToDoor follows a point route. Keep the corner order while CJ
+  // turns, including when his momentum carries him across the bumper centre.
+  const box=carFootprint(car);
+  const route=this.doorRoute=box&&stepCarDoorRoute(p,target,box,this.doorRoute);
   let remaining=distance;
-  // CPedGeometryAnalyser::ComputeRouteRoundEntityBoundingBox (0x5F3E95) checks the
-  // same face with a .175 m radius. A door can lie inside our wider corner margin.
-  const r=.175;
-  const sameFace=Math.max(from.x,to.x)<b.min[0]-r||Math.min(from.x,to.x)>b.max[0]+r||
-                 Math.max(from.y,to.y)<b.min[1]-r||Math.min(from.y,to.y)>b.max[1]+r;
-  // On the opposite side, aiming straight at the far corner runs into the body.
-  // Follow both corners of the shorter end route, even from inside the clearance margin.
-  const opposite=from.x*to.x<0&&from.y>minY&&from.y<maxY;
-  if(!sameFace&&(opposite||!inside(from)&&Array.from({length:9},(_,i)=>(i+1)/10).some(u=>inside({x:from.x+(to.x-from.x)*u,y:from.y+(to.y-from.y)*u})))){
-   const farX=to.x<0?minX:maxX,nearX=to.x<0?maxX:minX;
-   const route=(y:number)=>{
-    const near=opposite&&Math.abs(y-from.y)>.15;
-    const x=near?nearX:farX;
-    const walk=Math.hypot(x-from.x,y-from.y);
-    return {x,y,walk,total:walk+Math.abs(farX-x)+Math.hypot(farX-to.x,y-to.y)};
-   };
-   const front=route(maxY),back=route(minY),corner=front.total<back.total?front:back;
-   if(corner.walk>.15){
-    const w=toWorld(corner);aim={x:w.x-p.x,z:w.z-p.z};
-    remaining=corner.total;
+  if(route){
+   const {points,at}=route,corner=points[at];
+   aim={x:corner.x-p.x,z:corner.z-p.z};
+   remaining=Math.hypot(aim.x,aim.z);
+   for(let i=at;i<points.length;i++){
+    const next=points[i+1]??target;
+    remaining+=Math.hypot(next.x-points[i].x,next.z-points[i].z);
    }
   }
-  // A door drifting away with its car (a hovercraft sliding on land) is chased, not counted as a blocked way.
-  if(approach!=='missed'&&(remaining<this.bestDistance-.05||car.speed2D()>.001)){this.bestDistance=remaining;this.stall=0;}
+  // A run stop locks heading and can carry CJ past the corner. Measure
+  // progress from where he can steer again. Keep chasing a drifting car.
+  if(approach!=='missed'&&(input.stoppingRun||remaining<this.bestDistance-.05||car.speed2D()>.001)){this.bestDistance=remaining;this.stall=0;}
   // The stall clock waits while CJ is off the ground: a press that came mid-jump, or a kerb on the way, is not a blocked door.
   else if(approach==='missed'||!doorBusy&&(this.stall=approachStall(this.stall,dt,this.sim.player.grounded))>1.2){
    if(distance<1.2&&Math.abs(heightGap)<2){this.waitingAtDoor=doorBusy;if(!doorBusy)this.doorReached();}
@@ -1547,7 +1538,7 @@ export class CarEntry {
  }
  get npcClip(){return this.npcPoses()[0]?.clip;}
  /** One fixed step. Returns world displacement for the jump-out roll once the player is out of the car. */
- step(dt:number,input:{pedal:boolean;moving:boolean;steer?:{x:number;y:number;cameraYaw:number};fire?:boolean}):{x:number;z:number}|undefined{
+ step(dt:number,input:{pedal:boolean;moving:boolean;gameFrameDue?:boolean;steer?:{x:number;y:number;cameraYaw:number};fire?:boolean}):{x:number;z:number}|undefined{
   this.stepNpc(dt);
   const car=this.car;if(!this.phase||!car)return;
   // m_Car is a registered reference: a car deleted under the task (a script's DELETE_CAR) ends it.
@@ -1580,8 +1571,11 @@ export class CarEntry {
    // driver climbs out, holding the last frame only if he gets there first.
    case 'shuffle':if(finished){if(this.npcs.some(n=>!n.done&&n.kind==='getOut'&&n.car===car))this.time=previous;else this.setIn();}break;
    case 'seated':this.driving.step(dt,{steer:car.steerAngle,reversing:car.gasPedal<0&&!(car.modelFlags&MODEL_FLAG.low),idleFull:this.time*this.blendDelta>=1,driveByControl:this.driveByInput,ride:this.rideAnims(),duration:name=>this.clips.ped(name)?.duration});break;
-   case 'waitSlow':
-    if(car.canStepOut())this.beginGetOut();else if(car.canJumpOut(dt))this.beginJumpOut();break;
+   case 'waitSlow':{
+    const elapsed=exitCheckSeconds(dt,input.gameFrameDue);
+    if(!elapsed)break;
+    if(car.canStepOut())this.beginGetOut();else if(car.canJumpOut(elapsed))this.beginJumpOut();break;
+   }
    case 'getOut':if(this.doorExisted&&this.upright(car))this.animatePlayerDoor(car,'getOut',group);if(finished)this.afterGetOut(input.moving);break;
    case 'closeOutside':
     this.animatePlayerDoor(car,'closeOutside',group);if(finished){if(!car.doors[this.door].closed)car.openDoor(this.door,0);this.finishOnFoot();}break;

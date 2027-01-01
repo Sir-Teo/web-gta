@@ -262,6 +262,25 @@ export class ScmObjects {
  // CPools::Initialise (4b153c–1560) allocates 350 CObjects.
  private slots=new NativePoolSlots<ScmObject>(MAX_SCRIPT_OBJECTS);
  descending(){return this.slots.descending();}
+ // Short-lived effects are TEMP_OBJECTs with an initial expiry of zero.
+ // Adopted map placements and released script props have different lifetimes.
+ private readonly debris=new Set<ScmObject>();
+ createDebris(model:number,position:ScmObject['position']){
+  if(this.count>=MAX_SCRIPT_OBJECTS)return;
+  const object=this.create(model,position,{external:false,missionCleanup:false});
+  object.objectType=OBJECT_TEMPORARY;object.isStatic=false;
+  this.debris.add(object);
+  return object;
+ }
+ /** CPopulation::ManagePopulation visits 1/32 of the pool each frame. */
+ manageDebris(frame:number){
+  if(!this.debris.size)return;
+  const batch=frame&31,first=Math.floor(MAX_SCRIPT_OBJECTS*batch/32),end=Math.floor(MAX_SCRIPT_OBJECTS*(batch+1)/32);
+  for(const o of this.debris){
+   const slot=this.slots.indexOf(o)!;
+   if(slot>=first&&slot<end)this.remove(o.handle);
+  }
+ }
  /** The objects waiting on their CREATE_OBJECT base lift (ScmObject.pendingBaseLift). */
  readonly pendingBaseLifts=new Set<ScmObject>();
  private nextHandle=1;
@@ -322,7 +341,7 @@ export class ScmObjects {
    for(const object of this.objects.values())this.vehicleLoads.get(object)?.release();
    this.beforeRestore?.();
    if(this.onRemove)for(const object of this.objects.values())this.onRemove(object);
-   this.objects.clear();this.slots=slots;this.fading.clear();this.broken.length=0;this.pendingBaseLifts.clear();
+   this.objects.clear();this.debris.clear();this.slots=slots;this.fading.clear();this.broken.length=0;this.pendingBaseLifts.clear();
    this.nextHandle=next;
    for(const o of pool.values()){
     this.objects.set(o.handle,o);
@@ -375,7 +394,7 @@ export class ScmObjects {
  /** RemoveObject: CWorld::Remove and the deletion, plus the cleanup-list entry. */
  remove(handle:number){
   const object=this.objects.get(handle);
-  if(object){this.vehicleLoads.get(object)?.release();this.onRemove?.(object);this.slots.delete(object);}
+  if(object){this.vehicleLoads.get(object)?.release();this.onRemove?.(object);this.debris.delete(object);this.slots.delete(object);}
   this.objects.delete(handle);
  }
  /** SET_OBJECT_HEALTH: CObject keeps its health at nothing or above, and anything taken counts as damage. */

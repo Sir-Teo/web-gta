@@ -520,3 +520,74 @@ test.each([0,2506])('a stationary capsule stays on a broad box near coordinate %
   expect(drop.movement.y).toBeCloseTo(-5/60,5);
   expect(drop.grounded).toBe(false);
 });
+
+// MOTEL1 has a short vertical lip followed by a sloping collision mesh.
+// DRUGS4 approaches it crouched. The lobby floor and ramp share a collider.
+test.each(['walk','crouch','steep','gap','ceiling','high'] as const)('enter a ramp from its lower edge (%s)',kind=>{
+ sim=new Simulation();
+ const {world,character:k,playerCollider:c}=sim;
+ const x=2221,z=1143.8671875,ground=1024.796875;
+ const base=ground+(kind==='high'?.45:.203125),start=z-(kind==='gap'?.08:0);
+ const top=base+(kind==='steep'?3.5:1.796875);
+ const rows=[[ground,z+4],[ground,z],[base,z],[base,start],[top,start-2.921875]];
+ const vertices=rows.flatMap(([y,t])=>[x-2,y,t,x+2,y,t]);
+ const indices=[0,2,6].flatMap(a=>{
+  return [a,a+1,a+2,a+1,a+3,a+2];
+ });
+ world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices),new Uint32Array(indices)));
+ if(kind==='ceiling')world.createCollider(RAPIER.ColliderDesc.cuboid(1,.1,3).setTranslation(x,ground+1.47,z));
+ sim.placePlayerFeet(x,ground+.025,1144.1685791015625);
+ sim.setCrouched(kind!=='walk');
+ world.step();
+ const p=c.translation();
+ const step=characterMovement(k,c,{x:0,y:-.08,z:-.033});
+ expect(c.translation()).toEqual(p);
+ expect(step.grounded).toBe(true);
+ if(kind==='crouch'||kind==='walk'){
+  expect(step.movement.z).toBeCloseTo(-.033,3);
+  expect(step.movement.y).toBeGreaterThan(0);
+ }else{
+  expect(step.movement.z).toBeGreaterThan(-.0165);
+  expect(step.movement.y).toBeLessThan(.01);
+ }
+});
+
+// At the mountain cabin a fan of vertical COL triangles reaches just
+// above the interior floor. The ground continues through the opening.
+test.each(['walk','angled','taller','ceiling','gap','slot','crouch'] as const)('standing leg clearance at a mesh seam (%s)',kind=>{
+ sim=new Simulation();
+ const {world,character:k,playerCollider:c}=sim;
+ const x=-2821.3828125,ground=139.84375,z=1518.54;
+ const floorEnd=kind==='gap'||kind==='slot'?x+.02:x-1;
+ const wall=kind==='taller'?142.125:141.2109375;
+ const vertices=[
+  floorEnd,ground,z-4,floorEnd,ground,z+4,x+4,ground,z-4,x+4,ground,z+4,
+  x,139.7734375,1517.8125,x,139.7734375,1519.5,x,wall,1528.0234375,x,139.7734375,1514.7265625,
+ ];
+ const triangles=[0,1,2,1,3,2,4,5,6,6,5,7,6,7,4];
+ if(kind==='slot'){
+  vertices.push(x-1,ground,z-4,x-1,ground,z+4,x-.17,ground,z-4,x-.17,ground,z+4);
+  triangles.push(8,9,10,9,11,10);
+ }
+ world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices),new Uint32Array(triangles)));
+ if(kind==='ceiling')world.createCollider(RAPIER.ColliderDesc.cuboid(1,.1,2).setTranslation(x,ground+1.98,z));
+ sim.placePlayerFeet(-2821.0576171875,ground+.025,z);
+ sim.setCrouched(kind==='crouch');
+ k.enableAutostep(kind==='crouch'?.1:.3,.2,false);
+ k.enableSnapToGround(.25);
+ world.step();
+ let highest=0;
+ for(let i=0;i<28;i++){
+  const start=c.translation();
+  const {movement}=characterMovement(k,c,{x:-.032,y:-5/60,z:kind==='angled'?.003:0});
+  expect(c.translation()).toEqual(start);
+  sim.playerBody.setNextKinematicTranslation({x:start.x+movement.x,y:start.y+movement.y,z:start.z+movement.z});
+  world.step();
+  highest=Math.max(highest,c.translation().y-ground-.925);
+ }
+ if(kind==='walk'||kind==='angled'){
+  expect(c.translation().x).toBeLessThan(x-.34);
+  expect(c.translation().y).toBeCloseTo(ground+.925,2);
+  expect(highest).toBeLessThan(.45);
+ }else expect(c.translation().x).toBeGreaterThan(x+.24);
+});

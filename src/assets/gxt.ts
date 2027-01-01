@@ -68,6 +68,8 @@ export class NativeText {
  get(key:string){
   if(!key||key[0]===' ')return '';
   const hash=gxtKeyHash(key),touch=touchText&&controlNaming()==='touch'?touchText:undefined;
+  if(touch&&(key==='GYM1_36'||key==='GYM1_37'))return 'Tap Lift 1 and Lift 2 in turn. Follow the highlight.';
+  if(touch&&key==='GYM1_25')return 'Tap End set to put the weights down.';
   if(touch&&key==='GYM1_40')return 'Move your thumb in circles on the lower left control to pedal.';
   if(touch&&key==='GYM1_42')return 'To run, move your thumb quickly around the lower left control in either direction.';
   if(touch&&(key==='GYM1_41'||key==='GYM1_43'))return 'Tap ◀ or ▶ to change the level. Tap X to quit.';
@@ -130,9 +132,23 @@ export class NativeText {
    if(key==='HOOD2B')return 'While aiming, swipe toward another target to switch.';
    if(key==='HOOD2C')return 'Tap ~k~~PED_LOCK_TARGET~, then drag the screen to aim manually.';
   }
+  // The two PC fire bindings share the passenger's single Fire button.
+  if(touch&&this.mission?.name==='SMOKE4'){
+   if(key==='DGS1_64')return 'Drag on the right to aim. Hold ~k~~PED_FIREWEAPON~ to shoot.';
+   if(key==='DGS1_65')return 'Hold ~k~~VEHICLE_LOOKBEHIND~ to look behind the bike. Release to return to your aim.';
+  }
+  // Recruit appears only while targeting an eligible member. Naming
+  // Follow and Stay here would also put both buttons on the screen.
+  if(touch&&this.mission?.name==='SWEET7'&&key==='TWAR660')
+   return 'Face a gang member and tap ~k~~PED_LOCK_TARGET~. Tap Recruit when it appears.';
   // On touch the hydraulic stick replaces the horn, including during the contest.
+  if(touch&&this.mission?.name==='LOWR'){
+   if(key==='LOW_37')return 'Tap Bet − or Bet +. Hold to repeat. Forfeit loses your wager.';
+   if(key==='LOW_26')return 'When an arrow reaches the circle, drag HYDRAULICS in that direction.';
+  }
   if(touch&&this.mission?.name==='SWEET6'){
    if(key==='S6_36')return 'Drag HYDRAULICS to tilt the car. Tap ~k~~TOGGLE_SUBMISSIONS~ to hop.';
+   if(key==='S6_37')return 'Tap Bet − or Bet + to change your wager. Hold to repeat.';
    if(key==='S6_41')return 'Tap HYDRAULICS to raise or lower the car.';
    if(key==='S6_39')return 'When an arrow reaches the circle, drag HYDRAULICS in that direction.';
   }
@@ -318,8 +334,12 @@ export function gxtHudText(text:string,preserveColours=false){
  // script font consumes the controller tokens without drawing a glyph.
  if(text==='~<~~>~')return naming.pad?'D-PAD':'ARROWS';
  const named:string[]=[];
- // CFont::ParseToken consumes closed numeric tokens too; unresolved placeholders have no glyph or state effect.
- let out=gxtControlKeyText(text,named).replace(/~[0-9][^~]*~/g,'').replace(/~n~/gi,'\n').replace(/~[a-z]~/gi,tag=>preserveColours&&/^~[rRgGbBpPsSwWyYhHl]~$/.test(tag)?tag:'');
+ // Consume each token once, left to right. A colour's closing tilde in
+ // "~b~1 Pointer!~s~" cannot also start a numeric placeholder.
+ let out=gxtControlKeyText(text,named).replace(/~(?:[0-9][^~]*|[a-z])~/gi,tag=>{
+  if(tag==='~n~'||tag==='~N~')return '\n';
+  return preserveColours&&/^~[rRgGbBpPsSwWyYhHl]~$/.test(tag)?tag:'';
+ });
  // HELP27 refers to the bike's vertical axis. Keep its direction visible
  // when the usual list of stick directions would collapse to just STICK.
  if(controlNaming()==='touch'&&!naming.menu&&named.includes('VEHICLE_STEERUP')&&named.includes('VEHICLE_STEERDOWN')){

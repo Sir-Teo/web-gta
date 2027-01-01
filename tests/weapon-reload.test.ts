@@ -2,7 +2,7 @@ import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {WeaponInventory} from '../src/weapons/Inventory';
 import {readWeaponData,nativeWeaponInfo,nativeWeaponReloadMs} from '../src/weapons/weaponData';
-const data=readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8'));
+const data=readWeaponData(new TextDecoder('windows-1252').decode(readFileSync('public/play/world/files/data/weapon.dat')));
 const inventory=()=>{const i=new WeaponInventory();i.installNative(data);i.refill();i.select(22);return i;};
 const empty=(i:WeaponInventory)=>{while(i.ammo.get(22)!.clip>0){i.cooldown=0;i.fire();}};
 
@@ -185,4 +185,61 @@ test.each([false,true])('last camera exposure with reserve uses the film reload 
  expect(i.ammo.get(43)).toEqual({clip:3,reserve:0});
  i.tick(.001);expect(i.fire()).toBe(true);
  expect(i.cooldown).toBe(1.1);
+});
+
+test('an empty SMG searches lower slots, skipping an empty shotgun without dropping it',()=>{
+ const i=inventory();i.strip();
+ i.give(22,24);i.give(25,0);i.give(28,1);i.give(31,90);i.select(28);
+ expect(i.emptyWeaponReplacement(false)).toBeUndefined();
+ expect(i.fireAtMarker()).toBe(true);
+ expect(i.emptyWeaponReplacement(false)).toBe(22);
+ expect(i.inSlot(3)).toBe(25);
+ i.select(22);i.cycle(1);expect(i.selected).toBe(31);
+ i.cycle(-1);expect(i.selected).toBe(22);
+ i.setTotalAmmo(22,0);expect(i.emptyWeaponReplacement(false)).toBe(0);
+ i.give(1,1);i.select(22);expect(i.emptyWeaponReplacement(false)).toBe(1);
+});
+
+test('the minigun stays in hand while held and the empty detonator first checks the satchels',()=>{
+ const i=inventory();i.strip();
+ i.give(28,32);i.give(38,0);i.select(38);
+ expect(i.emptyWeaponReplacement(true)).toBeUndefined();
+ expect(i.emptyWeaponReplacement(false)).toBe(28);
+ i.give(39,2);i.give(40,0);i.give(43,12);i.select(40);
+ expect(i.emptyWeaponReplacement(false)).toBe(39);
+ i.setTotalAmmo(39,0);expect(i.emptyWeaponReplacement(false)).toBe(28);
+ i.give(5,0);i.select(5);expect(i.emptyWeaponReplacement(false)).toBeUndefined();
+ i.cycle(1);expect(i.selected).toBe(28);
+ i.cycle(-1);expect(i.selected).toBe(5);
+});
+
+test('manual cycling uses the ammo-free list while fallback reads melee totals',()=>{
+ const i=inventory();i.strip();
+ i.give(5,0);i.give(22,0);i.select(22);
+ expect(i.emptyWeaponReplacement(false)).toBe(0);
+ i.cycle(-1);expect(i.selected).toBe(5);
+ i.give(6,0);i.select(22);i.cycle(-1);expect(i.selected).toBe(0);
+ i.give(6,1);i.select(22);
+ expect(i.emptyWeaponReplacement(false)).toBe(6);
+ i.cycle(-1);expect(i.selected).toBe(6);
+});
+
+test('a deferred cycle is based on the held slot until UseGun finishes',()=>{
+ const i=inventory();i.strip();i.give(22,30);i.give(25,5);i.give(28,40);
+ i.cycle(1,true);
+ i.cycle(1,true);
+ expect(i.selected).toBe(22);
+ i.finishCycle();expect(i.selected).toBe(25);
+ i.cycle(1,true);i.cycle(-1,true);
+ i.finishCycle();expect(i.selected).toBe(22);
+});
+
+test('a script selection or slot removal cancels a deferred cycle',()=>{
+ const i=inventory();i.strip();i.give(22,30);i.give(25,5);
+ i.cycle(1,true);i.select(0);i.finishCycle();
+ expect(i.selected).toBe(0);
+ i.select(22);i.cycle(1,true);i.clearWeapon(25);i.finishCycle();
+ expect(i.selected).toBe(22);expect(i.owned.has(25)).toBe(false);
+ i.give(25,5);i.cycle(1,true);i.strip();i.finishCycle();
+ expect([...i.owned]).toEqual([0]);expect(i.selected).toBe(0);
 });

@@ -1,6 +1,6 @@
 import { Group, type Object3D, type Scene } from 'three';
 import { readCutsceneFile, readCutsceneCameraPaths, type CutsceneDefinition, type CutsceneCameraPaths } from '../assets/cutscene';
-import { readIfp, type AnimationPackage } from '../assets/ifp';
+import { readIfp, type AnimationPackage, type NativeAnimation } from '../assets/ifp';
 import { decodeCutsceneBundle } from '../assets/cutsceneBundle';
 import { stallGuard, watchDownload } from '../assets/downloadStall';
 import type { DffModel } from '../assets/dff';
@@ -51,6 +51,25 @@ export const cutsceneFrameAliases = new Map([
  ['chick_playa', new Map([['chick_playa.ifa', 'chick_playa']])],
 ]);
 
+// GFDATE reuses the pizza clips for Burger Shot. Neither named track exists
+// on the burger clump. CAnimBlendStaticAssociation skips those tracks, but
+// SetupCutsceneToStart still places the object at sequence zero's first key.
+// Preserve the mesh's rest orientation. Restrict this to the known pairings
+// so a damaged or unrelated clip still triggers the cast recovery prompt.
+export function bindCutsceneMember(name: string, model: DffModel, root: Object3D, clip: NativeAnimation) {
+ const own = withoutForeignTracks(model, clip, cutsceneFrameAliases.get(name));
+ const prop = name === 'burg_pa' ? 'gfpiz1' : name === 'burg_ga' ? 'gfpiz2' : undefined;
+ if (prop && !own.tracks.length && clip.name.toLowerCase() === prop && clip.tracks.length === 1) {
+  const track = clip.tracks[0], t = track.translations;
+  if (track.name.toLowerCase() === prop && track.times.length && t && t.length >= 3) {
+   root.position.set(t[0], t[2], -t[1]);
+   return;
+  }
+ }
+ const binding = bindAnimation(model, root, own);
+ return (seconds:number) => { binding.sample(seconds, false); };
+}
+
 export class CutscenePlayer {
  private published?: Record<string, Published>;
  private manifest?: Promise<Record<string, Published>>;
@@ -88,6 +107,7 @@ export class CutscenePlayer {
  /** The scene's ambient for the cast, as a ped's (NativeCharacter.setAmbient). */
  readonly ambient = nativeAmbientState();
  private load?: AbortController;
+ private appended: readonly {object:string; anim:string}[] = [];
  private cache?: ModelReadCache;
  error?: string;
  /** A failed transfer is not permission to advance a story script. Leave the
@@ -102,7 +122,7 @@ export class CutscenePlayer {
    this.published = undefined;
    this.manifest = undefined;
   }
-  return this.begin(this.name, true);
+  return this.begin(this.name, true, this.appended);
  }
  continueAfterFailure() {
   if (!this.decision) return;
@@ -132,10 +152,11 @@ export class CutscenePlayer {
  /** Whether the cutscene is one the browser has: answered once the manifest is in, no before. */
  publishes(name: string) { return !!this.published?.[name.toLowerCase()]; }
  /** Keep the mission waiting even if the cached catalog lacks this scene. */
- begin(name: string, fresh = false) {
+ begin(name: string, fresh = false, appended: typeof this.appended = []) {
   const key = name.toLowerCase();
   this.clear();
   this.error = undefined;
+  this.appended = appended.map(member => ({ ...member }));
   this.name = key; this.state = 'loading'; this.skipped = false;
   const { signal } = this.load = new AbortController();
   void (async () => {
@@ -184,6 +205,8 @@ export class CutscenePlayer {
   const latin = new TextDecoder('latin1');
   const { cut, dat, anp3 } = decodeCutsceneBundle(bytes);
   const definition = readCutsceneFile(latin.decode(cut)), paths = readCutsceneCameraPaths(latin.decode(dat)), clips = readIfp(anp3);
+  // LoadCutsceneData_postload appends SCM's extra models after the file's numbered cast.
+  for (const {object, anim} of this.appended) definition.cast.push({ model: object, anim, repeat: false });
   this.definition = definition; this.paths = paths;
   this.onDefinition?.(definition);
   // LoadCutsceneData_loading: an object per model line with its clip on it, the models read side by side. A line's
@@ -226,10 +249,10 @@ export class CutscenePlayer {
   const clip = clips.animations.find(a => a.name.toLowerCase() === anim);
   // A clip's tracks for frames the model has not (csplay's face on the 32-bone body) are left alone, as
   // RpAnimBlendClumpInit finds no node for them.
-  let binding: ReturnType<typeof bindAnimation>;
+  let sample: CastMember['sample'];
   try {
    if (!clip) throw new Error(`Missing cast animation ${anim}.`);
-   binding = bindAnimation(asset.model, built.root, withoutForeignTracks(asset.model, clip, cutsceneFrameAliases.get(name)));
+   sample = bindCutsceneMember(name, asset.model, built.root, clip);
   } catch (error) {
    built.dispose();
    throw error;
@@ -239,23 +262,23 @@ export class CutscenePlayer {
   const frames = asset.model.frames;
   return {
    model: name, frames: frames.length, group, dispose: () => { group.removeFromParent(); built.dispose(); },
-   sample: seconds => { binding.sample(seconds, false); },
+   sample,
    skinned: asset.model.geometries.some(g => !!g.skin),
    bone: tag => { const i = frames.findIndex(f => f.hanim?.id === tag); return i < 0 ? undefined : byIndex.get(i); },
    frame: frame => { const key = frame.trim().toLowerCase(), i = frames.findIndex(f => f.name.trim().toLowerCase() === key); return i < 0 ? undefined : byIndex.get(i); },
   };
  }
  /** CCutsceneMgr::StartCutscene: the camera takes the spline from the offset; the cast goes in on the next update. */
- start() {
+ start(offset?: CutsceneDefinition['offset']) {
   if (this.scriptState !== 'loaded' || !this.definition || !this.paths) return false;
-  this.camera = new FlyByCamera(this.paths, this.definition.offset);
+  this.camera = new FlyByCamera(this.paths, { ...(offset ?? this.definition.offset) });
   this.starting = true;
   return true;
  }
  /** SetupCutsceneToStart: the offset raised by one (ms_cutsceneOffset.z += 1), each object put there and its clip
   * started; ms_cutsceneTimerS from nothing. */
  private setup() {
-  const o = this.definition!.offset;
+  const o = this.camera!.offset;
   for (const member of this.cast) {
    member.group.position.set(o.x, o.z + 1, -o.y);
    member.sample?.(0);
@@ -313,7 +336,7 @@ export class CutscenePlayer {
  /** DeleteCutsceneData: the cast goes and the camera lets go. */
  clear() {
   this.load?.abort();
-  this.load = undefined; this.disposeCast();
+  this.load = undefined; this.appended = []; this.disposeCast();
   this.decision = undefined; this.state = 'none'; this.name = undefined; this.definition = undefined; this.paths = undefined; this.camera = undefined;
   this.running = false; this.starting = false; this.timerSeconds = 0; this.textIndex = 0; this.finishing = false; this.track = -1;
  }

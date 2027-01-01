@@ -228,6 +228,57 @@ for(const [id,mode] of [[34,'sniper'],[35,'rocket'],[36,'rocketHs'],[43,'camera'
 
 test.describe('phone scope',()=>{
  test.use({hasTouch:true,viewport:{width:844,height:390}});
+ test('the Greenwood gunner can steer a burst with one Fire swipe and release it',async({page,context,browserName})=>{
+  test.skip(browserName!=='chromium','The continuous touch gesture uses Chrome DevTools Protocol');
+  test.setTimeout(90000);
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+  await endStoryMission(page);await stageGroveStreet(page);
+  const car=await page.evaluate(()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),p=m.runtime.world.pedPosition(1);
+   return m.vehicles.create(492,{x:p.x+5,y:p.y,z:-100},0);
+  });
+  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),car);
+  // DRUGS4 at 1139192 and 1147743 mounts the rifle above the rear seats.
+  await page.evaluate(h=>{
+   const w=(window as any).__game.missionForProfiling().runtime.world;
+   w.freezeVehiclePosition(h,true);
+   w.attachPedToCar(1,h,{x:0,y:-.5,z:.8},2,2*Math.PI,30);
+  },car);
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game;
+   return g.render().attachedAim&&g.render().firstPersonReady&&g.weapons().ready&&g.weapons().inventory.selected===30;
+  });
+  // The mounted view keeps the foot controls. It has no sniper zoom pad.
+  await expect(page.locator('.touch-controls')).toHaveAttribute('data-mode','foot');
+  const cdp=await context.newCDPSession(page);
+  const box=(await page.getByRole('button',{name:'Fire',exact:true}).boundingBox())!;
+  const finger={id:4,x:box.x+box.width/2,y:box.y+box.height/2};
+  const sample=()=>page.evaluate(()=>{
+   const g=(window as any).__game;
+   return {shots:g.weapons().inventory.shots,yaw:g.render().yaw};
+  });
+  const before=await sample();
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[finger]});
+  try{
+   await advance(page,350);
+   const held=await sample();
+   expect(held.shots).toBeGreaterThan(before.shots);
+   for(let i=1;i<=4;i++){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...finger,x:finger.x-18*i}]});
+    await advance(page,90);
+   }
+   const moved=await sample(),delta=moved.yaw-held.yaw;
+   expect(Math.atan2(Math.sin(delta),Math.cos(delta))).toBeGreaterThan(.25);
+   expect(moved.shots).toBeGreaterThan(held.shots);
+  }finally{
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  await advance(page,300);
+  const released=await sample();
+  await advance(page,450);
+  expect((await sample()).shots).toBe(released.shots);
+ });
  test('the sniper fire widget delivers one shot per press while aim stays latched',async({page,context})=>{
   test.setTimeout(90000);
   await page.goto('/?touch=1');

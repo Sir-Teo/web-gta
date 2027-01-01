@@ -155,3 +155,17 @@ test('an Enforcer back door inside the capsule margin still routes past the bump
  expect(route.points[route.at].z).toBeCloseTo(4.847);
  expect(stepCarDoorRoute({x:door.x,z:5.9},door,enforcer)).toBeUndefined();
 });
+
+test('a recessed cab door is reached via the outside of the header, then the original door',()=>{
+ // Model 532. The header overhangs the cab by nearly a metre on the left.
+ const box={center:{x:-.052,z:-1.624},forward:{x:0,z:-1},halfLength:4.069,halfWidth:4.26};
+ const door={x:-3.455,z:-3.162},from={x:5,z:0};
+ const route=stepCarDoorRoute(from,door,box)!;
+ expect(route.door).toEqual(door);
+ expect(route.points[0].x).toBeGreaterThan(4.2);
+ expect(route.points[0].z).toBeGreaterThan(2.44);
+ expect(route.points[1].x).toBeLessThan(-4.31);
+ expect(stepCarDoorRoute(route.points[0],door,box,route)?.at).toBe(1);
+ expect(stepCarDoorRoute({x:-4.5,z:-3.2},door,box,route)).toBeUndefined();
+ expect(stepCarDoorRoute({x:-3.8,z:-3},door,box)).toBeUndefined();
+});

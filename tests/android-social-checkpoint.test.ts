@@ -1,3 +1,4 @@
+import {ScmMission} from '../src/simulation/ScmMission';
 import {ScmThread} from '../src/engine/ScmThread';
 import {captureIntroCheckpoint,readIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFileSync} from 'node:fs';
@@ -188,9 +189,21 @@ test('GFAGNT keeps Denise’s date history through a breakup and a campaign relo
   expect(t.run(0,256)).toBe('waiting');
  };
  const history=(r:ScmRuntime)=>[184,185,186,187,188,189].map(id=>r.game.stats.get(id));
+ expect(captureIntroCheckpoint(a.r,true)?.stage).toBe(10); // unlock pending
+ a.run(83840,1); // GFINIT +139816 sets the respect bonus
  agent(a.r,88049,88868); // first home marker
  expect(history(a.r)).toEqual([1,0,1,0,0,0]);
- expect(captureIntroCheckpoint(a.r,true)?.stage).toBe(10);
+ expect(captureIntroCheckpoint(a.r,true)).toBeUndefined();
+ const first=losSantos();
+ restoreCampaign(first.r,JSON.parse(JSON.stringify(captureCampaign(a.r,0,true))),100);
+ const home=first.at(1592);
+ expect(first.r.game.radar.index(home)).toBeGreaterThanOrEqual(0);
+ expect(history(first.r)).toEqual([1,0,1,0,0,0]);
+ expect(first.r.game.stats.get(65)).toBe(200);
+ agent(first.r,88049,88868); // first visit after load must see the marker
+ expect(first.at(1592)).toBe(home);
+ expect(history(first.r)).toEqual([1,0,1,0,0,0]);
+ expect(first.r.game.stats.get(65)).toBe(200);
  for(const bits of [1<<2,(1<<2)|(1<<4),0]){
   a.flags.setInt32(1560,bits,true);agent(a.r,93763,94137);
  }
@@ -206,4 +219,57 @@ test('GFAGNT keeps Denise’s date history through a breakup and a campaign relo
  const c=losSantos();
  restoreCampaign(c.r,JSON.parse(JSON.stringify(captureCampaign(b.r,100,true))),200);
  expect(history(c.r)).toEqual([0,1,1,1,2,1]);
+});
+
+test.each([true,false])('a story call waits for the date fade and exactly one result, liked=%s',liked=>{
+ const open={statePlaying:true,inControl:true,alive:true},fades:number[]=[];
+ const m=new ScmMission(main,{infoLabels:['TEST'],population:[]} as any,{playerMissionGates:()=>open,clearScriptSkip(){}} as any);
+ const r=m.runtime,g=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength);
+ Object.assign(r.world!,{isPlayerPlaying:()=>true,pedExists:()=>true,pedIsDeadForScript:()=>false,
+  fade:(_ms:number,direction:number)=>fades.push(direction),markModelNotNeeded(){},deletePed(){}});
+ g.setInt32(1436,15,true);
+ g.setInt32(1624,1,true);
+ const agent=r.start(141385,[1,2,123]).thread;
+ agent.name='GFAGNT';
+ // MOB_LA1 calls +99466 before taking the mission flag at +191606.
+ const check=new ScmThread(r.scriptSpace,99614,0,undefined,{game:r.game,world:r.world,startScript(){}},r.scriptSpace);
+ const canCall=()=>{
+  check.ip=99614;
+  expect(()=>check.run(0,1)).toThrow(/watchdog/);
+  return check.condition;
+ };
+ expect(canCall()).toBe(true);
+ // GFDATE +32978 sets the return bit and +33037 clears the active bit.
+ g.setInt32(1560,(1<<21)|(1<<6)|(liked?1<<2:0),true);
+ expect(canCall()).toBe(false);
+ expect(agent.run(100,500)).toBe('waiting');
+ expect(fades).toEqual([1]);
+ expect(g.getInt32(1436,true)).toBe(15);
+ expect(canCall()).toBe(false);
+ expect(agent.run(134,500)).toBe('waiting');
+ expect(g.getInt32(1436,true)).toBe(liked?20:10);
+ expect(r.game.stats.get(252)).toBe(liked?20:10);
+ expect(r.game.stats.get(188)).toBe(Number(liked));
+ expect(r.game.stats.get(185)).toBe(Number(!liked));
+ expect(canCall()).toBe(true);
+ g.setInt32(1636,1,true);
+ agent.run(168,500);
+ expect(r.game.stats.get(188)+r.game.stats.get(185)).toBe(1);
+});
+
+test('stale date flags never hold up new missions without a pending GFAGNT result',()=>{
+ const {r,flags}=setup(),returned=1<<21;
+ flags.setInt32(1560,returned,true);
+ expect(r.dateResultPending()).toBe(false);
+ const agent=r.start(141385,[0,0]).thread;
+ agent.name='GFAGNT';
+ expect(r.dateResultPending()).toBe(false);
+ agent.locals.setInt32(0,1,true);
+ agent.locals.setInt32(4,2,true);
+ flags.setInt32(1560,returned|2,true);
+ expect(r.dateResultPending()).toBe(false);
+ flags.setInt32(1560,returned,true);
+ expect(r.dateResultPending()).toBe(true);
+ agent.terminated=true;
+ expect(r.dateResultPending()).toBe(false);
 });

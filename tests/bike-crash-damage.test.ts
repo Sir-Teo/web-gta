@@ -39,11 +39,11 @@ test('bike threshold precedes handling and the first lethal collision leaves one
  expect(crash(60,{strong:true}).health).toBeCloseTo(1000-35/12);
 });
 
-test('Android reduces player impact before the threshold, independently of rider ejection',()=>{
- expect(crash(300,{player:true})).toEqual({thrown:true,stand:false,health:870});
- expect(crash(300,{player:true,strong:true}).health).toBeCloseTo(1000-260/6);
+test('PC reduces player impact only after full completion, independently of rider ejection',()=>{
+ expect(crash(300,{player:true})).toEqual({thrown:true,stand:false,health:862.5});
+ expect(crash(300,{player:true,strong:true}).health).toBeCloseTo(1000-275/6);
  carDamageHost.fullCompletion=()=>true;
- expect(crash(300,{player:true}).health).toBeCloseTo(1000-(126-25)/2);
+ expect(crash(300,{player:true}).health).toBeCloseTo(1000-(150-25)/2);
 });
 
 test('collision proof keeps health, disabling damage also prevents stand release and ejection',()=>{
@@ -130,7 +130,7 @@ test('raw driver impact still throws the pillion when CJ has no safe landing spo
  const {bike,thrown}=pedestrianCrash(461,{x:0,y:0,z:1},true);
  expect(bike.sim.damagePlayer).toHaveBeenCalledExactlyOnceWith(expect.closeTo(76.608*.05,5),true,
   {weapon:54,piece:3,bikeFall:true},{car:bike});
- expect(bike.health).toBeCloseTo(1000-(190*.42-25)/2);
+ expect(bike.health).toBeCloseTo(1000-(190*.5-25)/2);
  expect(thrown).toHaveLength(1);
  expect(thrown[0]).toMatchObject({seat:0,clip:'ko_skid_back'});
  expect(thrown[0].velocity.z).toBeCloseTo(-20-.3*190/500*50);

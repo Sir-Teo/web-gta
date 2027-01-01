@@ -17,7 +17,7 @@ export function scriptVehicleAttackTarget(vehicle:WorldCar|WorldBike|WorldBoat|W
   damage(amount,collider,explosive=false,direction,options={}){
    const weapon=options.weapon??(explosive?51:options.kind==='fire'?37:options.kind==='melee'?0:22);
    if(vehicle instanceof WorldPlane)return vehicle.damage(amount,weapon,options.byPlayer,options.by);
-   return vehicle.damage(amount,collider,explosive,direction,{kind:options.kind==='melee'?'melee':options.kind==='fire'?'fire':'bullet',weapon,byPlayer:options.byPlayer,by:options.by});
+   return vehicle.damage(amount,collider,explosive,direction,{kind:options.kind==='melee'?'melee':options.kind==='fire'?'fire':'bullet',weapon,byPlayer:options.byPlayer,by:options.by,point:options.point,shooterOnBike:options.shooterOnBike});
   },
  };
  targets.set(vehicle,target);return target;

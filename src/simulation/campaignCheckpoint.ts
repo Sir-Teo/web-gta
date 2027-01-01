@@ -55,7 +55,7 @@ function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:n
   passed:game.missionPassedKey,age:game.missionPassedAge(now),
   floats:Array.from(game.stats.floats),ints:Array.from(game.stats.ints),brains:game.scriptBrains.brains,
   iplGroups:[...game.iplGroups].filter(([,group])=>group.requested).map(([name])=>name).sort(),
-  nodeSwitches:game.nodeSwitches.switches,pedRelationships:capturePedRelationships(runtime),
+  nodeSwitches:game.nodeSwitches.switches,pedRelationshipVersion:2 as const,pedRelationships:capturePedRelationships(runtime),
   parked:captureParkedCars(game.carGenerators,now),vehicles:vehicles&&captureVehicles(runtime,vehicles,driver),
   objects:game.objects.checkpoint(),pickups:game.pickups.checkpoint(passedMinutes),radar:game.radar.checkpoint(),zones:game.zones.all,gangWars,nextAttackMs,
   laRiots:runtime.world?.laRiotsActive?.(),
@@ -63,7 +63,7 @@ function snapshot(runtime:ScmRuntime,now:number,gangWars:boolean,nextAttackMs?:n
 }
 type Snapshot=ReturnType<typeof snapshot>;
 // Original v1 slots predate the entrance, gang and object tables.
-type LaterTables='pedRelationships'|'nodeSwitches'|'parked'|'entrances'|'gangWeapons'|'objects'|'vehicles'|'iplGroups'|'laRiots';
+type LaterTables='pedRelationshipVersion'|'pedRelationships'|'nodeSwitches'|'parked'|'entrances'|'gangWeapons'|'objects'|'vehicles'|'iplGroups'|'laRiots';
 export type CampaignCheckpoint=Omit<Snapshot,LaterTables>&Partial<Pick<Snapshot,LaterTables>>&{delivery?:LegacyDelivery};
 const int=(n:number,max=0x7fffffff,min=0)=>Number.isInteger(n)&&n>=min&&n<=max;
 const word=(n:number)=>int(n,0x7fffffff,-0x80000000);
@@ -175,6 +175,7 @@ function validate(runtime:ScmRuntime,data:CampaignCheckpoint,restoring:boolean,e
   }
  }
  const restoreObjects=data.objects===undefined?undefined:game.objects.prepareRestore(data.objects);
+ check(data.pedRelationshipVersion===undefined||data.pedRelationshipVersion===2);
  check(data.pedRelationships===undefined||validPedRelationships(data.pedRelationships));
  const nodeSwitches=readPathSwitches(data.nodeSwitches);
  check(data.nodeSwitches===undefined||nodeSwitches);
@@ -256,7 +257,7 @@ export function restoreCampaign(runtime:ScmRuntime,saved:CampaignCheckpoint,now:
   new Uint8Array(t.locals.buffer,t.locals.byteOffset,t.locals.byteLength).set(locals[i]);
  });
  game.stats.floats.set(data.floats);game.stats.ints.set(data.ints);
- restorePedRelationships(runtime,g,data.pedRelationships);
+ restorePedRelationships(runtime,g,data.pedRelationships,data.pedRelationshipVersion);
  restorePathSwitches(runtime,nodeSwitches,game.stats.get(STAT_CITY_UNLOCKED));
  // RIOT1 enables the riots and FINALEC clears them. Older slots only
  // have the mission counter ($629), which advances at each pass.

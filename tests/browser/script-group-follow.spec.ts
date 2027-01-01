@@ -116,3 +116,32 @@ for(const always of [false,true])test(`a follower routes around the yard fence w
   return Math.hypot(a.x-b.x,a.y-b.y)<5?'near':JSON.stringify({a,b,seek:p.seekRoute,collisions});
  },ped),{timeout:12000}).toBe('near');
 });
+
+test('mission cleanup prevents an old follower from boarding as a street recruit',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const handle=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position,m=g.missionForProfiling();
+  const h=m.peds.create(4,'MALE01',{x:p.x+2,y:-p.z,z:p.y});
+  m.cleanupPeds.add(h);
+  return h;
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),handle);
+ await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setGroupMember(w.getPlayerGroup(),h);
+ },handle);
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h)?.follow,handle);
+ const result=await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),crowd=g.pedestrians(),old=m.peds.entity(h);
+  m.runtime.world.missionCleanUp();
+  return {
+   released:crowd.scanPeds.includes(old)&&!old.mission,
+   follows:old.follow,member:m.playerGroup.isFollower(h),
+   canBoard:crowd.followers().some((p:any)=>p.id===old.id),
+  };
+ },handle);
+ expect(result).toEqual({released:true,follows:false,member:false,canBoard:false});
+});

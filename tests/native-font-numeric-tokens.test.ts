@@ -12,3 +12,9 @@ test('the stock ZERO2 fuel label draws without its unfilled numeric token',()=>{
 test('number insertion precedes font parsing, while adjacent palette tokens remain available to script text',()=>{
  expect(gxtHudText(insertNumbers('~r~REWARD $~1~',500),true)).toBe('~r~REWARD $500');expect(gxtHudText('FUEL ~1~~r~ready~s~',true)).toBe('FUEL ~r~ready~s~');expect(gxtHudText('literal ~1')).toBe('literal ~1');
 });
+test.each([['BB_05','1 Pointer!'],['BB_04','2 Pointer!!']])('basketball %s keeps the points between colour tags', (key,label)=>{
+ const text=new NativeText(readGxt(readFileSync('public/play/world/files/text/american.gxt')));
+ const result=insertNumbers(text.get(key),7,2);
+ expect(gxtHudText(result)).toBe(label+' Distance 7.2m');
+ expect(gxtHudText(result,true)).toBe('~b~'+label+'~s~ Distance 7.2m');
+});

@@ -1,6 +1,6 @@
 import {test,expect} from 'vitest';
 import {readFile} from 'node:fs/promises';
-import {readPopulationCycle,preparePopulationCycle,populationCycleAt,populationTimeSlot,gangCarShare,dominantGang,zonePercentages,copCarShare,populationTargets,newPedTypeOrder,gangToCreateMembersOf} from '../src/assets/populationCycle';
+import {readPopulationCycle,preparePopulationCycle,populationCycleAt,populationTimeSlot,gangCarShare,trafficGang,dominantGang,zonePercentages,copCarShare,populationTargets,newPedTypeOrder,gangToCreateMembersOf} from '../src/assets/populationCycle';
 const source=()=>readFile('public/play/world/files/vehicles/popcycle.dat','utf8');
 test('all native population rows preserve source order and scheduling identities',async()=>{
  const raw=readPopulationCycle(await source()),prepared=preparePopulationCycle(raw);
@@ -117,4 +117,17 @@ test('the gang to create members of is the one furthest below its share of the z
  expect(gangToCreateMembersOf([255,255,0],[3,0,0],4)).toBe(1);
  expect(gangToCreateMembersOf([100,255,0],[0,0,0],0)).toBe(1);
  expect(gangToCreateMembersOf([0,0],[0,0],4)).toBe(-1);expect(gangToCreateMembersOf(undefined,[],4)).toBe(-1);
+});
+
+test('ChooseModel uses the cumulative gang strengths and keeps an exact boundary in the earlier slot',()=>{
+ const pick=(roll:number)=>trafficGang([25,0,50,25],()=>roll);
+ expect(pick(0)).toBe(0);
+ expect(pick(.25)).toBe(0);
+ expect(pick(.27)).toBe(2);
+ expect(pick(.75)).toBe(2);
+ expect(pick(.77)).toBe(3);
+ // In the PC loop the comparison is strict even for a zero first slot.
+ expect(trafficGang([0,255],()=>0)).toBe(0);
+ expect(trafficGang([0,255],()=>.5)).toBe(1);
+ expect(trafficGang([0,0],()=>{throw Error('Unexpected roll');})).toBe(-1);
 });

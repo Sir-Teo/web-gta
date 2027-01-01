@@ -1,3 +1,4 @@
+import {nativePlanarDistanceSquared} from './nativeObjectSearch';
 import type {Vec3} from '../core/math';
 import type {NativeVelocityDelta} from './nativeWheelMotion';
 /* A trailer's tow link (CVehicle::UpdateTrailerLink and UpdateTractorLink, unreversed in gta-reversed; iOS 0x100481eb4
@@ -6,11 +7,11 @@ import type {NativeVelocityDelta} from './nativeWheelMotion';
  * points, weighted by the trailer's share of their mass, then the trailer all of it; then a second pass pulls the two
  * points together, the trailer by 0.3 and the tractor by 0.1 of their distance a step. Each impulse is the one that
  * stops the point's speed along its direction (1 / (1/m + |r × n|²/I), as ApplyForce takes it). The link breaks when
- * the points are further apart than max(timestep, 0.7), when the two point more than about 114° apart (forward·forward
- * under -0.4), or when one rolls over the other (up·up under 0). The baggage trailers' links carry nothing vertical.
+ * the points are further apart than max(timestep, 0.7), when the two point more than about 107° apart (PC Vehicle.cpp:6094,
+ * forward·forward under -0.3, mobile uses -0.4), or when one rolls over the other (up·up under 0). The baggage trailers' links carry nothing vertical.
  * Hitching (CTrailer::ScanForTowLink, SetTowLink, GetTowHitchPos, GetTowBarPos and CAutomobile::GetTowBarPos) is
  * reversed. */
-export const TOW_LINK_BREAK_DISTANCE=.7,TOW_LINK_MIN_FORWARD_DOT=-.4;
+export const TOW_LINK_BREAK_DISTANCE=.7,TOW_LINK_MIN_FORWARD_DOT=Math.fround(-.3);
 export const TRAILER_LINK_PULL=.3,TRACTOR_LINK_PULL=.1;
 /** ProcessControl runs the tractor's half only while one of the two moves: the tractor at all, the trailer by |v|² over this. */
 export const TOWED_MOVING_SPEED_SQ=.01;
@@ -19,13 +20,22 @@ export const BAGGAGE_TRAILER_TOWED_RATIO=-1000;
 /** TRAILER_TOWED_MINRATIO: while towed the legs' reach stays at least this. */
 export const TRAILER_TOWED_MINRATIO=.9;
 /** CTrailer::ScanForTowLink: a tow bar within these of the hitch (across, and up or down) takes the trailer. */
-export const RELINK_TRAILER_DIFF_LIMIT_XY=.4,RELINK_TRAILER_DIFF_LIMIT_Z=1,TOW_LINK_SCAN_RANGE=10;
+export const RELINK_TRAILER_DIFF_LIMIT_XY=.4,RELINK_TRAILER_DIFF_LIMIT_Z=1,TOW_LINK_SCAN_RANGE=10,TOW_LINK_SCAN_MAX_ENTITIES=16;
 /** TRAILER_TOWBAR_OFFSET_Y: a baggage trailer's own tow bar, this far behind its bounds. */
 export const TRAILER_TOWBAR_OFFSET_Y=-.05;
 export const MODEL={linerun:403,baggage:485,petro:514,rdtrain:515,towtruck:525,tractor:531,utility:552,tug:583,artict3:591,
  bagboxa:606,bagboxb:607,tugstair:608,farmtr1:610,utiltr1:611} as const;
 
 const f=Math.fround;
+export const HOIST_DOWN=20000,HOIST_LOADED_LIMIT=10000,HOIST_ENGAGED=HOIST_DOWN-100;
+export const hasTowHoist=(model:number)=>model===MODEL.towtruck||model===MODEL.tractor;
+/** PC Automobile.cpp:7928. The car gun stick lowers the arm three times
+ * as fast as it raises it. Once loaded only half its travel is available. */
+export function stepTowHoist(height:number,stick:number,timeStep:number,loaded:boolean){
+ if(Math.abs(stick)<=10)return height;
+ const move=Math.trunc(f(f(timeStep)*(stick>0?2:6)*stick));
+ return stick>0?Math.max(loaded?HOIST_LOADED_LIMIT:0,height-move):Math.min(HOIST_DOWN,height-move);
+}
 const add=(a:Vec3,b:Vec3):Vec3=>({x:f(a.x+b.x),y:f(a.y+b.y),z:f(a.z+b.z)});
 const sub=(a:Vec3,b:Vec3):Vec3=>({x:f(a.x-b.x),y:f(a.y-b.y),z:f(a.z-b.z)});
 const scale=(a:Vec3,k:number):Vec3=>({x:f(a.x*k),y:f(a.y*k),z:f(a.z*k)});
@@ -34,6 +44,14 @@ const cross=(a:Vec3,b:Vec3):Vec3=>({x:f(f(a.y*b.z)-f(a.z*b.y)),y:f(f(a.z*b.x)-f(
 /** CVector::Normalise: a zero vector becomes (1, 0, 0). */
 const normalise=(a:Vec3):Vec3=>{const sq=dot(a,a);return sq>0?scale(a,f(1/Math.sqrt(sq))):{x:1,y:0,z:0};};
 
+/** PC Trailer.cpp:245. Luggage carts steer through the shorter angle
+ * between the two headings. A trailer with legs shares the cab's brake. */
+export function trailerControls(brake:number,headingDifference?:number){
+ let steerAngle=headingDifference??0;
+ if(steerAngle>Math.PI)steerAngle-=2*Math.PI;
+ else if(steerAngle< -Math.PI)steerAngle+=2*Math.PI;
+ return {steerAngle,gas:0,brake:headingDifference===undefined?brake:0,handbrake:false};
+}
 /** One vehicle as the link reads it, in world-aligned native axes: its origin, axes, move and turn speed (units and
  * radians a 50th of a second), centre of mass (an offset from the origin), mass and turn mass. */
 export interface TowBody {position:Vec3;forward:Vec3;up:Vec3;linear:Vec3;angular:Vec3;centerOfMass:Vec3;mass:number;turnMass:number}
@@ -82,8 +100,9 @@ export function tractorLinkImpulse(pair:TowLinkPair,match:boolean,pull:boolean){
  return linkImpulse(pair.tractor,bar,flatten(pair,speed));
 }
 /** CTrailer::ScanForTowLink's test of a tow bar against the hitch. */
-export function towBarReachesHitch(bar:Vec3,hitch:Vec3){
- return Math.hypot(bar.x-hitch.x,bar.y-hitch.y)<RELINK_TRAILER_DIFF_LIMIT_XY&&Math.abs(hitch.z-bar.z)<RELINK_TRAILER_DIFF_LIMIT_Z;
+export function towBarReachesHitch(bar:Vec3,hitch:Vec3,limit=RELINK_TRAILER_DIFF_LIMIT_XY){
+ const xy=f(Math.sqrt(nativePlanarDistanceSquared(hitch,bar)));
+ return xy<f(limit)&&Math.abs(f(f(hitch.z)-f(bar.z)))<RELINK_TRAILER_DIFF_LIMIT_Z;
 }
 /** What a vehicle's tow points are made from (model space, native axes). */
 export interface TowModel {
@@ -103,18 +122,19 @@ export function towHitchPoint(self:TowModel,checkModelInfo:boolean,other?:TowMod
  return checkModelInfo?{x:0,y:f(self.boundsMax[1]-.5),z:f(.5-self.frontHeightAboveRoad)}:undefined;
 }
 /** GetTowBarPos in model space. A trailer's own only on the baggage trailers (or any with `checkModelInfo`); a tow truck's
- * or tractor's behind it at the hoist's height (the hoist is not modelled: down); the misc_a frame on the rigs (PETRO,
+ * or tractor's behind it at the hoist's height; the misc_a frame on the rigs (PETRO,
  * RDTRAIN, LINERUN, ARTICT3), on the Utility Van for its trailer and on the airport tugs for their carts and stairs;
- * otherwise the hitch's point. */
-export function towBarPoint(self:TowModel,checkModelInfo:boolean,other?:TowModel):Vec3|undefined{
+ * otherwise half a unit behind the rear bounds. */
+export function towBarPoint(self:TowModel,checkModelInfo:boolean,other?:TowModel,hoist=0):Vec3|undefined{
  if(self.trailer){
   if(!checkModelInfo&&self.model!==MODEL.bagboxa&&self.model!==MODEL.bagboxb)return undefined;
   return {x:0,y:f(self.boundsMin[1]-TRAILER_TOWBAR_OFFSET_Y),z:f(.5-self.frontHeightAboveRoad)};
  }
- if(self.model===MODEL.towtruck||self.model===MODEL.tractor){
+ if(hasTowHoist(self.model)){
   if(self.model===MODEL.tractor?other?.trailer&&other.model!==MODEL.farmtr1:other?.trailer)return undefined;
-  // TOWTRUCK_HOIST_DOWN_LIMIT's (1 - 0) / 2 + 0.5 with the hoist down.
-  return {x:0,y:f((self.model===MODEL.tractor?-.6:-1.05)+self.boundsMin[1]),z:f(1-self.frontHeightAboveRoad)};
+  // Both models use TRACTOR_OFFSET_Z (0.5), including the tow truck.
+  const height=.5*(1-hoist/HOIST_DOWN)+.5;
+  return {x:0,y:f((self.model===MODEL.tractor?-.6:-1.05)+self.boundsMin[1]),z:f(height-self.frontHeightAboveRoad)};
  }
  if(self.miscA){
   const m=self.model,o=other?.model;
@@ -122,7 +142,7 @@ export function towBarPoint(self:TowModel,checkModelInfo:boolean,other?:TowModel
   if(m===MODEL.utility&&o===MODEL.utiltr1)return self.miscA;
   if((m===MODEL.baggage||m===MODEL.tug||m===MODEL.bagboxa||m===MODEL.bagboxb)&&(o===MODEL.bagboxa||o===MODEL.bagboxb||o===MODEL.tugstair))return self.miscA;
  }
- return towHitchPoint(self,checkModelInfo,other);
+ return checkModelInfo?{x:0,y:f(self.boundsMin[1]-.5),z:f(.5-self.frontHeightAboveRoad)}:undefined;
 }
 /** CTrailer::ProcessControl's leg reach (m_fTrailerTowedRatio2): the legs' extension, but at least 0.9 while towed. */
 export function trailerLegReach(extension:number,towed:boolean){return towed&&extension<TRAILER_TOWED_MINRATIO?TRAILER_TOWED_MINRATIO:extension;}

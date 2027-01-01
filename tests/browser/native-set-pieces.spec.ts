@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('quick set-piece cars launch in their assigned mission and blockers wait for an approaching suspect',async({page})=>{
+test('quick set-piece cars launch in their assigned mission and blockers hold their line until the suspect moves away',async({page})=>{
  test.setTimeout(90000);
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
@@ -38,14 +38,41 @@ test('quick set-piece cars launch in their assigned mission and blockers wait fo
    suspect.car.body.setLinvel({x,y:0,z},true);police.beforeStep(1/60,suspect);
    return {mission:unit.mission,pursuit:unit.pursuit,siren:unit.siren,exiting:unit.leaving.length};
   };
-  return {initial,away:step(10),lateral:step(0,10),boundary:step(-2.5),approaching:step(-2.51)};
+  const states={initial,approaching:step(-10),lateral:step(0,10),boundary:step(2.5)};
+  const pedalStep=(dt:number)=>{
+   police.beforeStep(dt,suspect);
+   return {active:unit.goForwardUntil!==undefined,...blocker.autopilot?.native};
+  };
+  const cutoff=pedalStep(.1-unit.seconds),expired=pedalStep(.001);
+  suspect.car.body.setRotation({x:0,y:0,z:0,w:1},true);
+  suspect.car.body.setLinvel({x:0,y:0,z:0},true);
+  blocker.car.body.setLinvel({x:0,y:0,z:0},true);
+  // The player faces north and crosses the east-facing blocker's line.
+  const cross=(x:number,z:number)=>{
+   suspect.car.body.setTranslation({x:p.x+x,y:p.y,z:p.z+z},true);
+   return pedalStep(1/60);
+  };
+  const ahead=cross(5,10),behind=cross(-5,10),passed=cross(-5,-10);
+  blocker.car.body.setLinvel({x:10,y:0,z:0},true);
+  const brake=cross(5,10);
+  suspect.car.body.setTranslation({x:p.x+20,y:p.y+25,z:p.z},true);
+  return {...states,cutoff,expired,ahead,behind,passed,brake,away:step(2.51)};
  });
  expect(blocking.initial).toBe('forwardBack');
+ const forward={gas:.5,brake:0,steerAngle:0,handbrake:false};
+ expect(blocking.cutoff).toEqual({...forward,active:true});
+ expect(blocking.expired).toEqual({...forward,active:false});
  const waiting={mission:'forwardBack',pursuit:'block',siren:false,exiting:0};
- expect(blocking.away).toEqual(waiting);
+ expect(blocking.approaching).toEqual(waiting);
  expect(blocking.lateral).toEqual(waiting);
  expect(blocking.boundary).toEqual(waiting);
- expect(blocking.approaching).toEqual({...waiting,mission:'close'});
+ expect(blocking.away).toEqual({...waiting,mission:'close'});
+ for(const pedals of [blocking.ahead,blocking.behind,blocking.passed,blocking.brake])
+  expect(pedals).toMatchObject({active:false,steerAngle:0});
+ expect(blocking.ahead.gas).toBeCloseTo(.5);
+ expect(blocking.behind.gas).toBeCloseTo(-.5);
+ expect(blocking.passed).toMatchObject({gas:0,brake:0,handbrake:false});
+ expect(blocking.brake).toMatchObject({gas:0,brake:1,handbrake:true});
 });
 
 test('slow set-piece cars switch phases before ordering the crew out and stay stopped when wanted clears',async({page})=>{
@@ -68,22 +95,28 @@ test('slow set-piece cars switch phases before ordering the crew out and stay st
   if(!car)throw new Error('Slow set-piece car could not spawn');
   const unit=police.units.find((u:any)=>u.car===car),at=car.car.body.translation();
   g.placePlayer(2495,g.groundAt(2495,1666,60),1666);
-  car.car.body.setTranslation({x:2488.49,y:at.y,z:1666},true);
-  police.beforeStep(1/60);
-  const enRoute=unit.mission;
   car.car.body.setTranslation({x:2488.5,y:at.y,z:1666},true);
   police.beforeStep(1/60);
-  const arrival={mission:unit.mission,leaving:unit.leaving.length};
+  const enRoute=unit.mission;
+  car.car.body.setTranslation({x:2488.51,y:at.y,z:1666},true);
   police.beforeStep(1/60);
+  const arrival={mission:unit.mission,leaving:unit.leaving.length};
+  const boundary=(distance:number)=>{
+   car.car.body.setTranslation({x:2495-distance,y:at.y,z:1666},true);
+   police.beforeStep(1/60);
+   return unit.mission;
+  };
+  const near=boundary(13),far=boundary(70);
+  boundary(12.99);
   const stop={mission:unit.mission,leaving:unit.leaving.map((entry:any)=>entry.seat),cruise:unit.cruise,
    driverDelay:unit.driverExitAt-unit.seconds};
   g.setWantedLevel(0);
   police.beforeStep(1/60);
   const clear={mission:unit.mission,throttle:car.autopilot?.throttle,handbrake:car.autopilot?.handbrake};
   for(let frame=0;frame<300&&unit.driverExitAt!==undefined;frame++)police.beforeStep(1/60);
-  return {enRoute,arrival,stop,clear,driverLeaving:unit.leaving.some((entry:any)=>entry.seat===0)};
+  return {enRoute,arrival,near,far,stop,clear,driverLeaving:unit.leaving.some((entry:any)=>entry.seat===0)};
  });
- expect(result).toMatchObject({enRoute:'slowly1',arrival:{mission:'slowly2',leaving:0},
+ expect(result).toMatchObject({enRoute:'slowly1',near:'slowly2',far:'slowly2',arrival:{mission:'slowly2',leaving:0},
   stop:{mission:'stopForever',leaving:[1],cruise:0},clear:{mission:'stopForever',throttle:0,handbrake:true},driverLeaving:true});
  expect(result.stop.driverDelay).toBeGreaterThanOrEqual(3);
  expect(result.stop.driverDelay).toBeLessThan(5);
@@ -91,7 +124,7 @@ test('slow set-piece cars switch phases before ordering the crew out and stay st
 
 // CSetPieces: with one star on foot inside the set piece at (2295–2302, −1772 to −1761), two cops appear at its spawn
 // points (2263, −1780) and (2327, −1821).
-test('a foot set piece starts at zero stars and sends both cops after a failed pair retries',async({page})=>{
+test('a foot ambush requires a star and retries a failed pair without a cooldown',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  const state=()=>page.evaluate(()=>(window as any).__game.state());
@@ -107,7 +140,9 @@ test('a foot set piece starts at zero stars and sends both cops after a failed p
  const before=(await officers()).length;
  await page.evaluate(()=>{
   const g=(window as any).__game,crowd=g.pedestrians(),original=crowd.spawnOfficer;
-  g.__pair={first:null,failed:false};
+  const index=g.setPieces().pieces.findIndex((p:any)=>Math.hypot(p.spawn1[0]-2263,p.spawn1[1]+1780)<2&&Math.hypot(p.spawn2[0]-2327,p.spawn2[1]+1821)<2);
+  if(index<0)throw Error('Missing alley pair');
+  g.__pair={first:null,failed:false,index};
   crowd.spawnOfficer=async function(...args:any[]){
    const at=args[2];
    if(args[6]&&Math.hypot(at.x-2327,at.z-1821)<2){g.__pair.failed=true;g.__pair.wanted=g.state().wanted.level;return false;}
@@ -123,15 +158,17 @@ test('a foot set piece starts at zero stars and sends both cops after a failed p
  await page.waitForTimeout(1500);
  // A region swap near the alley fence can pause on its obstruction check; the previous terrain stays usable.
  if((await state()).paused)await page.getByRole('button',{name:'Resume game',exact:true}).click();
- await page.waitForFunction(()=>{const g=(window as any).__game;return g.__pair.failed&&g.setPieces().lastGeneration.some((t:number)=>t>0);});
+ expect(await page.evaluate(()=>{const g=(window as any).__game;return [g.__pair.failed,g.setPieces().lastGeneration[g.__pair.index]];})).toEqual([false,0]);
+ await page.evaluate(()=>{(window as any).__game.setWantedLevel(1);});
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.__pair.failed&&!g.pedestrians().people.some((p:any)=>p.id===g.__pair.first?.id);});
  const failed=await page.evaluate(()=>{
   const g=(window as any).__game,{first,failed,restore,wanted}=g.__pair;
   const remains=g.pedestrians().people.some((p:any)=>p.id===first?.id);
   restore?.();
-  g.setWantedLevel(1);
-  return {grace:first?.grace,failed,remains,wanted};
+  return {grace:first?.grace,failed,remains,wanted,last:g.setPieces().lastGeneration[g.__pair.index]};
  });
- expect(failed).toMatchObject({failed:true,remains:false,wanted:0});
+ expect(failed).toMatchObject({failed:true,remains:false,wanted:1,last:0});
+ await page.waitForFunction(()=>{const g=(window as any).__game;return g.setPieces().lastGeneration[g.__pair.index]>0;});
  expect(failed.grace).toBeCloseTo(10);
  await expect.poll(async()=>(await officers()).length,{timeout:30000}).toBeGreaterThanOrEqual(before+2);
  const cops=await officers();expect(cops.length).toBeGreaterThanOrEqual(before+2);

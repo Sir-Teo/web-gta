@@ -1,16 +1,22 @@
 import {test,recordScenario} from './recordScenario';
 import {expect} from '@playwright/test';
+import {tapDanceCues} from './danceInput';
 import {endStoryMission} from './freeRoam';
 import {STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../../src/engine/ScmGameState';
+
+const touch=process.env.MUSIC1_TOUCH==='1';
+if(touch)test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
 
 test('MUSIC1 answers the DJ, plays the dance track and delivers the sound van',async({page},info)=>{
  test.skip(process.env.SWEEP_VERIFY_MUSIC1!=='1','Whole beach mission with dialogue, rhythm inputs and van delivery');
  test.setTimeout(480000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await page.goto(touch?'/?touch=1':'/');
+ const explore=page.getByRole('button',{name:'Explore San Andreas',exact:true});
+ if(touch)await explore.tap({timeout:90000});else await explore.click({timeout:90000});
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.state().player.grounded);
- await recordScenario(page,31,'direct launch, staged travel to beach and garage, Yes replies and keyboard taps timed to the dance, assisted van entry');
+ await recordScenario(page,31,`direct launch, staged travel to beach and garage, Yes replies and ${touch?'touchscreen':'keyboard'} taps timed to the dance, assisted van entry`);
  const stats={pass:STAT_MISSIONS_PASSED,progress:STAT_PROGRESS_MADE,respect:STAT_RESPECT_MISSION};
  const before=await page.evaluate(({pass,progress,respect})=>{
   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
@@ -20,9 +26,10 @@ test('MUSIC1 answers the DJ, plays the dance track and delivers the sound van',a
  },stats);
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.active.some(({thread}:any)=>thread.name==='MUSIC1'));
  let last='',next=0,answer=0,finished:any,boarded=false,departed=false,scriptedDrive=false;
+ let touchTaps=0;
  const shots=new Set<string>();
  await expect.poll(async()=>{
-  const s=await page.evaluate(({pass,progress,respect})=>{
+  const s=await page.evaluate(({pass,progress,respect,touch})=>{
    const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
    const t=r.active.find(({thread}:any)=>thread.name==='MUSIC1')?.thread;
    const dance=r.active.find(({thread}:any)=>thread.name==='DANCE')?.thread;
@@ -50,7 +57,7 @@ test('MUSIC1 answers the DJ, plays the dance track and delivers the sound van',a
      w.setCarCoordinatesNoOffset(van,f(52),f(53),f(54)+.8);w.setVehicleForwardSpeed(van,0);action='deliver';
     }
    }
-   if(dance&&!g.danceInput){
+   if(!touch&&dance&&!g.danceInput){
     const tap=g.danceInput={last:-1,held:'',count:0,release:0};
     const tick=()=>{
      const thread=r.active.find(({thread}:any)=>thread.name==='DANCE')?.thread;
@@ -73,11 +80,23 @@ test('MUSIC1 answers the DJ, plays the dance track and delivers the sound van',a
     dance:dance?.ip,beat:[d(13),d(14),d(15),d(18),d(22)],stick:a(9534),score:a(5296),taps:g.danceInput?.count,won:i(199),
     passed:r.game.missionPassedKey,passes:r.game.stats.get(pass),progress:r.game.stats.get(progress),respect:r.game.stats.get(respect),loc:a(455),
     failed:m.snapshot().gaveUp,skipped:m.snapshot().skipped};
-  },stats);
+  },{...stats,touch});
+  if(touch&&s.dance&&!touchTaps){
+   await expect(page.locator('.rhythm-up')).toBeVisible({timeout:20000});
+   touchTaps=await tapDanceCues(page,Infinity,async()=>{
+    await expect(page.getByRole('button',{name:'Hold to quit'})).toBeVisible();
+    await page.screenshot({path:info.outputPath('dance.png')});
+   });
+   expect(touchTaps).toBeGreaterThan(5);
+  }
   if(s.van&&s.boarding===s.van)boarded=true;
   if(s.action==='deliver'&&s.boarding!==s.van)departed=true;
   if(s.drive?.driver&&s.drive.physics&&s.drive.traction===2)scriptedDrive=true;
-  if(s.waiting&&Date.now()>answer){await page.keyboard.press('y',{delay:100});answer=Date.now()+800;}
+  if(s.waiting&&Date.now()>answer){
+   if(touch)await page.locator('.reply-yes').tap({timeout:5000});
+   else await page.keyboard.press('y',{delay:100});
+   answer=Date.now()+800;
+  }
   const key=[s.flags,s.control,s.waiting,!!s.dance,s.disrupted,s.drive?.step,s.drive?.driver].join('-');
   if(last!==key||s.action||Date.now()>next||!s.active){console.log('MUSIC1',JSON.stringify(s));last=key;next=Date.now()+5000;}
   const shot=s.dance&&s.taps>5?'dance':s.waiting?'conversation':s.disrupted?'disrupted':s.drive?.driver?'garage':s.won?'won':'';
@@ -90,6 +109,6 @@ test('MUSIC1 answers the DJ, plays the dance track and delivers the sound van',a
  expect(finished).toMatchObject({active:false,control:true,failed:[],skipped:[],passed:'STRAP_1',won:1,disrupted:0,
   passes:before.passes+1,progress:before.progress+1,respect:before.respect+3,loc:before.loc+1});
  expect(finished.score).toBeGreaterThanOrEqual(2500);
- expect(finished.taps).toBeGreaterThan(0);
+ expect(touch?touchTaps:finished.taps).toBeGreaterThan(0);
  await page.screenshot({path:info.outputPath('delivered.png')});
 });

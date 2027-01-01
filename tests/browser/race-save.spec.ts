@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {expect,type Page} from '@playwright/test';
 import {test,recordScenario,finishScenario} from './recordScenario';
 import {play,saveAtDisc,startAtPine} from './angelPine';
@@ -172,8 +173,19 @@ test('the Lowrider Race keeps the best result through the Ganton save disc',asyn
   return {x,y,z};
  });
  await saveAtDisc(page,disc);
- expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro)).toMatchObject({
-  stage:11,lowriderRace:{position:1,seconds:before.seconds}
+ // A parked mission vehicle requires the full campaign format. Check the
+ // same result in the stored bytes before letting MAIN run on reload.
+ const saved=await page.evaluate(()=>{
+  const {intro,campaign}=JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation;
+  if(!campaign)return intro;
+  const bytes=Uint8Array.from(atob(campaign.globals),c=>c.charCodeAt(0));
+  const globals=new DataView(bytes.buffer),at=(offset:number)=>globals.getInt32(offset-8,true);
+  return {version:campaign.version,story:at(1828),lastPassed:campaign.passed,
+   lowriderRace:{position:at(8840),seconds:at(8960)}};
+ });
+ expect(saved).toMatchObject({
+  ...(saved?.version===1?{version:1,story:1,lastPassed:'CESAR_1'}:{stage:11}),
+  lowriderRace:{position:1,seconds:before.seconds}
  });
  await page.reload();await play(page);
  const after=await read();console.log('loaded',JSON.stringify(after));
@@ -184,4 +196,39 @@ test('the Lowrider Race keeps the best result through the Ganton save disc',asyn
   key:'CESAR_1',cesar:false,money:before.money,control:true,errors:[],skips:[],faults:[]};
  expect(before).toMatchObject(record);
  expect(after).toMatchObject(record);
+});
+
+// Use the unmodified mobile slot exported at the finish by high-stakes-touch.mjs.
+// A house slot in the same profile could conceal a failed resume.
+test('Resume returns the Lowrider Race winner to the driver seat on the pier',async({page},info)=>{
+ const path=process.env.SWEEP_CESAR1_AUTOSAVE;
+ test.skip(!path,'Requires pier-autosave.json from the touch replay');
+ test.setTimeout(115000);
+ const raw=readFileSync(path!,'utf8'),{savedLocation:location,auto,money}=JSON.parse(raw);
+ expect(auto).toMatchObject({kind:'mission',script:'CPRACE'});
+ const {vehicles,globals}=location.campaign;
+ const car=vehicles.rows.find((v:{handle:number})=>v.handle===vehicles.driver);
+ const seconds=Buffer.from(globals,'base64').readInt32LE(8960-8);
+ expect(seconds).toBeGreaterThan(0);
+ expect(seconds).toBeLessThan(999999999);
+ await page.addInitScript(text=>localStorage.setItem('web-gta.progress.v1.autosave',text),raw);
+ await page.goto('/?touch=1&campaign');
+ await page.getByRole('button',{name:'Resume',exact:true}).tap({timeout:40000});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,m=g?.missionForProfiling();
+  return m?.playerControl&&!g.state().terrainHold&&!g.state().fadeAlpha&&!m.runtime.missionRunning;
+ },undefined,{timeout:60000});
+ const after=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world,ride=w.pedVehicle(1);
+  return {ride,p:w.pedPosition(1),driver:ride&&w.vehicleDriver(ride),model:ride&&m.vehicles.modelOf(ride),
+   money:g.sim.money,key:r.game.missionPassedKey,record:[1828,8840,8960,9200,9320].map(a=>r.globals.getInt32(a,true)),
+   stats:[147,0,258,259].map(a=>r.game.stats.get(a)),faults:g.state().subsystemFaults,skips:[...m.skipped.values()],errors:m.gaveUp};
+ });
+ console.log('pier',JSON.stringify(after));
+ expect(after).toMatchObject({ride:vehicles.driver,driver:1,model:car.model,money,key:'CESAR_1',
+  record:[1,1,seconds,1,1],stats:[location.campaign.ints[147-120],location.campaign.floats[0],1,seconds],
+  errors:[],skips:[],faults:[]});
+ expect(Math.hypot(after.p.x-location.x,after.p.y-location.y)).toBeLessThan(2);
+ expect(Math.hypot(after.p.x-370,after.p.y+2030)).toBeLessThan(35);
+ await page.screenshot({path:info.outputPath('resumed.png')});
 });

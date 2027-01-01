@@ -43,6 +43,7 @@ export interface IntroCheckpoint {
  stage?:1|2|3|4|5|6|7|8|9|10|11|12|13|14;
  attempts?:number;
  lastPassed?:string;
+ pedRelationshipVersion?:2;
  pedRelationships?:ReturnType<typeof capturePedRelationships>;
  nodeSwitches?:ReturnType<typeof readPathSwitches>;
  parked?:ReturnType<typeof parkedSwitches>;
@@ -184,13 +185,16 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
    saved.denise={rating,progress,carHelp:carHelp===true};
   }
  }
- const {oysterDates,pedRelationships}=value as Partial<IntroCheckpoint>;
+ const {oysterDates,pedRelationships,pedRelationshipVersion}=value as Partial<IntroCheckpoint>;
  if(kept.includes('oystersAwarded')&&Array.isArray(oysterDates)&&oysterDates.length===4&&
     oysterDates.every(row=>Array.isArray(row)&&row.length===2&&Number.isInteger(row[0])&&
      (row[0]===-999||row[0]>=-100&&row[0]<=100)&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=100)){
   saved.oysterDates=oysterDates.map(([rating,progress])=>[rating,progress]);
  }
- if(validPedRelationships(pedRelationships))saved.pedRelationships=structuredClone(pedRelationships);
+ if(validPedRelationships(pedRelationships)){
+  saved.pedRelationships=structuredClone(pedRelationships);
+  if(pedRelationshipVersion===2)saved.pedRelationshipVersion=2;
+ }
  const nodeSwitches=readPathSwitches((value as Partial<IntroCheckpoint>).nodeSwitches);
  if(nodeSwitches)saved.nodeSwitches=nodeSwitches;
  const parked=readParkedSwitches((value as Partial<IntroCheckpoint>).parked);
@@ -230,13 +234,14 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  if(g.getInt32(544*4,true)>0||g.getInt32(1499*4,true)===1)return;
  // GF_MEETING sets bits 1–4 for the optional partners. GFAGNT owns
  // their home blips, rewards (21–24) and car hints (26–29). Keep these
- // in one campaign snapshot. Denise has her own compact record.
+ // in one campaign snapshot. The compact record still supports older
+ // saves and the interval before Denise gets her first home marker.
  const partners=g.getUint32(1624,true);
  if(partners&(0x1e|(0x1e<<20)|(0x1e<<25)))return;
- // GFAGNT records individual date outcomes and breakups separately from
- // the rating. Keep them with the home marker so respawning it cannot
- // double-count an active or lifetime relationship (stats 184 and 186).
- if([185,187,188,189].some(id=>runtime.game.stats.get(id)>0))return;
+ // GFAGNT +144052 creates the first home marker and awards stats 184,
+ // 186 and girlfriend respect (65) together. Keep the marker, counters
+ // and running script together from the first award, even before a date.
+ if([184,185,186,187,188,189].some(id=>runtime.game.stats.get(id)>0))return;
  // Missions 3–6 seed their arcade leaderboards on first use. Keep each
  // switch with its score, level and initials arrays in the full save.
  if([21416,21700,24636,25620].some(at=>at+4<=g.byteLength&&g.getInt32(at,true)===1))return;
@@ -256,7 +261,7 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  const flags:OpeningFlag[]=flagNames.filter(key=>g.getInt32(OPENING_FLAGS[key],true)===1);
  // CRASH_1 sets one pending event bit. Other events share this word.
  if(g.getUint32(1624,true)&1)flags.push('denisePending');
- return readIntroCheckpoint({flags,pedRelationships:capturePedRelationships(runtime),nodeSwitches:compactPathSwitches(runtime),parked:parkedSwitches(runtime.game.carGenerators,nowMs),
+ return readIntroCheckpoint({flags,pedRelationshipVersion:2,pedRelationships:capturePedRelationships(runtime),nodeSwitches:compactPathSwitches(runtime),parked:parkedSwitches(runtime.game.carGenerators,nowMs),
   phoneTimerAge:nowMs===undefined?undefined:pendingPhoneAge(g,nowMs),
   missionPassedAge:nowMs===undefined?undefined:runtime.game.missionPassedAge(nowMs),
   maximumWantedLevel:maximumChaosLevel===MAXIMUM_CHAOS[maximumWantedLevel]?maximumWantedLevel:undefined,
@@ -453,7 +458,7 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
  clear(439);clear(1717);
  const save=radar.setShortRangeCoordBlip(BLIP_CONTACT_POINT,at(886,904,922),BLIP_DISPLAY_BLIPONLY);
  radar.setSprite(save,35);put(1717,save);
- restorePedRelationships(runtime,g,saved.pedRelationships);
+ restorePedRelationships(runtime,g,saved.pedRelationships,saved.pedRelationshipVersion);
  restorePathSwitches(runtime,saved.nodeSwitches,0);
  for(const close of openingDoors)close();
  runtime.world?.switchEntryExit?.('CARLS',true);

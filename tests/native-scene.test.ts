@@ -6,6 +6,7 @@ import type * as THREE from 'three';
 import { readDff } from '../src/assets/dff';
 import { readCol, type ColModel } from '../src/assets/col';
 import { PED_ATTRACTOR } from '../src/assets/twoDEffect';
+import {ignoreCameraObject,registerObjectCamera} from '../src/simulation/objectCamera';
 import { installNativeScene } from '../src/simulation/nativeScene';
 import {populationAttractorOwners} from '../src/simulation/nativeObjectSearch';
 import {nativeSceneDestination,assertNativeSceneSupport,assertInstalledSceneSupport,assertInstalledPedClearance,assertInstalledBoatClearance} from '../src/simulation/nativeSceneDestination';
@@ -279,6 +280,40 @@ test('native scene rollback removes earlier objects when later visual bounds fai
   const invalid = makePart(); invalid.placements[0].position[0] = 1e7;
   expect(() => installNativeScene(world, scene, [makePart(), invalid])).toThrow('bounds');
   expect(scene.children).toHaveLength(0); expect(world.bodies.len()).toBe(0); expect(world.colliders.len()).toBe(0);
+});
+test('the camera tests promoted objects even after they return to the fixed scenery index',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const part=makePart(),installed=installNativeScene(world,new Scene(),[part]);
+  try{
+    installed.setObjectData(indexObjectData(readObjectData(part.name+' 100 200 .99 .1 50 0 1 0 0 1 0 0')));
+    const [handle]=installed.sources.keys(),body=world.getCollider(handle).parent()!,zero={x:0,y:0,z:0};
+    const ignored=()=>[ignoreCameraObject(body,false),ignoreCameraObject(body,true)];
+    expect(ignored()).toEqual([false,false]);
+    expect(installed.uprootPlacement(handle,{mass:100,turnMass:200,elasticity:.1,damping:0,linvel:zero,angvel:zero})).toBe(true);
+    expect(ignored()).toEqual([false,true]);
+    for(let i=0;i<11;i++)installed.settleMoving();
+    expect(body.isFixed()).toBe(true);
+    expect(ignored()).toEqual([false,true]);
+  }finally{installed.dispose();}
+});
+test('camera object modes use the resolved info byte, keeping garage doors and unlisted models',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+  const sample=(values:Parameters<typeof registerObjectCamera>[2],flags=0)=>{
+    registerObjectCamera(body,flags,values);
+    return [ignoreCameraObject(body,false),ignoreCameraObject(body,true)];
+  };
+  const data=indexObjectData(readObjectData(readFileSync('public/play/world/files/object.dat','utf8')));
+  const model=(name:string)=>data.get(name)!.values;
+  expect(sample(model('veg_palmkb2'))).toEqual([true,true]);
+  expect(sample(model('nf_ped_coll'))).toEqual([false,true]);
+  expect(sample(model('portakabin'))).toEqual([false,false]);
+  expect(sample({cameraAvoid:259})).toEqual([true,false]);
+  expect(sample(model('kmb_frontgate'))).toEqual([true,true]);
+  expect(sample(model('carrier_door_sfse'))).toEqual([true,true]);
+  expect(sample({...model('kmb_frontgate'),cameraAvoid:0})).toEqual([false,false]);
+  expect(sample(model('nf_ped_coll'),0x800)).toEqual([false,false]);
+  expect(sample(undefined)).toEqual([false,false]);
 });
 test('routine matrix refresh skips static placements while an uprooted prop updates its own mesh', () => {
   world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });

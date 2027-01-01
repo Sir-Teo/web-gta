@@ -6,7 +6,7 @@ import {readPedAnimGroups,pedLocomotion} from './pedAnimGroups';
 import {readPedsIde,readPedGroups,readPedStats,readPopcycleGroups,pedCanDriveClass} from './pedGroups';
 import {openWeaponAssets} from '../weapons/assets';
 import {worldPaths} from './worldPaths';
-import {loadWorldAnimationBlock,loadWorldPedAnimations} from './worldPedAnimations';
+import {loadedArchiveAnimationBlock,loadWorldAnimationBlock,loadWorldPedAnimations} from './worldPedAnimations';
 import {DEFAULT_DECISION_MAKER_FILES,readDecisionMaker,readPedRelationships} from '../ped/nativeDecisionMaker';
 import type {CharacterSource} from '../render/NativeCharacter';
 
@@ -184,18 +184,21 @@ async function readCivilianCatalog(source:WorldSource){
  /** A clip from an animation block a script asked for (REQUEST_ANIMATION, then TASK_PLAY_ANIM's file and name):
   * PED is ped.ifp itself, and any other block is its own .ifp in the archive, with name-only tracks resolved through
   * ped.ifp's skeleton. Nothing when the block or the clip is missing. */
- const scriptAnimation=async(file:string,name:string)=>{
+ const loadedScriptAnimation=(file:string,name:string):NativeAnimation|undefined=>{
   const block=file.toLowerCase(),wanted=name.toLowerCase();
   if(block==='ped')return animations[wanted];
-  const animationPack=await loadWorldAnimationBlock(source,block).catch(()=>undefined);
-  const clip=animationPack?.animations.find(c=>c.name.toLowerCase()===wanted);
+  const clip=loadedArchiveAnimationBlock(source,block)?.animations.find(c=>c.name.toLowerCase()===wanted);
   if(!clip)return undefined;
   try{return resolveTrackBones(clip,pack);}catch{return clip;}
+ };
+ const scriptAnimation=async(file:string,name:string)=>{
+  if(file.toLowerCase()!=='ped')await loadWorldAnimationBlock(source,file).catch(()=>undefined);
+  return loadedScriptAnimation(file,name);
  };
  // CPopulation::IsSunbather: the BEACH_GUY and BEACH_GIRL pedstats.
  const sunbather=(name:string)=>/^STAT_BEACH_(GUY|GIRL)$/i.test(pedIde.get(name.toLowerCase())?.stat??'');
  const audioTypeOf=(name:string)=>pedIde.get(name.toLowerCase())?.audioType;
- const catalog={pedModelName,pedModelId,pedModelStats:statsFor,audioTypeOf,buysDrugs,sunbather,models,modelSpeeds,modelStats,character,loadedCharacter,characterRequested,pendingCharacterModels:()=>pendingCharacters.size,retainCharacter,releaseCharacter,characterSpeeds,characterStats,animGroupOf,walkcycles:animGroups,walkcycleLocomotion,modelNames,onFoot,gangs:pedGroups.gangs,household:pedGroups.household,shopkeepers:pedGroups.shopkeepers,officeWorkers:pedGroups.officeWorkers,dealers:pedGroups.dealers,popcycleGroups,hasModel,canDrive,decisionMakers,decisionMakerFile,acquaintances,animations,scriptAnimation,stealth,gangClips,attractorClips};
+ const catalog={pedModelName,pedModelId,pedModelStats:statsFor,audioTypeOf,buysDrugs,sunbather,models,modelSpeeds,modelStats,character,loadedCharacter,characterRequested,pendingCharacterModels:()=>pendingCharacters.size,retainCharacter,releaseCharacter,characterSpeeds,characterStats,animGroupOf,walkcycles:animGroups,walkcycleLocomotion,modelNames,onFoot,gangs:pedGroups.gangs,household:pedGroups.household,shopkeepers:pedGroups.shopkeepers,officeWorkers:pedGroups.officeWorkers,dealers:pedGroups.dealers,popcycleGroups,hasModel,canDrive,decisionMakers,decisionMakerFile,acquaintances,animations,loadedScriptAnimation,scriptAnimation,stealth,gangClips,attractorClips};
  return {catalog,loadCharacter};
 }
 

@@ -200,6 +200,9 @@ test('a driver and a gang bystander flee the burning car while a civilian stays'
    car.onIgnition=(c:any)=>{fired.push(c.body.handle);const at=c.body.translation();firePoint={x:at.x,z:at.z};
     traffic.vehicleOnFire(c);
     const front=c.worldPoint({x:5,y:3,z:0}),rear=c.worldPoint({x:5,y:-3,z:0});stand(gangster,front.x,front.z);stand(civilian,rear.x,rear.z);stand(upstairs,front.x,front.z,at.y+12);
+    // The traffic warm-up can leave EVENT_POTENTIAL_WALK_INTO_PED
+    // in the stand-ins' event records. Measure this dispatch in isolation.
+    for(const p of [gangster,civilian,upstairs])crowd.noteEvent(p,0);
     crowd.vehicleOnFire(at,()=>c.disposed?undefined:c.body.translation());immediate={
      previousRide:!!gangster.lastVehicle,burning:at,origin:gangster.fleePlayer?.tracked?.origin,safe:gangster.fleePlayer?.safe,
      gangFlee:gangster.flee,civFlee:civilian.flee,upstairsFlee:upstairs.flee,

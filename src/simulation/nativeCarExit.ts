@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type {WorldBike} from './WorldBike';
+import type {WorldBoat} from './WorldBoat';
 import type {WorldCar} from './WorldCar';
 import type {Simulation} from './Simulation';
 import {isVehicleCollisionPart} from './nativeVehicleBody';
@@ -34,7 +35,7 @@ function vehicle(c:Collider){
 /** Probes are in renderer world space. The model bounds and points passed
  * to WorldCar.worldPoint use the model's native (right, forward, up) axes. */
 export class CarExitSpace{
- constructor(private sim:Simulation,private car:WorldCar|WorldBike,private surface?:ExitSurface){}
+ constructor(private sim:Simulation,private car:WorldCar|WorldBike|WorldBoat,private surface?:ExitSurface){}
  private obstacle=(c:Collider)=>c.solverGroups()!==PED_SOLVER_GROUPS&&this.surface?.(c)!=='dummy';
  private solid=(c:Collider)=>this.obstacle(c)&&!vehicle(c);
  private buildingOrVehicle=(c:Collider)=>this.obstacle(c)&&this.surface?.(c)!=='object';
@@ -50,7 +51,9 @@ export class CarExitSpace{
  /** CCarEnterExit::IsRoomForPedToLeaveCar (0x64cb7c). A nearby vehicle
   * blocks the sphere, but cannot serve as ground or block the seat ray. */
  clear(door:ExitDoor,at:V3,overAir=false){
-  const car=this.car,frame='backSeat' in car?(door>=2?car.backSeat():car.seat()):
+  const car=this.car;
+  if('boatHandling' in car)return false;
+  const frame='backSeat' in car?(door>=2?car.backSeat():car.seat()):
    car.car.nativeFramePosition(door>=2?'ped_backseat':'ped_frontseat');
   if(!frame)return false;
   const start=car.worldPoint({...frame,x:door%2?frame.x:-frame.x}),end={...at};
@@ -133,7 +136,7 @@ export class CarExitSpace{
   yield car.worldPoint({x:0,y:max[1]+.355,z:0});
   yield car.worldPoint({x:-x,y:min[1],z:0});
   yield car.worldPoint({x:-x,y:max[1],z:0});
-  if(door===undefined&&'backSeat' in car&&!car.quad)return;
+  if('boatHandling' in car||door===undefined&&'backSeat' in car&&!car.quad)return;
   const roof=car.worldPoint({x:0,y:0,z:max[2]});
   yield {x:roof.x,y:roof.y+1,z:roof.z,onTop:true};
  }
@@ -154,6 +157,11 @@ export class CarExitSpace{
   const v=this.car.car.body.translation();
   return {x:v.x,y:v.y-1,z:v.z};
  }
+ /** LeaveBoat passes door zero (no door). The first clearance point
+  * keeps the original driver height and longitudinal seat position. */
+ forcedBoatFoot(local:V3,fallback?:(at:V3)=>V3|undefined){
+  return this.findForcedFoot(undefined,this.car.worldPoint(local),local,fallback);
+ }
  /** KnockOffBike reaches the sweep before it sets the door (0x4eb3e4).
   * With no candidate or nearby path node the rider keeps the seat. */
  forcedBikeFoot(at:V3,local:V3){
@@ -166,7 +174,11 @@ export class CarExitSpace{
   for(const point of this.placements(door,at,local,other)){
    if(this.blocked(v,point))continue;
    const hit='onTop' in point?undefined:this.ray(point,down,Math.max(0,1000+point.y));
-   const y=hit?point.y-hit.timeOfImpact+.03:point.y-1;
+   // A blocked boat exit is resolved at the ped origin. Never settle
+   // him on the seabed when the water is deeper than the driver's feet.
+   const water='boatHandling' in this.car?this.car.waterLevel?.(point.x,-point.z):undefined;
+   const floor=hit?point.y-hit.timeOfImpact:undefined;
+   const y=floor!==undefined&&(water===undefined||floor>=water-.5)?floor+.03:point.y-1;
    const origin=Math.max(point.y,y+1);
    if(pedHeights.some(dy=>this.intersects({...point,y:origin+dy},doorSphere,()=>true)))continue;
    if(origin>y+1&&pedHeights.some(dy=>this.intersects({...point,y:y+1+dy},doorSphere,()=>true)))continue;
@@ -178,7 +190,10 @@ export class CarExitSpace{
   }
   const node=fallback?.(v);
   if(!node)return;
-  if(body.isDynamic())body.setLinvel({x:0,y:.02*50,z:0},true);
+  if(body.isDynamic()){
+   body.setLinvel({x:0,y:.02*50,z:0},true);
+   if('boatHandling' in this.car)body.setAngvel({x:0,y:0,z:0},true);
+  }
   return this.nodeFoot(node);
  }
 }

@@ -24,13 +24,13 @@ test('WorldPlane.damage scales only weapon damage',()=>{
  const downed=plane(10);expect(damage(downed,100,31)).toBe(true);expect(downed.gone).toBe(true);expect(downed.bombTimerMs).toBe(0);
 });
 
-test('the player\'s own aircraft: 0.95 before the 0.4, and nothing from rounds or blasts once burning',()=>{
+test('the player\'s own aircraft: full input before the 0.4 aircraft multiplier, and nothing from rounds or blasts once burning',()=>{
  const plane=(health:number)=>({health,modelId:497,throttle:1,occupied:true,bombTimerMs:0,destroyed(){}} as any);
  const damage=(target:any,amount:number,weapon:number)=>(WorldPlane.prototype as any).damage.call(target,amount,weapon,false);
- const mine=plane(1000);damage(mine,100,31);expect(mine.health).toBeCloseTo(1000-100*.95*Math.fround(.4),4);
+ const mine=plane(1000);damage(mine,100,31);expect(mine.health).toBeCloseTo(1000-100*Math.fround(.4),4);
  const burning=plane(200);damage(burning,100,31);damage(burning,100,51);damage(burning,100,18);expect(burning.health).toBe(200);
  // The flamethrower is not flagged.
- damage(burning,100,37);expect(burning.health).toBeCloseTo(200-100*.95*Math.fround(.4),4);
+ damage(burning,100,37);expect(burning.health).toBeCloseTo(200-100*Math.fround(.4),4);
 });
 
 test('CanPhysicalBeDamaged flags the explosives, the molotov and the guns, not the flamethrower or melee',()=>{

@@ -11,28 +11,40 @@ import {openStaticWorld} from '../assets/staticWorldArchive';
 import {readIfp,type NativeAnimation} from '../assets/ifp';
 import {pathAreaMaps,worldPaths} from '../assets/worldPaths';
 import {trafficLinks} from './trafficRoute';
+import {populationGangWeapon} from './nativeGangWeapons';
+import {trafficPassengerCount} from './nativeTrafficPassengers';
 import {GAME_SPEED_TO_CARAI_SPEED,steerHeadingForTarget} from '../vehicle/nativeCarCtrl';
 import {readPedGroups} from '../assets/pedGroups';
 import {openWeaponAssets} from '../weapons/assets';
 import {nativeWeaponInfo,nativeWeaponReloadMs,type NativeWeaponInfo} from '../weapons/weaponData';
-import {stepMountedNpcGun,npcShotEnd,type NpcGunState} from './npcGun';
-import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
+import {THREAT_DRIVE_BY_FREQUENCY} from './nativeRiderThreat';
+import {CHEATS} from './nativeCheats';
+import {driveByRayOrigin,openDriveByWindow,passengerGunMotion,passengerReturn,passengerAimClip,stepPassengerTorso,type PassengerTorso,type DriveByFirePose,type PassengerAim} from './passengerDriveBy';
+import {npcShotEnd} from './npcGun';
+import {advanceDriveByGun,changeDriveByWindow,passengerAiming,stepDriveByBlend,driveByOutOfRange,stepDriveByBurst,stepPassengerPose,type DriveByGun} from './scriptDriveBy';
+import {applyNpcVehicleHits,traceNpcBullet} from '../weapons/npcBullet';
 import type {DffModel} from '../assets/dff';
 import type {ModelTexture} from '../assets/modelTextures';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
+import type {WorldBike} from './WorldBike';
+import type {WorldBoat} from './WorldBoat';
+import type {WorldPlane} from './WorldPlane';
 import type {WorldFleet} from './WorldFleet';
 import type {Pedestrian} from './WorldPedestrians';
 import type {OccupantPose} from '../render/VehicleOccupants';
 
+type PlayerRide=WorldCar|WorldBike|WorldBoat|WorldPlane;
 /** Gang drive-by weapon (Micro SMG) and pacing. */
 export const DRIVEBY_WEAPON = 28;
 export const DRIVEBY_COOLDOWN = 50;
 export const DRIVEBY_LIFETIME = 35;
 export const DRIVEBY_ATTACK_RANGE = 26;
+type CrewGun={asset:{model:DffModel;textures:ModelTexture[]};info:NativeWeaponInfo;reloadSeconds:number};
 interface Shooter {
-  model:string;gun:{model:DffModel;textures:ModelTexture[]}|undefined;
-  gunState:NpcGunState;side:'left'|'right';seconds:number;shots:number;lastShot?:number;
+  model:string;weapon?:CrewGun;
+  ammo?:number;aim?:PassengerAim;returnDuration?:number;poseBlend?:number;torso?:PassengerTorso;
+  gunState:DriveByGun;side:'left'|'right';seconds:number;shots:number;lastShot?:number;
 }
 interface AttackCar {car:WorldCar;gang:number;driver:string;shooter:Shooter;mission:'approach'|'attack'|'leave';seconds:number;leaveAt:number;
  /** CPed health under the player's bullets, the driver's 2000 ms coast after the fatal shot (CTaskComplexDieInCar) and the dead seats. */
@@ -46,19 +58,21 @@ interface AttackCar {car:WorldCar;gang:number;driver:string;shooter:Shooter;miss
  /** A gang war attack wave's drive-by car (CGangWars::CreateAttackWave): driven by the script-car missions
   * (MISSION_DO_DRIVEBY_FARAWAY at the player), with no time limit; its shooter's CTaskSimpleGangDriveBy fires a burst
   * only as the frequency (50) lets it. */
- wave?:{fireRate:number;firing:boolean;stopped:boolean;released?:boolean}}
-/** Rival turf drive-bys (CTaskSimpleGangDriveBy port): a gang car
- * cruises past the mark with a posed Micro SMG shooter working the passenger
- * window on muzzle rays; NPC traffic drivers join in when the mark is wanted. */
+ wave?:{reachedAbortRange:boolean;finished?:boolean;fireRate:number;firing:boolean;stopped:boolean;released?:boolean}}
+/** Ambient passengers draw from the gang's current weapons.
+ * CGangWars explicitly supplies a Micro SMG for its attack wave. */
 export class GangDriveBy {
   readonly units:AttackCar[]=[];
   private paths?:ReturnType<typeof worldPaths>;
   private gangs:string[][]=[];
   private clips=new Map<string,NativeAnimation>();
-  private gunCache?:{asset:{model:DffModel;textures:ModelTexture[]};info:NativeWeaponInfo;reloadSeconds:number};
+  private gunCache?:CrewGun;
+  private loadGun?:(type:number)=>Promise<CrewGun|undefined>;
   private busy=false;private nextCheck=0;private disposed=false;private seconds=0;
   private lastAttack=-Infinity;
   onShot?:(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},weapon:number,hit:boolean,pose:PedShotPose)=>void;
+  playerSpine?:()=>{x:number;y:number;z:number}|undefined;
+  carFirePose?:(car:WorldCar,clip:string)=>DriveByFirePose|undefined;
   seatedShot?:import('../vehicle/nativeDieInCar').SeatedShot;
   bulletLine?:import('../weapons/skinnedPedBulletLine').NpcBulletLine;
   hitPed?:import('./scriptDriveBy').ScriptDriveByWorld['hitPed'];
@@ -90,8 +104,18 @@ export class GangDriveBy {
     if(ifp)for(const clip of ifp.animations)this.clips.set(clip.name.toLowerCase(),clip);
     if(groups)this.gangs=groups.gangs;
     const data=await weapons.weaponData();
-    const info=nativeWeaponInfo(data,DRIVEBY_WEAPON,1)??nativeWeaponInfo(data,DRIVEBY_WEAPON,3);
-    if(info){const loaded=await weapons.load(DRIVEBY_WEAPON,info.animGroup);if(!this.disposed&&loaded.asset)this.gunCache={asset:{model:loaded.asset.model,textures:loaded.asset.textures},info,reloadSeconds:nativeWeaponReloadMs(data,info)/1000};}
+    const guns=new Map<number,CrewGun>();
+    this.loadGun=async type=>{
+     const ready=guns.get(type);if(ready)return ready;
+     const info=nativeWeaponInfo(data,type,1)??nativeWeaponInfo(data,type,3);
+     if(info?.fire!=='instant')return;
+     const loaded=await weapons.load(type,info.animGroup);
+     if(this.disposed||!loaded.asset)return;
+     const gun={asset:{model:loaded.asset.model,textures:loaded.asset.textures},info,reloadSeconds:nativeWeaponReloadMs(data,info)/1000};
+     guns.set(type,gun);
+     return gun;
+    };
+    this.gunCache=await this.loadGun(DRIVEBY_WEAPON);
    }).catch(e=>{this.error=String(e);});
   }
   /** A drive-by clip (drivebys.ifp) by its lower-case name, and the Micro SMG with its weapon info, once loaded: what
@@ -184,7 +208,7 @@ export class GangDriveBy {
   }
   private makeShooter(u:AttackCar){
    const {car}=u;
-   const ref:PopulationScriptSeat={car,seat:1,damageSource:u.shooter,model:u.shooter.model,pedType:`GANG${u.gang+1}`,weapon:DRIVEBY_WEAPON,
+   const ref:PopulationScriptSeat={car,seat:1,damageSource:u.shooter,model:u.shooter.model,pedType:`GANG${u.gang+1}`,weapon:u.shooter.weapon?.info.type??DRIVEBY_WEAPON,
     get dead(){return !!u.shooterDead;},
     get health(){return u.shooterHealth;},set health(health){
      if(u.shooterSeat!==ref)return;
@@ -328,9 +352,10 @@ export class GangDriveBy {
     const seat=car.occupied||u.fireDriverOut?undefined:car.seat('left');
     // Dead in the seat: CAR_dead_LHS/RHS held on its last frame; a driver dead out of the door is gone from the car.
     if(seat&&!car.driverOut&&(!car.wrecked||u.driverDead))out.push({driver:true,key:`driveby-driver:${car.car.body.handle}`,car,model:u.driver,local:seat,clip:u.driverDead?'car_dead_lhs':sitClip(car.modelFlags,true),seconds:u.driverDead?1e6:0,scorched:u.driverScorched});
-    const right=u.shooterGone?undefined:u.car.seat('right'),clipName=u.shooter.side==='left'?'gang_drivebylhs':'gang_drivebyrhs',clip=this.clips.get(clipName);
+    const right=u.shooterGone?undefined:u.car.seat('right'),clipName=u.shooter.aim?.clip??'gang_drivebyrhs',clip=this.clips.get(clipName);
     if(right&&u.shooterDead)out.push({key:`driveby-shooter:${car.car.body.handle}`,car,model:u.shooter.model,local:right,clip:'car_dead_rhs',seconds:1e6,scorched:u.shooterScorched});
-    else if(!car.wrecked&&right&&clip&&clip.duration>0)out.push({key:`driveby-shooter:${car.car.body.handle}`,car,model:u.shooter.model,local:right,clip:clipName,seconds:u.shooter.seconds%clip.duration,animation:clip,gun:u.shooter.gun,shotAge:u.shooter.lastShot===undefined?undefined:this.seconds-u.shooter.lastShot});
+    else if(!car.wrecked&&right&&(u.wave?.finished||!u.shooter.aim))out.push({key:`driveby-shooter:${car.car.body.handle}`,car,model:u.shooter.model,local:right,clip:sitClip(car.modelFlags,false),seconds:0});
+    else if(!car.wrecked&&right&&clip&&clip.duration>0)out.push({key:`driveby-shooter:${car.car.body.handle}`,car,model:u.shooter.model,local:right,clip:clipName,seconds:Math.min(u.shooter.seconds,clip.duration),animation:clip,...passengerGunMotion(u.shooter,sitClip(car.modelFlags,false)),gun:(u.shooter.weapon??this.gunCache)?.asset,shotAge:u.shooter.lastShot===undefined?undefined:this.seconds-u.shooter.lastShot});
    }
    return out;
   }
@@ -339,16 +364,20 @@ export class GangDriveBy {
   private ambientCrew(gang:number){
    return this.gangResident?this.gangResident(gang):this.gangs[gang]??[];
   }
-  private attackStillAllowed(gang:number){
-   if(!this.maySpawnAttack()||!this.gangHatesPlayer?.(gang))return false;
+  trafficRoom?:(candidate?:WorldCar)=>boolean;
+  ambientDriverCount(){
+   return this.units.filter(u=>!u.wave&&!u.car.disposed&&!u.car.occupied&&!u.car.wrecked&&!u.car.driverOut).length;
+  }
+  private attackStillAllowed(gang:number,modelId:number,candidate?:WorldCar){
+   if(!this.maySpawnAttack(candidate)||!this.gangHatesPlayer?.(gang)||this.fleet.trafficGangModel(gang)!==modelId)return false;
    const p=this.sim.player.position,turf=this.gangTurf?.(p.x,p.z);
    return turf?.gang===gang&&turf.strength>0&&this.ambientCrew(gang).length>=2;
   }
   // Only the ambient spawner consumes the traffic budget. Scripted waves
   // have their own lifetime. Both shooters obey SET_EVERYONE_IGNORE_PLAYER.
-  private maySpawnAttack(){
+  private maySpawnAttack(candidate?:WorldCar){
    return !this.disposed&&!this.ambientCreationBlocked?.()&&!this.ignorePlayer?.()&&(this.fleet.carDensity?.()??1)>0&&
-    !this.fleet.occupiedPlane&&this.sim.player.health>0;
+    !this.fleet.occupiedPlane&&this.sim.player.health>0&&(!this.trafficRoom||this.trafficRoom(candidate));
   }
   update(now:number){
    if(this.disposed||this.busy||!this.paths||!this.gangs.length||!this.gunCache||now<this.nextCheck)return;this.nextCheck=now+1000;
@@ -356,37 +385,49 @@ export class GangDriveBy {
    if(!this.maySpawnAttack())return;
    const player=this.sim.player.position;
    const turf=this.gangTurf?.(player.x,player.z);
-   if(!turf||!this.gangHatesPlayer?.(turf.gang)||this.random()*255>=turf.strength)return;
+   if(!turf||!this.gangHatesPlayer?.(turf.gang)||turf.strength<=0)return;
+   // Roll once for the entire search. Retrying lanes must not turn a
+   // civilian or a missing resident into a gang car.
+   const pick=this.fleet.trafficGangPick(this.random);
+   if(pick?.gang!==turf.gang||pick.modelId===undefined)return;
+   const modelId=pick.modelId;
    if(this.ambientCrew(turf.gang).length<2)return;
    const paths=this.paths;this.busy=true;
    void paths.loadAround(player.x,player.z).then(async()=>{
-    if(!this.attackStillAllowed(turf.gang))return;
+    if(!this.attackStillAllowed(turf.gang,modelId))return;
+    // Resolve the potential passenger's weapon once, before publishing
+    // a car. A failed asset or an unarmed draw cannot start a pursuit.
+    const type=populationGangWeapon(turf.gang,this.random,CHEATS.isActive('ninja'));
+    if(!type)return;
+    const weapon=await this.loadGun?.(type);
+    if(!weapon||!this.attackStillAllowed(turf.gang,modelId))return;
     const p=this.sim.player.position;
     const links=[...paths.areas.values()].flatMap(a=>a.nodes).filter(n=>{const d=Math.hypot(n.position[0]-p.x,-n.position[1]-p.z);return d>60&&d<90;}).flatMap(n=>trafficLinks(paths.areas,n));
     const scored=links.filter(link=>this.canSpawn({x:link.start.x,y:link.from.position[2]+1,z:link.start.z},6)).slice(0,12);
     for(const link of scored){
      const {x,z}=link.start;
      if([...this.fleet.cars].some(c=>Math.hypot(c.car.body.translation().x-x,c.car.body.translation().z-z)<12))continue;
-     // The attack car is the gang's resident car (CPopulation::PickGangCar); any traffic car while none is resident.
-     const modelId=this.fleet.gangCarModel(turf.gang)??this.fleet.trafficModel();
-     if(modelId===undefined)continue;
      // Loading the road and the car can span a zone change or a mission taking control.
      // Recheck the actual lane against the current player, without rolling a second attack.
-     const canPublish=()=>{
+     const canPublish=(candidate?:WorldCar)=>{
       const p=this.sim.player.position,d=Math.hypot(x-p.x,z-p.z);
-      return d>60&&d<90&&this.attackStillAllowed(turf.gang)&&this.canSpawn({x,y:link.from.position[2]+1,z},6);
+      return d>60&&d<90&&this.attackStillAllowed(turf.gang,modelId,candidate)&&this.canSpawn({x,y:link.from.position[2]+1,z},6);
      };
      if(!canPublish())continue;
      const car=await this.fleet.spawnTrafficCar(modelId,{x,y:link.from.position[2],z},Math.atan2(-link.dx,-link.dz),canPublish).catch(()=>undefined);
-     if(!car){if(!this.attackStillAllowed(turf.gang))return;continue;}
-     if(!canPublish()){this.fleet.removeTrafficCar(car);return;}
+     if(!car){if(!this.attackStillAllowed(turf.gang,modelId))return;continue;}
+     // Ordinary cars roll from zero passengers. An empty draw
+     // cancels the attempt without spending the attack cooldown.
+     if(!canPublish(car)||!trafficPassengerCount(car.maximumPassengers,this.random)){
+      this.fleet.removeTrafficCar(car);return;
+     }
      const members=this.ambientCrew(turf.gang);
      car.gang=turf.gang;
      const driver=members[Math.floor(this.random()*members.length)];
      let shooter=members[Math.floor(this.random()*members.length)];
      if(shooter===driver)shooter=members[(members.indexOf(driver)+1)%members.length];
      car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};car.activeRadius=250;
-     this.addUnit({car,gang:turf.gang,driver,shooter:{model:shooter,gun:this.gunCache!.asset,gunState:{time:0,rounds:this.gunCache!.info.clip,reload:0,active:false},side:'right',seconds:0,shots:0},mission:'approach',seconds:0,leaveAt:Infinity,driverHealth:100,shooterHealth:100});
+     this.addUnit({car,gang:turf.gang,driver,shooter:{model:shooter,weapon,ammo:25001,gunState:{time:0,burstLeft:0,rounds:weapon.info.clip,reload:0,active:false},side:'right',seconds:0,shots:0},mission:'approach',seconds:0,leaveAt:Infinity,driverHealth:100,shooterHealth:100});
      this.lastAttack=now;
      break;
     }
@@ -407,8 +448,8 @@ export class GangDriveBy {
    car.restoreDriverStatus();
    car.driverless=false;car.driverOut=false;car.driverDead=false;
    car.gang=gang;car.autopilot={throttle:0,brake:0,steering:0,handbrake:false};car.activeRadius=250;
-   this.addUnit({car,gang,driver,shooter:{model:shooter,gun:this.gunCache.asset,gunState:{time:0,rounds:this.gunCache.info.clip,reload:0,active:false},side:'right',seconds:0,shots:0},
-    mission:'attack',seconds:0,leaveAt:Infinity,driverHealth:100,shooterHealth:100,wave:{fireRate:50,firing:false,stopped:false}});
+   this.addUnit({car,gang,driver,shooter:{model:shooter,ammo:1500,weapon:this.gunCache,gunState:{time:0,burstLeft:0,rounds:this.gunCache.info.clip,reload:0,active:false},side:'right',seconds:0,shots:0},
+    mission:'attack',seconds:0,leaveAt:Infinity,driverHealth:100,shooterHealth:100,wave:{reachedAbortRange:false,fireRate:50,firing:false,stopped:false}});
    this.carMissions?.carMission(car,{mission:61,cruise:10,style:2,targetPlayer:true});
    return true;
   }
@@ -419,49 +460,109 @@ export class GangDriveBy {
   releaseCarsInAttackWave(){for(const u of this.units)if(u.wave&&!u.wave.released){u.wave.released=true;u.car.missionCar=false;}}
   /** Muzzle-ray firing sequence from the passenger window (officer routine,
    * here with street-cop dispersion: gang marksmanship has no native table). */
-  private stepShooter(u:AttackCar,dt:number,target:{x:number;y:number;z:number},playerCar?:WorldCar){
-   const car=u.car,s=u.shooter,info=this.gunCache!.info;
+  private stepShooter(u:AttackCar,dt:number,target:{x:number;y:number;z:number},playerCar?:PlayerRide){
+   const car=u.car,s=u.shooter,weapon=s.weapon??this.gunCache!,info=weapon.info;
+   if(!s.aim&&!u.wave?.finished)openDriveByWindow(car,0);
    const p=car.car.body.translation(),q=car.car.body.rotation();
+   // A wave's passenger has a separate task from the driver's pursuit.
+   // CreateAttackWave (0x1001b16bc–1710) issues 1500 rounds and a
+   // 100-unit abort radius. The car itself can start 160 units out.
+   if(u.wave){
+    if(u.wave.finished)return;
+    const origin=car.seatPosition?car.worldPoint(car.seatPosition(0)):p;
+    const f=Math.fround,dist=f(Math.hypot(f(target.x-origin.x),f(target.y+1-origin.y),f(target.z-origin.z)));
+    if(s.returnDuration||s.ammo===0||driveByOutOfRange(u.wave,dist,100)){
+     u.wave.firing=s.gunState.active=false;
+     s.gunState.burstLeft=0;
+     // Once END_NOW starts, returning to range does not issue a new order.
+     if(s.aim&&s.seconds>0)s.returnDuration??=this.clip(s.aim.clip)?.duration;
+     if(!s.returnDuration){u.wave.finished=true;return;}
+     const tail=passengerReturn(s.seconds,s.poseBlend??1,dt,s.returnDuration);
+     s.seconds=tail.seconds;s.poseBlend=tail.blend;
+     u.wave.finished=!tail.blend;
+     return;
+    }
+   }
    const heading=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y));
-   const right={x:Math.cos(heading),z:-Math.sin(heading)},side=s.side==='right'?1:-1;
-   const muzzle=new Vector3(p.x+right.x*side*1.0,p.y+0.75,p.z+right.z*side*1.0);
-   const aim={x:target.x,y:target.y+1,z:target.z};
-   const toAim=new Vector3(aim.x-muzzle.x,aim.y-muzzle.y,aim.z-muzzle.z),dist=toAim.length();
+   // The front passenger keeps the right-hand clip bank, even for a
+   // cross-roof shot. Only the aim sector and the sight probe change sides.
+   const dx=target.x-p.x,dz=target.z-p.z,right={x:Math.cos(heading),z:-Math.sin(heading)};
+   const side=dx*right.x+dz*right.z>=0?1:-1;
+   s.side=side>0?'right':'left';
+   const direction=passengerAimClip('drivebys',true,q,{x:dx,y:0,z:dz});
+   const window=new Vector3(p.x+right.x*side,p.y+.75,p.z+right.z*side);
+   // The target is CJ even when someone else drives. His physical
+   // collider is disabled in a seat. Use the same spine as TASK_DRIVE_BY.
+   const spine=this.playerSpine?.();
+   const aim=spine??{x:target.x,y:target.y+1,z:target.z};
+   const toAim=new Vector3(aim.x-window.x,aim.y-window.y,aim.z-window.z),dist=toAim.length();
    const targetBody=playerCar?playerCar.car.body:undefined;
    let engaged=!this.ignorePlayer?.()&&dist<(u.wave?Math.min(info.weaponRange,100):info.weaponRange)&&this.sim.player.health>0;
    if(engaged){
     const dir=toAim.clone().normalize();
-    const probe=this.sim.world.castRay(new RAPIER.Ray(muzzle,dir),dist+.5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,car.car.body);
-    engaged=!!probe&&(probe.collider.handle===this.sim.playerCollider.handle||!!targetBody&&probe.collider.parent()?.handle===targetBody.handle);
+    const probe=this.sim.world.castRay(new RAPIER.Ray(window,dir),dist+.5,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,car.car.body);
+    engaged=probe?probe.collider.handle===this.sim.playerCollider.handle||!!targetBody&&probe.collider.parent()?.handle===targetBody.handle
+     :!!spine&&!!targetBody; // Open seats can have no vehicle shape behind the rider.
    }
-   // An attack wave's shooter starts a burst only when its frequency lets it (CTaskSimpleGangDriveBy's 50).
-   if(u.wave){if(!s.gunState.active&&!s.gunState.reload)u.wave.firing=engaged&&this.random()*100<u.wave.fireRate;engaged=engaged&&u.wave.firing;}
-   const fire=stepMountedNpcGun(s.gunState,info,this.gunCache!.reloadSeconds,dt,engaged);
+   // The wave orders frequency 50. For the browser's ambient crew
+   // use the hostile acquaintance drive-by frequency (PC 0x4c229b).
+   // Frequency controls the delay between bursts, not a per-frame roll.
+   const gun=s.gunState,rate=u.wave?.fireRate??THREAT_DRIVE_BY_FREQUENCY;
+   const ammo=s.ammo??Infinity,reloading=advanceDriveByGun(gun,info.clip,ammo,dt);
+   const infinite=CHEATS.isActive('infiniteAmmo');
+   if(engaged&&direction){
+    if(s.aim&&s.aim.face!==direction.face){s.seconds=changeDriveByWindow(gun);s.poseBlend=0;}
+    s.aim=direction;
+   }
+   const fire=!reloading&&stepDriveByBurst(gun,info.clip,rate,weapon.reloadSeconds,dt,engaged,this.random,ammo,infinite,s.seconds);
+   if(fire&&!infinite&&s.ammo!==undefined&&s.ammo<25000)s.ammo--;
+   gun.active=fire||gun.burstLeft>0;
+   if(s.aim){
+    s.seconds=stepPassengerPose(s.seconds,dt,fire);
+    s.poseBlend=stepDriveByBlend(s.poseBlend,dt);
+    if(passengerAiming(s.poseBlend,s.seconds)){
+     const seat=car.seatPosition?car.worldPoint(car.seatPosition(0)):p;
+     s.torso=stepPassengerTorso(s.torso,s.aim,seat,seat.y,aim,q,0);
+    }
+   }
+   if(u.wave)u.wave.firing=gun.active;
    if(fire){
-    // CWeapon::FireInstantHit for the shooter (a ped, accuracy 60): the line on to the weapon's range, three times it at
-    // the player's car (TargetWeaponRangeMultiplier), its end moved by his inaccuracy; on foot the player's speed scales it.
-    const endPoint=npcShotEnd(muzzle,aim,info,60,playerCar?{rangeMultiplier:3}:{targetIsPlayer:true,targetSpeed:this.sim.player.speed/50});
-    const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(muzzle),lineLength=direction.length();direction.divideScalar(lineLength||1);
-    const shot:import('../weapons/skinnedPedBulletLine').PedBulletIntersection|null|undefined=this.bulletLine?this.bulletLine(muzzle,direction,lineLength,car.car.body):this.sim.world.castRayAndGetNormal(new RAPIER.Ray(muzzle,direction),lineLength,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,car.car.body);
-    // FireInstantHit includes car tyres for every shooter, the gang car's own excepted.
-    const reach=shot?.timeOfImpact??lineLength,tyre=bulletTyreHit(this.fleet.cars,muzzle,direction,reach,{bikes:this.fleet.bikes,excludeBody:car.car.body.handle,hitCollider:shot?.collider.handle});
+    // FireGun uses the hand for the muzzle flash and a separate start
+    // point for the trace. Fall back to the window while the rig streams.
+    const pose=s.aim&&this.carFirePose?.(car,s.aim.clip),face=s.aim?.face;
+    const muzzle=pose?new Vector3(...info.fireOffset).applyMatrix4(pose.matrix):window;
+    const source=pose?driveByRayOrigin(muzzle,aim,p,q,pose,face==='left'||face==='right',face==='left'||face==='back'):muzzle;
+    const velocity=targetBody?.linvel?.();
+    const bike=playerCar&&'isBike' in playerCar&&playerCar.isBike;
+    const endPoint=npcShotEnd(source,aim,info,60,{rangeMultiplier:playerCar&&!bike?3:1,targetIsPlayer:true,
+     targetSpeed:(velocity?Math.hypot(velocity.x,velocity.y,velocity.z):this.sim.player.speed)/50},this.random);
+    const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(source),lineLength=direction.length();direction.divideScalar(lineLength||1);
     const shooter={pedType:`GANG${u.gang+1}`,damageSource:s,mountedPosition:()=>{
      if(u.shooterDead||u.shooterHealth<=0)return;
      if(u.shooterGone)return this.exitedShooterPosition?.(s);
      if(car.disposed||car.wrecked||u.shooter!==s||!this.units.includes(u))return;
      const seat=car.seat('right');if(seat)return car.worldPoint(seat);
     }};
-    const seated=this.seatedShot?.(muzzle,direction,lineLength,car,shot?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre,shooter});
-    const end=muzzle.clone().addScaledVector(direction,seated?.t??tyre?.t??reach);s.shots++;s.lastShot=this.seconds;
-    this.onShot?.(muzzle,end,info.type,!!shot||!!tyre||!!seated,{
-     parent:car.car.body,origin:car.worldPoint(car.seatPosition(0)),right:new Vector3(1,0,0).applyQuaternion(new Quaternion().copy(q)),start:muzzle,aim,
+    const {shot,tyre,seated,end,shotDamage,contacts}=traceNpcBullet(source,direction,lineLength,heading,info,{
+     sim:this.sim,body:car.car.body,vehicle:car,cars:this.fleet.cars,bikes:this.fleet.bikes,shooter,
+     bulletLine:this.bulletLine,seatedShot:this.seatedShot,random:this.random,
     });
-    const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,info.type,direction,shooter):undefined;let accepted=false;
-    if(seated)seated.hit(info.damage,info.type);
+    s.shots++;s.lastShot=this.seconds;
+    this.onShot?.(muzzle,end,info.type,!!shot||!!tyre||!!seated,{
+     parent:car.car.body,origin:car.worldPoint(car.seatPosition(0)),right:new Vector3(1,0,0).applyQuaternion(new Quaternion().copy(q)),start:source,aim,
+    });
+    const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,info.type,direction,shooter,contacts):undefined;let accepted=false;
+    if(seated)seated.hit(shotDamage,info.type);
     else if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');
-    else if(shot?.collider.handle===this.sim.playerCollider.handle)accepted=this.canDamagePlayer?.(shooter,info.type)!==false&&this.sim.damagePlayer(info.damage,false,{weapon:info.type,from:{x:muzzle.x,z:muzzle.z},piece:shot.pedPiece,friendly:this.friendlyWithPlayer?.(shooter)},{ped:s});
-    else if(shot&&targetBody&&shot.collider.parent()?.handle===targetBody.handle){pushShotVehicle(playerCar!,shot.normal,end,info.type);playerCar!.damage(info.damage,undefined,false,undefined,{weapon:info.type,by:{ped:s}});}
-    else if(shot)accepted=this.hitPed?.(shot.collider.handle,info.damage,info.type,{x:direction.x,z:direction.z},end,shot.pedPiece,shooter)??false;
+    else if(shot?.collider.handle===this.sim.playerCollider.handle)accepted=this.canDamagePlayer?.(shooter,info.type)!==false&&this.sim.damagePlayer(shotDamage,false,{weapon:info.type,from:{x:muzzle.x,z:muzzle.z},piece:shot.pedPiece,friendly:this.friendlyWithPlayer?.(shooter)},{ped:s});
+    else if(shot){
+     // A round aimed at CJ can hit another road vehicle first.
+     const body=shot.collider.parent()?.handle;
+     const vehicle=playerCar&&body===playerCar.car.body.handle?playerCar
+      :[...this.fleet.cars,...this.fleet.bikes??[]].find(v=>v!==car&&v.car.body.handle===body);
+     if(vehicle)applyNpcVehicleHits(vehicle,shot,end,info,contacts,shooter);
+     else accepted=this.hitPed?.(shot.collider.handle,shotDamage,info.type,{x:direction.x,z:direction.z},end,shot.pedPiece,shooter)??false;
+    }
     finish?.(accepted);
    }
   }
@@ -473,7 +574,7 @@ export class GangDriveBy {
    this.onCrewDiesOut?.(car,u.driver,{armour:u.driverArmour??0,accounted:!!u.deathAccounted?.[0]});
    u.scriptDriver=u.scanDriver=undefined;car.driverOut=true;
   }
-  beforeStep(dt:number,playerCar?:WorldCar){
+  beforeStep(dt:number,playerCar?:PlayerRide){
    this.seconds+=dt;
    const player=this.sim.player.position,target=playerCar?playerCar.car.body.translation():player,targetVelocity=playerCar?playerCar.car.body.linvel():{x:0,y:0,z:0};
    for(let i=this.units.length-1;i>=0;i--){
@@ -500,7 +601,6 @@ export class GangDriveBy {
      // The drag-out animation now owns this driver and will place his corpse.
      if(u.driverDying){u.driverDying=undefined;u.driverDead=true;}
     }
-    const heading=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.x*q.x+q.y*q.y));
     // A wave car's driver shot: the CCarAI mission is dropped and the car is the dying driver's, as below.
     if(u.wave&&(u.driverDying||u.driverDead)&&!u.wave.stopped){u.wave.stopped=true;this.carMissions?.forget(car);}
     // CTaskComplexDieInCar: the shot driver coasts 2000 ms, then leaves dead if the car is still, else dies in his seat;
@@ -511,14 +611,11 @@ export class GangDriveBy {
     }
     if(u.driverDead){car.autopilot={steering:0,throttle:0,brake:1,handbrake:speed<.3};continue;}
     if(u.fireDriverOut){
-     if(!u.shooterDead&&!u.shooterGone){u.shooter.seconds+=dt;this.stepShooter(u,dt,target,playerCar);}
+     if(!u.shooterDead&&!u.shooterGone)this.stepShooter(u,dt,target,playerCar);
      continue;
     }
     // The wave's car drives on its CCarAI mission; only its shooter is stepped here.
     if(u.wave){
-     u.shooter.seconds+=dt;
-     const toTarget={x:target.x-p.x,z:target.z-p.z};
-     u.shooter.side=toTarget.x*Math.cos(heading)-toTarget.z*Math.sin(heading)>=0?'right':'left';
      if(!u.shooterDead&&!u.shooterGone)this.stepShooter(u,dt,{x:target.x,y:target.y,z:target.z},playerCar);
      continue;
     }
@@ -529,10 +626,6 @@ export class GangDriveBy {
      car.autopilot={steering:0,throttle:.8,brake:0,handbrake:false};
      continue;
     }
-    u.shooter.seconds+=dt;
-    // Window side facing the mark for the pose and the muzzle.
-    const toTarget={x:target.x-p.x,z:target.z-p.z};
-    u.shooter.side=toTarget.x*Math.cos(heading)-toTarget.z*Math.sin(heading)>=0?'right':'left';
     let aim={x:target.x-p.x,z:target.z-p.z};
     if(u.mission==='attack')aim={x:target.x+targetVelocity.x*.4-p.x,z:target.z+targetVelocity.z*.4-p.z};
     // SteerAICarWithPhysicsHeadingForTarget at the mission's speed (12 m/s approaching, 8 m/s alongside), in CarAI units.
@@ -542,7 +635,7 @@ export class GangDriveBy {
     if(!u.shooterDead&&!u.shooterGone)this.stepShooter(u,dt,{x:target.x,y:target.y,z:target.z},playerCar);
    }
   }
-  snapshot(){return {ready:!!this.paths&&!!this.gangs.length&&!!this.gunCache,pending:this.busy,error:this.error??null,lastAttack:this.lastAttack,units:this.units.map(u=>({handle:u.car.car.body.handle,gang:u.gang,mission:u.mission,wave:!!u.wave,driverHealth:u.driverHealth,shooterHealth:u.shooterHealth,driverDying:!!u.driverDying,driverDead:!!u.driverDead,shooterDead:!!u.shooterDead,shooter:u.shooter.model,weapon:DRIVEBY_WEAPON,rounds:u.shooter.gunState.rounds,shots:u.shooter.shots,side:u.shooter.side,position:{...u.car.car.body.translation()},speed:Math.hypot(u.car.car.body.linvel().x,u.car.car.body.linvel().z)}))};}
+  snapshot(){return {ready:!!this.paths&&!!this.gangs.length&&!!this.gunCache,pending:this.busy,error:this.error??null,lastAttack:this.lastAttack,units:this.units.map(u=>({handle:u.car.car.body.handle,gang:u.gang,mission:u.mission,wave:!!u.wave,driverHealth:u.driverHealth,shooterHealth:u.shooterHealth,driverDying:!!u.driverDying,driverDead:!!u.driverDead,shooterDead:!!u.shooterDead,shooter:u.shooter.model,weapon:u.shooter.weapon?.info.type??DRIVEBY_WEAPON,rounds:u.shooter.gunState.rounds,shots:u.shooter.shots,side:u.shooter.side,position:{...u.car.car.body.translation()},speed:Math.hypot(u.car.car.body.linvel().x,u.car.car.body.linvel().z)}))};}
   dispose(){
    this.disposed=true;if(this.paths)pathAreaMaps.delete(this.paths.areas);
    for(const u of this.units){

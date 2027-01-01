@@ -23,9 +23,10 @@ function host(){
  };
  return {flags,peds,world};
 }
-function run(bytes:Uint8Array,world:ScmWorldCommands){
+function run(bytes:Uint8Array,world:ScmWorldCommands,mission=false){
  const threadHost:ScmThreadHost={startScript(){},game:new ScmGameState(),world};
  const thread=new ScmThread(bytes,0,0,new DataView(new ArrayBuffer(1024*4)),threadHost);
+ thread.usesMissionCleanup=mission;
  try{thread.run(0,1);}catch(error){if(!String(error).includes('watchdog'))throw error;}
  return thread;
 }
@@ -84,6 +85,17 @@ describe('ped flags, health, attachment and areas',()=>{
   h.peds.get(1)!.vehicle=33;
   const reader=run(build(scmOpcode('STORE_CAR_CHAR_IS_IN'),[int(1),local(2)]),h.world);
   expect(reader.locals.getInt32(2*4,true)).toBe(33);
+ });
+
+ test('only the saving form in a mission claims the car for cleanup',()=>{
+  const h=host(),stored:number[]=[];
+  h.peds.set(1,{position:{x:0,y:0,z:0},health:100,vehicle:33});
+  h.world.storeMissionVehicle=handle=>{stored.push(handle);};
+  for(const mission of [false,true])for(const name of ['STORE_CAR_CHAR_IS_IN_NO_SAVE','STORE_CAR_CHAR_IS_IN'] as const){
+   const reader=run(build(scmOpcode(name),[int(1),local(2)]),h.world,mission);
+   expect(reader.locals.getInt32(8,true)).toBe(33);
+   expect(stored).toEqual(mission&&name==='STORE_CAR_CHAR_IS_IN'?[33]:[]);
+  }
  });
 
  test('attaching passes the offset, position, angle in radians and weapon',()=>{

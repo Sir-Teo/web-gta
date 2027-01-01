@@ -47,6 +47,13 @@ export interface TrailerSupportContact {
  /** The contact point as an offset from the vehicle's origin, and the ground's normal (world-aligned native axes). */
  point:Vec3;normal:Vec3;
 }
+// The ray fraction is computed in double precision. Compare at the same
+// precision as the native leg ratios so an endpoint never becomes a spring
+// with compression 1 or borrows a wheel for braking.
+function legCompression(share:number,reach:number){
+ const limit=f(reach),ratio=f(share);
+ return limit>f(.1)&&ratio<limit?f(ratio/limit):undefined;
+}
 /** CTrailer::ProcessSuspension's support part (0x6CF6A0): each leg touching nearer than the legs' reach springs and is
  * damped, in one suspension frame like the wheels' own. Native axes and velocity units; the velocity changes come back
  * to apply to the body. */
@@ -58,8 +65,10 @@ export function stepTrailerSupport(input:{
  frameLimit:number;springLimitMultiplier:number;
 }){
  const leg=(c:TrailerSupportContact|undefined):SuspensionFrameWheel|undefined=>{
-  if(!c||!(input.reach>.1)||!(c.share<input.reach))return undefined;
-  return {compression:f(c.share/input.reach),point:c.point,normal:c.normal,groundSpeed:{x:0,y:0,z:0},forceLevel:TRAILER_SUSPENSION_FORCE,bias:1,damping:TRAILER_DAMPING_FORCE};
+  if(!c)return undefined;
+  const compression=legCompression(c.share,input.reach);
+  if(compression===undefined)return undefined;
+  return {compression,point:c.point,normal:c.normal,groundSpeed:{x:0,y:0,z:0},forceLevel:TRAILER_SUSPENSION_FORCE,bias:1,damping:TRAILER_DAMPING_FORCE};
  };
  const wheels={frontLeft:leg(input.contacts[0]),frontRight:leg(input.contacts[1]),rearLeft:undefined,rearRight:undefined};
  if(!wheels.frontLeft&&!wheels.frontRight)return [];
@@ -91,7 +100,7 @@ export function stepTrailerLegGrip(input:{
  for(const i of [0,1] as const){
   const wheel=input.wheels[i],leg=input.contacts[i];
   if(!wheel.counted||!wheel.normal||!wheel.surface||input.contactWheels<1)continue;
-  if(!leg||!(input.reach>.1)||!(leg.share<input.reach))continue;
+  if(!leg||legCompression(leg.share,input.reach)===undefined)continue;
   const n=wheel.normal,along=dot(input.forward,n),fwd=unit({x:input.forward.x-n.x*along,y:input.forward.y-n.y*along,z:input.forward.z-n.z*along});
   const right=unit({x:f(f(fwd.y*n.z)-f(fwd.z*n.y)),y:f(f(fwd.z*n.x)-f(fwd.x*n.z)),z:f(f(fwd.x*n.y)-f(fwd.y*n.x))});
   const lever={x:leg.point.x-input.centerOfMass.x,y:leg.point.y-input.centerOfMass.y,z:leg.point.z-input.centerOfMass.z},w=input.angular;

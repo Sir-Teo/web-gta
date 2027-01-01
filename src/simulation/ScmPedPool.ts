@@ -83,6 +83,8 @@ export interface ScmPedPoolHost<Ped>{
  remove(ped:Ped):void;
  /** CTheScripts::CleanUpThisPed: the ped goes back to being the population manager's to remove. */
  release(ped:Ped,keepTask?:boolean):void;
+ /** Before mission ownership and the handle go away, CleanUpThisPed detaches followers. */
+ releaseFollower?(handle:number,ped:Ped):void;
 }
 /** What the script said about a ped, which answers for it until the browser has built one. */
 type PopulationPassengerRide={vehicle:number;seat:number};
@@ -650,11 +652,16 @@ export class ScmPedPool<Ped>{
  }
  /** ArrestPed 0x69017c. DoWeHaveWeaponAvailable tests the exact
   * shotgun type. SetCurrentWeapon(22) instead resolves the handgun
-  * slot. Neither operation gives the actor a weapon or any rounds. */
- selectArrestWeapon(ped:Ped,held?:ScriptPedWeapon){
+  * slot. TaskPolice.cpp:358–372 gives ten rounds only when the arrest
+  * starts against a boat and neither exact weapon is available. */
+ selectArrestWeapon(ped:Ped,held?:ScriptPedWeapon,initialBoat=false){
   const handle=this.handleOf(ped);if(handle===undefined)return;
   const shotgun=this.stowedForType(handle,WEAPON.shotgun);
   const next=shotgun?.type===WEAPON.shotgun?shotgun:this.stowedForType(handle,WEAPON.pistol);
+  if(initialBoat&&next?.type!==WEAPON.shotgun&&next?.type!==WEAPON.pistol){
+   const ammo=this.grantWeapon(handle,held,WEAPON.pistol,10);
+   return {type:WEAPON.pistol,ammo};
+  }
   if(!next)return;
   if(held)this.stowWeapon(handle,held);
   this.setWeapon(handle,next.type,next.ammo,false,next);
@@ -771,6 +778,7 @@ export class ScmPedPool<Ped>{
   const said=this.said.get(handle);
   if(!said||this.forgetIfGone(handle))return false;
   if(!said.populationOwned){
+   if(!said.keepTask&&this.isMissionRider(handle))this.pool.apply(handle,ped=>this.host.releaseFollower?.(handle,ped));
    said.populationOwned=true;said.claimedSeat=undefined;
    this.pool.apply(handle,ped=>this.host.release(ped,!!said.keepTask));
   }
@@ -780,7 +788,13 @@ export class ScmPedPool<Ped>{
  markNoLongerNeeded(handle:number){
   if(this.forgetIfGone(handle))return;
   const keepTask=!!this.said.get(handle)?.keepTask;
-  this.pool.apply(handle,ped=>{this.host.release(ped,keepTask);});
+  // apply may run after the handle was retired. Do not look its flags
+  // up again then, as that would recreate the record for a released ped.
+  const detach=!keepTask&&this.isMissionRider(handle);
+  this.pool.apply(handle,ped=>{
+   if(detach)this.host.releaseFollower?.(handle,ped);
+   this.host.release(ped,keepTask);
+  });
   this.pool.markNoLongerNeeded(handle);this.said.delete(handle);this.borrowed.delete(handle);
  }
 }

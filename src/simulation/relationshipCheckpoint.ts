@@ -1,5 +1,5 @@
 import type {ScmRuntime} from '../engine/ScmRuntime';
-import type {PedRelationshipEdit} from '../engine/ScmGameState';
+import {involvesMissionPedType,type PedRelationshipEdit} from '../engine/ScmGameState';
 
 // CPedType::Save/Load (Android 0x56da5c/0x56db9c) keep all five masks
 // for each of 32 types. Save just the edits to the shipped ped.dat tables.
@@ -22,7 +22,7 @@ export function validPedRelationships(value:unknown):value is PedRelationshipEdi
  return true;
 }
 
-export function restorePedRelationships({world,game}:ScmRuntime,g:DataView,saved?:PedRelationshipEdit[]){
+export function restorePedRelationships({world,game}:ScmRuntime,g:DataView,saved?:PedRelationshipEdit[],version?:2){
  if(!saved){
   if(!world?.setRelationship)return;
   // MAIN starts the Ballas at dislike and the Families at like. SWEET4
@@ -41,6 +41,10 @@ export function restorePedRelationships({world,game}:ScmRuntime,g:DataView,saved
  const before=new Map(game.pedRelationships);
  game.pedRelationships.clear();
  for(const [from,to,set,cleared] of saved){
+  // Slots written before mission cleanup kept stale roles (e.g. SMOKE3
+  // made MISSION1 hate CJ). A new slot may contain legitimate edits
+  // made by a running script after the last mission ended.
+  if(version!==2&&involvesMissionPedType(from,to))continue;
   const key=from*32+to,old=before.get(key);
   if(!old||old[2]!==set||old[3]!==cleared){
    if(set!==-1)world?.setRelationship?.(set,from,to);

@@ -1,8 +1,7 @@
-import {expect,test} from '@playwright/test';
+import {expect,test,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('a patrol motorcycle crash transfers the same wounded officer from traffic to the street',async({page})=>{
- test.setTimeout(90000);
+async function findPatrolBike(page:Page){
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
@@ -21,6 +20,34 @@ test('a patrol motorcycle crash transfers the same wounded officer from traffic 
   const g=(window as any).__game;
   return g.traffic().motorcycleDrivers.some((d:any)=>d.bike.modelId===523&&d.bike.ambientRider&&d.distance>1);
  },undefined,{timeout:30000});
+}
+
+test('a player hit on an active patrol bike raises one star until the rider leaves',async({page})=>{
+ test.setTimeout(90000);
+ await findPatrolBike(page);
+ const result=await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const {bike}=g.traffic().motorcycleDrivers.find((d:any)=>d.bike.modelId===523&&d.bike.ambientRider);
+  const hit=(by:object)=>{
+   const before=bike.health;
+   bike.damage(10,undefined,false,undefined,{weapon:28,byPlayer:true,by});
+   return [bike.lawEnforcer,before-bike.health,r.game.wanted.level];
+  };
+  g.setWantedLevel(0);
+  const mounted=hit({car:{}}),player=hit({player:true});
+  g.setWantedLevel(3);
+  const higher=hit({player:true});
+  bike.releaseAmbientRider();
+  g.setWantedLevel(0);
+  const empty=hit({player:true});
+  return {mounted,player,higher,empty,faults:g.state().subsystemFaults};
+ });
+ expect(result).toEqual({mounted:[true,10,0],player:[true,10,1],higher:[true,10,3],empty:[false,10,0],faults:[]});
+});
+
+test('a patrol motorcycle crash transfers the same wounded officer from traffic to the street',async({page})=>{
+ test.setTimeout(90000);
+ await findPatrolBike(page);
  const result=await page.evaluate(async()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,traffic=g.traffic();
   const {bike,vitals}=traffic.motorcycleDrivers.find((d:any)=>d.bike.modelId===523&&d.bike.ambientRider);

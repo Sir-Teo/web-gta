@@ -1,3 +1,4 @@
+import {extinguishEngine} from './nativeCarDamage';
 import {attachedPedHeading,attachedPedMatrix} from './nativePedAttachment';
 import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import {canPedOpenLocks} from '../vehicle/nativeDoorLock';
@@ -42,10 +43,10 @@ import {captureDealer,restoreDealer,type SavedDealer} from '../engine/androidMis
 import type {ScmScriptedTask,ScmThread,ScmWorldCommands} from '../engine/ScmThread';
 import {ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from '../engine/scmErrors';
 import {BRAIN_CODE,BRAIN_OBJECT,BRAIN_RANDOM_PED,BRAIN_ATTRACTOR,brainChancePasses} from '../engine/ScmScriptBrains';
-import {GARAGE_DOOR_REACH,garageCentre,garageDoorHeight,garageDoorPose,type ScmGarage} from '../engine/ScmGarages';
+import {garageDoorHeight,garageDoorPose,type ScmGarage} from '../engine/ScmGarages';
 import {globalSoundLevel} from '../ped/nativeSoundEvents';
 import type {GlobalSoundEvents} from '../ped/globalSoundEvents';
-import {RANDOM_SAMPLE_MAX} from '../engine/nativeRandomRange';
+import {RANDOM_SAMPLE_MAX,randomFloatInRange} from '../engine/nativeRandomRange';
 import {findZone,worldZoneAt,type WorldZones} from '../assets/worldZones';
 import {PLAYER_VEHICLE_HANDLE,ScmVehiclePool,type ScriptVehiclePlacement} from './ScmVehiclePool';
 import type {ScriptGroundPosition} from './fixedGround';
@@ -59,7 +60,7 @@ import {missionDecisionTemplate} from '../ped/missionDecisions';
 import {MAX_DECISION_CHOICES,type DecisionChoice,type DecisionMaker} from '../ped/nativeDecisionMaker';
 import {PED_SIGHT_TARGET_RAISE,pedSightAngleAndRange} from '../ped/nativePedSight';
 import {attachmentRadians} from '../engine/nativeObjectDetach';
-import {isMissionObjectType,transformFromObjectSpace,MAX_SCRIPT_OBJECTS,OBJECT_TEMPORARY,OBJECT_TYPE_DECORATION,type ScmObject} from '../engine/ScmObjects';
+import {isMissionObjectType,objectCollisionForceDisabled,transformFromObjectSpace,MAX_SCRIPT_OBJECTS,OBJECT_TEMPORARY,OBJECT_TYPE_DECORATION,type ScmObject} from '../engine/ScmObjects';
 import {furnitureFootprint,type FurnitureItem,type FurnitureSubgroup} from '../assets/furniture';
 import {officeLayouts,planOffice} from './interiorOffice';
 import {planShop,shopLayouts} from './interiorShop';
@@ -650,7 +651,7 @@ export interface ScmMissionWorld {
  /** Whether a script object's collision moved from `from` to `to` (native) would overlap a body that is not fixed. */
  scriptObjectBlockedAt?(handle:number,from:{x:number;y:number;z:number},to:{x:number;y:number;z:number}):boolean;
  /** CPhysical::TestCollision(false), or undefined while the object's COL is loading. */
- scriptObjectIntersectingWorld?(handle:number):boolean|undefined;
+ scriptObjectIntersectingWorld?(handle:number,ignorePed?:number):boolean|undefined;
  /** CShadows::RemoveOilInArea's normalized bounds (x min/max, then y min/max). */
  removeScriptOilPuddles?(minX:number,maxX:number,minY:number,maxY:number):void;
  /** Streams an animation block (an .ifp of the archive) in ahead of its first clip. */
@@ -665,6 +666,7 @@ export interface ScmMissionWorld {
  scriptVehicleColours?(car:unknown):{primary:number;secondary:number;tertiary:number;quaternary:number};
  /** SET_CAR_AS_MISSION_CAR: the vehicle becomes the script's (MISSION_VEHICLE), which the population keeps. */
  claimScriptVehicle?(car:unknown):void;
+ removeVehicleOfInterest?(car:unknown):void;
  /** A model's vehicles.ide type; undefined for no vehicle, null while the vehicle catalog loads. */
  vehicleModelType?(model:number|string):string|undefined|null;
  vehicleModelHasPlate?(model:number|string):boolean;
@@ -782,6 +784,7 @@ export interface ScmMissionWorld {
  gangWarGoingOn?():boolean;
  /** A script ped in the player's group follows him on foot as his recruits do, or stops. */
  setScriptPedFollowsPlayer?(ped:unknown,follows:boolean,stay?:boolean):void;
+ releaseIndefiniteStandStill?(ped:unknown):boolean;
  orderPlayerGroup?(follow:boolean):void;
  /** The living street recruits in the player's group, on foot or riding with him. */
  playerStreetGroupFollowers?():number;
@@ -1154,7 +1157,7 @@ export function validRandomPedType(pedType:number,civilian:boolean,gang:boolean,
  return false;
 }
 /** AddOne falls back to 4 for a door with no collision. The grge row's 0x1 flag: the door opens up and turns. */
-const GARAGE_DOOR_DEFAULT_HEIGHT=4,GARAGE_FLAG_DOOR_TURNS=0x1;
+const GARAGE_DOOR_DEFAULT_HEIGHT=4;
 /** CPopulation::FindDummyDistForModel (0x610ED0, reversed) for every brain model: a map object is made real within 80
  * units of the player and goes back to its dummy beyond that. */
 const OBJECT_DUMMY_DISTANCE=80;
@@ -2520,6 +2523,8 @@ export class ScmMission {
      const done=this.host('sortOutScriptObjectCollisionWithCar','SORT_OUT_OBJECT_COLLISION_WITH_CAR')(object,this.liveVehicle(vehicle));
      if(done===undefined)throw new ScmEntityPending(`object ${object}`);
      if(!done)throw new UnsupportedScmCommand(-1,0,'SORT_OUT_OBJECT_COLLISION_WITH_CAR','a vehicle without collision geometry');
+     // The live vehicle pair supersedes the holder ignored by DropEntity.
+     item.ignoredAttachment=undefined;
     }catch(error){
      // The newly streamed car can take a physics step before the interpreter retries this command.
      if(error instanceof ScmEntityPending)item.ignoredAttachment={kind:'vehicle',handle:vehicle};
@@ -2564,6 +2569,25 @@ export class ScmMission {
    damageVehicleDoor:(handle,door)=>{this.carComponents(handle)?.damageDoor(door);},
    controlVehicleDoor:(handle,door,status,angle)=>{this.carComponents(handle)?.controlDoor(door,status,angle);},
    vehicleColours:handle=>this.host('scriptVehicleColours','GET_CAR_COLOURS')(this.liveVehicle(handle)),
+   // StoreCarCharIsIn (0x469481). Only the car promoted by this command
+   // goes back to traffic when the script stores a different vehicle.
+   storeMissionVehicle:handle=>{
+    const previous=this.storedMissionVehicle;
+    if(previous?.handle===handle)return;
+    const car=this.liveVehicle(handle);
+    if(previous){
+     const old=this.vehicleByHandle(previous.handle) as {missionCar?:boolean;locked?:boolean}|undefined;
+     if(old)this.world.removeVehicleOfInterest?.(old);
+     if(previous.claimed&&old?.missionCar){
+      old.missionCar=false;old.locked=false;
+      this.vehicles.returnToWorld(previous.handle);
+      this.cleanupVehicles.delete(previous.handle);
+     }
+    }
+    const claimed=!(car as {missionCar?:boolean}).missionCar&&!this.world.scriptVehicleIsTrain?.(car);
+    if(claimed)this.adapterRef.setCarAsMissionCar!(handle);
+    this.storedMissionVehicle={handle,claimed};
+   },
    // 43a5b0–600 accepts random and parked vehicles. Claiming a
    // mission vehicle again cannot register it with a second cleanup.
    setCarAsMissionCar:handle=>{
@@ -2763,7 +2787,11 @@ export class ScmMission {
    },
    // START_CAR_FIRE (dispatch unreversed; as StartCharFire does for a ped): CFireManager::StartScriptFire on the
    // vehicle, strength 1, no generations to spread. The fire rides the car until it is put out or the car goes.
-   startVehicleFire:handle=>this.runtime.game.fires.startScriptFire(handle===PLAYER_VEHICLE_HANDLE?this.playerPose(handle).position:this.vehicles.positionOf(handle),1,0,undefined,handle),
+   startVehicleFire:handle=>{
+    const at=handle===PLAYER_VEHICLE_HANDLE?this.playerPose(handle).position:this.vehicles.positionOf(handle);
+    extinguishEngine(this.vehicleByHandle(handle));
+    return this.runtime.game.fires.startScriptFire(at,1,0,undefined,handle);
+   },
    // GET_NAME_OF_ZONE (the reference leaves it a todo): the text label of the smallest navigation zone at the point.
    getNameOfZone:(x,y,z)=>worldZoneAt(this.zones,[x,y,z],true).textLabel,
    getNameOfInfoZone:(x,y,z)=>worldZoneAt(this.zones,[x,y,z],false).infoLabel,
@@ -2873,7 +2901,10 @@ export class ScmMission {
     const car=this.liveVehicle(handle);return nativeVehicleAppearance(this.world.scriptVehicleModelFlags?.(car)??0);
    },
    vehicleIsTrain:handle=>handle===PLAYER_VEHICLE_HANDLE?this.playerVehicle(handle).train:!!this.world.scriptVehicleIsTrain?.(this.liveVehicle(handle)),
-   playerMissionGates:()=>this.world.playerMissionGates(),
+   playerMissionGates:()=>{
+    const gates=this.world.playerMissionGates();
+    return this.runtime.dateResultPending()?{...gates,scriptCommandEvent:true}:gates;
+   },
    pedIsStopped:handle=>handle===PLAYER_PED_HANDLE?this.world.playerPed().stopped:this.world.scriptPedStanding(this.livePed(handle)),
    // CTheScripts::HighlightImportantArea: kept for this script pass, drawn by the marker pass after it.
    highlightArea:(id,centre,halfX)=>{this.highlights.set(id,{id,x:centre.x,y:centre.y,z:centre.z,halfX});},
@@ -3492,6 +3523,7 @@ export class ScmMission {
    // CMissionCleanup::Process: what the mission made and still holds is let go, and the camera put back behind the
    // player (TheCamera.Restore).
    missionCleanUp:()=>{
+    this.storedMissionVehicle=undefined;
     this.removeUnclaimedCarRiders();
     this.world.releasePlayerVehicleStatus?.();
     this.world.resetAttachedPlayerHeading?.();
@@ -3935,6 +3967,13 @@ export class ScmMission {
    carry:(ped,carried)=>{this.world.carryScriptPed?.(ped,carried);},
    aliveOf:ped=>this.world.scriptPedAlive(ped),
    remove:ped=>{this.world.removeScriptPed(ped);},
+   releaseFollower:(handle,ped)=>{
+    // PC script5.cpp, CleanUpThisPed. Waiting for group.process loses
+    // the old body when its script handle is retired in this same frame.
+    for(const group of this.groups.values())if(group.isFollower(handle))group.removeMember(handle);
+    if(this.followingPlayer.delete(handle))this.world.setScriptPedFollowsPlayer?.(ped,false);
+    this.groupBoarding.delete(handle);
+   },
    release:(ped,keepTask)=>{this.world.releaseScriptPed(ped,keepTask);},
   },SCRIPT_PED_FIRST_HANDLE);
   this.vehicles=new ScmVehiclePool<unknown>({
@@ -4277,10 +4316,8 @@ export class ScmMission {
  }
  /** The low 16 bits of a rand() for the iOS rolls that take them: the stream gives 15 bits, so two draws make one. */
  private randomSample16(){return ((this.random.next()&1)<<15|this.random.next())&0xffff;}
- /** The garages' doors as CObjects made from their map placements, by placement key. CGarage::FindDoorsWithGarage
-  * is unreversed: as re3's FindDoorsEntities, a garage takes up to two garage-door models within GARAGE_DOOR_REACH of
-  * its centre in x and y; a door near two garages goes with the nearer. The map's copy is taken out once the door
-  * leaves where the map has it shut, and the object is drawn and collides in its place. */
+ /** Door objects retain their map positions for garage assignment even
+  * when an opening animation has moved the physical door. */
  private readonly garageDoors=new Map<string,{garage:ScmGarage;handle:number;home:{x:number;y:number;z:number};heading:number;height?:number;applied?:number;taken:boolean}>();
  private nextGarageDoorScan=0;
  /** 0855 samples the global sound group while the scripts run (native axes). */
@@ -4351,13 +4388,9 @@ export class ScmMission {
    this.nextGarageDoorScan=nowMs+1000;
    const player=fullPassFocus??this.populationFocus(),claims=new Map<string,{garage:ScmGarage;distance:number;found:PopulationPlacement}>();
    if(!fullPassFocus)this.releasePlacements(this.garageDoors,player,OBJECT_DUMMY_DISTANCE);
-   for(const garage of game.garages.garages){
-    const centre=garageCentre(garage);if(!centre||Math.hypot(centre.x-player.x,centre.y-player.y)>OBJECT_DUMMY_DISTANCE+GARAGE_DOOR_REACH*Math.SQRT2)continue;
-    for(const found of near(models,centre.x,centre.y,GARAGE_DOOR_REACH*Math.SQRT2)){
-     const dx=found.position[0]-centre.x,dy=found.position[1]-centre.y;if(Math.abs(dx)>=GARAGE_DOOR_REACH||Math.abs(dy)>=GARAGE_DOOR_REACH)continue;
-     const distance=Math.hypot(dx,dy),claim=claims.get(found.key);
-     if(!claim||distance<claim.distance)claims.set(found.key,{garage,distance,found});
-    }
+   for(const found of near(models,player.x,player.y,OBJECT_DUMMY_DISTANCE)){
+    const match=game.garages.garageForDoor(found.position);
+    if(match)claims.set(found.key,{...match,found});
    }
    const perGarage=new Map<ScmGarage,number>();
    for(const [key,claim] of [...claims].sort((a,b)=>a[1].distance-b[1].distance)){
@@ -4375,20 +4408,21 @@ export class ScmMission {
   for(const [key,door] of this.garageDoors){
    if(!objects.exists(door.handle))continue;
    const object=objects.at(door.handle),position=door.garage.doorPosition;
+   object.usesCollision=door.garage.doorsCollide;
    if(position===door.applied)continue;
    if(door.height===undefined){
     const bounds=this.world.objectModelBounds?.(object.model);if(bounds===undefined)continue;
     door.height=bounds?garageDoorHeight(bounds):GARAGE_DOOR_DEFAULT_HEIGHT;
    }
    if(!door.taken){if(position===0)continue;if(!this.world.takeWorldObject?.(key,true))continue;door.taken=true;object.worldPlacement=undefined;}
-   const pose=garageDoorPose(door.home,door.heading,door.height,!!(door.garage.flags&GARAGE_FLAG_DOOR_TURNS),position);
+   const pose=garageDoorPose(door.home,door.heading,door.height,door.garage);
    object.position=pose.position;object.matrix={right:pose.right,forward:pose.forward,up:pose.up};door.applied=position;
   }
  }
  /** The garage doors held as objects, for the dev API and the browser tests. */
  garageDoorsSnapshot(){
   const objects=this.runtime.game.objects;
-  return [...this.garageDoors].map(([key,d])=>({key,garage:d.garage.name,model:objects.exists(d.handle)?String(objects.at(d.handle).model):'',taken:d.taken,height:d.height,
+  return [...this.garageDoors].map(([key,d])=>({key,garage:d.garage.name,model:objects.exists(d.handle)?String(objects.at(d.handle).model):'',taken:d.taken,height:d.height,collides:objects.exists(d.handle)&&objects.at(d.handle).usesCollision,
    position:objects.exists(d.handle)?{...objects.at(d.handle).position}:undefined,up:objects.exists(d.handle)?objects.at(d.handle).matrix?.up:undefined}));
  }
  /** CCarGenerator::DoInternalProcessing for a hot-dog van (CarGenerator.cpp:303, reversed): a generator whose own model
@@ -4762,6 +4796,7 @@ export class ScmMission {
  /** The pose of the vehicle the player rides, of whatever kind. */
  /** CMissionCleanup's list: the peds and cars a mission script made (AddEntityToList), until the script deletes one,
   * lets it go, or says not to remove it. */
+ private storedMissionVehicle?:{handle:number;claimed:boolean};
  private readonly cleanupPeds=new Set<number>();private readonly cleanupVehicles=new Set<number>();
  // CVehicle::~CVehicle flags its occupants for removal at the next world
  // update. Keep them addressable until scripts have finished this tick.
@@ -5979,7 +6014,13 @@ export class ScmMission {
    }
    return;
   }
-  group.addFollower(handle,reserved);
+  if(!group.addFollower(handle,reserved))return;
+  // GFAGNT parks the actor with TASK_STAND_STILL -1 before GFDATE assigns her to the
+  // player's group. The new group task takes over that idle. Keep timed waits, sequences
+  // and any orders issued *after* joining, even if SET_GROUP_MEMBER is repeated.
+  if(ped&&this.taskRecords.get(handle)?.opcode===0x05ba&&this.world.releaseIndefiniteStandStill?.(ped)){
+   this.taskRecords.delete(handle);
+  }
  }
  /** The player's own bDoesntListenToPlayerGroupCommands, the other way round. */
  playerListensToGroupCommands=true;
@@ -6374,12 +6415,19 @@ export class ScmMission {
    releaseDisabled:disabled,
    release:winch||crane!==CRANE_NONE?pads.state(0,BUTTON.circle):0,winch:stick});
  }
- /** Before rendering, sample the hand again after the lift has blended into the carry pose. */
- refreshCarriedLoot(){
-  const object=this.carriedLoot;
-  if(object?.heldBy?.ped!==PLAYER_PED_HANDLE||!this.runtime.game.objects.exists(object.handle))return;
-  this.poseHeldObject(object);
-  return object;
+ private readonly heldObjects=new Set<ScmObject>();
+ /** The renderer samples the player and NPCs after physics. Follow
+  * the current hand matrices for both slots, including occupants. */
+ refreshHeldObjects(place:(object:ScmObject)=>void){
+  const objects=this.runtime.game.objects;
+  for(const object of this.heldObjects){
+   if(!object.heldBy||!objects.exists(object.handle)||objects.at(object.handle)!==object){
+    this.heldObjects.delete(object);
+    continue;
+   }
+   this.poseHeldObject(object);
+   place(object);
+  }
  }
  private attachObject(handle:number,kind:'vehicle'|'object'|'ped',other:number,offset:ScmObject['position'],rotation:ScmObject['rotation']){
   const objects=this.runtime.game.objects;
@@ -6600,6 +6648,7 @@ export class ScmMission {
   if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);
   const objects=this.runtime.game.objects,object=objects.at(task.object);
   if(this.heldObjectOf(handle,second))this.releaseHeldObject(handle,second);
+  this.heldObjects.add(object);
   const pedHeading=this.pedHeadingRadians(handle);
   object.usesCollision=false;object.isStatic=false;
   object.heldBy={ped:handle,offset:{...task.offset},node:task.bone,flags:task.orientation,rotation:object.heading-pedHeading,...(second?{second:true}:{})};
@@ -6993,16 +7042,41 @@ export class ScmMission {
   if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);
   this.releaseHeldObject(handle,second,drop?'drop':'detach');
  }
- /** Detach leaves the item at the hand. Placement and forced drops use
-  * the ground under the holder pending a simulation of light-item falls. */
+ /** DropEntity (PC 0x6930F0). A movable object falls from the hand unless
+  * its current COL intersects something other than the holder. Resolve
+  * streaming before spending random draws, posting noise or releasing it. */
  private releaseHeldObject(handle:number,second=false,mode:'place'|'drop'|'detach'='place'){
   const object=this.heldObjectOf(handle,second);if(!object)return;
   const player=handle===PLAYER_PED_HANDLE;
+  const forced=mode==='drop',movable=forced&&!objectCollisionForceDisabled(object);
+  let blocked=true;
+  if(movable&&this.world.scriptObjectIntersectingWorld){
+   const hit=this.world.scriptObjectIntersectingWorld(object.handle,handle);
+   if(hit===undefined)throw new ScmEntityPending(`object ${object.handle}`);
+   blocked=hit;
+  }
   const at=mode==='detach'?undefined:player?this.world.playerPed().position:this.peds.exists(handle)?this.peds.positionOf(handle):object.position;
   if(mode==='drop'&&player&&object.stealable&&at)this.world.globalSounds?.postQuiet({source:'player',level:60,position:at});
   if(this.complexCarriers.get(handle)===object.handle){this.complexCarriers.delete(handle);const entity=this.peds.entity(handle);if(entity!==undefined)this.world.setScriptPedCarryPose?.(entity,undefined);}
+  this.heldObjects.delete(object);
   object.heldBy=undefined;object.usesCollision=true;
-  if(!at){object.isStatic=true;return;}
+  if(mode!=='place')object.ignoredAttachment={kind:'ped',handle};
+  // A zero argument detaches without ground placement or a velocity
+  // change. The pickup already put the object on the moving list.
+  if(!at)return;
+  if(movable){
+   const forward=randomFloatInRange(this.random.next(),.03,.06),right=randomFloatInRange(this.random.next(),-.03,.03);
+   if(!blocked){
+    const frame=this.pedMatrixOf(handle);
+    object.velocity=transformFromObjectSpace({...frame,position:object.velocity},{x:right,y:forward,z:.01});
+    object.isStatic=false;
+    return;
+   }
+  }else if(forced&&!object.stealable&&!isMissionObjectType(object.objectType)){
+   object.objectType=OBJECT_TEMPORARY;
+   object.usesCollision=object.visible=false;
+   return;
+  }
   const base=this.world.scriptObjectBaseOffset?.(object.handle)??0;
   object.position={x:at.x,y:at.y,z:at.z-1+base};object.isStatic=true;object.velocity={x:0,y:0,z:0};
  }

@@ -336,7 +336,7 @@ test.describe('first touch ride',()=>{
     await button('Enter').tap();
     const dialog=page.getByRole('dialog',{name:'Choose steering'});
     await expect(dialog).toBeVisible({timeout:20000});
-    for(const [width,height] of [[844,390],[568,320],[320,568],[390,844]]){
+    for(const [width,height] of [[844,390],[667,375],[568,320],[480,270],[320,568],[390,844]]){
       await page.setViewportSize({width,height});
       if(width===320)await button('Play anyway').tap({timeout:6000});
       await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
@@ -344,7 +344,8 @@ test.describe('first touch ride',()=>{
       const issues=await dialog.evaluate(el=>{
         const box=el.getBoundingClientRect(),issues:string[]=[];
         if(box.left<0||box.top<0||box.right>innerWidth||box.bottom>innerHeight)issues.push('clipped');
-        if(box.right>innerWidth*.43&&box.left<innerWidth*.57&&box.bottom>innerHeight*(innerWidth>innerHeight?.45:.52)&&box.top<innerHeight*.8)issues.push('covers rider');
+        // At 320 x 568 the rider's head was behind the last row of buttons.
+        if(box.right>innerWidth*.43&&box.left<innerWidth*.57&&box.bottom>innerHeight*.45&&box.top<innerHeight*.8)issues.push('covers rider');
         for(const b of el.querySelectorAll('button')){
           const r=b.getBoundingClientRect();
           if(r.width<40||r.height<40||!b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))issues.push(b.textContent!);

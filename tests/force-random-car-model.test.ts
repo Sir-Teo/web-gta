@@ -50,3 +50,21 @@ test('traffic theme selection uses native group precedence and never redraws fro
   expect(fleet.civilianModelInMemory()).toBe(492);
  }finally{CHEATS.disable('beachParty');CHEATS.disable('ninja');CHEATS.disable('funhouse');}
 });
+
+test('a gang draw uses the selected resident or skips the car even with 09BF active',()=>{
+ const sim=new Simulation(),fleet=new WorldFleet(sim,new Scene(),{} as never,undefined,'gang-model-test:');
+ try{
+  Object.assign(fleet,{currentZone:{gangStrength:[25,75],populationType:7},popRow:()=>({gangs:100})});
+  fleet.forceRandomCarModel=()=>459;
+  fleet.gangCarModel=gang=>gang===0?492:undefined;
+  expect(fleet.trafficPick(()=>.1)).toEqual({gang:0,modelId:492});
+  expect(fleet.trafficPick(()=>.35)).toEqual({gang:1,modelId:undefined});
+  expect(fleet.trafficPick(()=>.9)).toEqual({modelId:459});
+  fleet.suppressedModels=()=>new Set([492]);
+  expect(fleet.trafficPick(()=>.1).modelId).toBeUndefined();
+  fleet.suppressedModels=()=>new Set();
+  fleet.dontCreateRandomGangMembers=()=>true;
+  expect(fleet.trafficPick(()=>.1).modelId).toBeUndefined();
+  expect(fleet.trafficPick(()=>.9)).toEqual({modelId:459});
+ }finally{fleet.dispose();sim.dispose();}
+});

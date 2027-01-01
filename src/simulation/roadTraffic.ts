@@ -1,5 +1,6 @@
 import { BMX_MODELS } from '../vehicle/nativeVehicleAppearance';
 import { nativeQuaternionBasis } from './nativeVehicleQuaternion';
+import type { WorldBoat } from './WorldBoat';
 import type { WorldBike } from './WorldBike';
 import type { WorldCar } from './WorldCar';
 import type { WorldFleet } from './WorldFleet';
@@ -8,11 +9,11 @@ export type RoadVehicle = WorldBike | WorldCar;
 
 /** Shared geometry for ambient and scripted drivers. The origin and collision
  * centre differ on some models. The danger scan needs both in native axes. */
-export function roadVehicleView<T extends RoadVehicle>(vehicle: T) {
+export function roadVehicleView<T extends RoadVehicle | WorldBoat>(vehicle: T) {
   const body = vehicle.car.body, p = body.translation(), q = body.rotation(), v = body.linvel();
   const { right, forward, up } = nativeQuaternionBasis({ x: q.x, y: -q.z, z: q.y, w: q.w });
   const position = { x: p.x, y: -p.z, z: p.y };
-  const [x, y, z] = vehicle.assets.collision.bounds.center;
+  const [x, y, z] = vehicle.assets.collision!.bounds.center;
   const { boundsMin, boundsMax } = vehicle.nativeBody;
   return {
     vehicle, position, forward, right,
@@ -23,7 +24,7 @@ export function roadVehicleView<T extends RoadVehicle>(vehicle: T) {
     },
     moveSpeed: { x: v.x / 50, y: -v.z / 50, z: v.y / 50 },
     front: boundsMax.y, back: -boundsMin.y, halfWidth: boundsMax.x,
-    partOfConvoy: vehicle.partOfConvoy,
+    partOfConvoy: 'partOfConvoy' in vehicle && vehicle.partOfConvoy,
     bicycle: BMX_MODELS.has(vehicle.modelId),
   };
 }

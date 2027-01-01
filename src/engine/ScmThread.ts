@@ -877,6 +877,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setWeatherToAppropriateTypeNow?():void;
  setHeliReachedTargetDistance?(handle:number,distance:number):void;
  setCarAsMissionCar?(handle:number):void;
+ storeMissionVehicle?(handle:number):void;
  setCarLightsOn?(handle:number,state:boolean):void;
  swapNearestBuildingModel?(x:number,y:number,z:number,radius:number,fromModelId:number|string,toModelId:number|string):void;
  explodeCarInCutsceneShakeAndBits?(handle:number,shake:boolean,effect:boolean,sound:boolean):void;

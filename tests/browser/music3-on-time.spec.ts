@@ -138,6 +138,14 @@ for(const escortsNearby of [false,true]){
  expect(await page.evaluate(()=>(window as any).__game.state().cheats.timeScale)).toBeCloseTo(.3);
  await info.attach('Slow-motion shot after the bailout',{body:await page.screenshot(),contentType:'image/png'});
  if(escortsNearby)await fightNearbyEscorts(page);
+ // The script's final jump cut and the mission cleanup restore run in
+ // the same update. Inspect the first camera sample after the handoff.
+ const cameraReturn=await page.waitForFunction(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,render=g.render();
+  if(r.game.missionPassedKey!=='STRAP_3'||r.game.camera.startInterScript)return;
+  return {blending:render.scriptTransition.running,fixed:!!render.fixedCamera};
+ },undefined,{timeout:20000});
+ expect(await cameraReturn.jsonValue()).toEqual({blending:false,fixed:false});
  const completion=()=>page.evaluate(car=>{
   const game=(window as any).__game,mission=game.missionForProfiling(),{runtime}=mission;
   return {active:runtime.active.some(({thread}:any)=>thread.name==='MUSIC3'),passed:runtime.game.missionPassedKey,
@@ -162,8 +170,10 @@ async function fightNearbyEscorts(page:Page){
   const game=(window as any).__game,{runtime}=game.missionForProfiling(),{world}=runtime;
   const thread=runtime.active.find(({thread}:any)=>thread.name==='MUSIC3').thread;
   const local=(index:number)=>thread.locals.getInt32(index*4,true);
-  // Stage the cars within the leave-car ranges. The script handles dismounts and combat orders.
-  for(const [index,x,y] of [[72,833,-2048],[74,842,-2052]]){
+  // Keep both drivers in the same field of view during the scripted
+  // three-second stop. An offscreen car still occupied at four seconds
+  // can legitimately warp to the nearest road, 200 m up the pier.
+  for(const [index,x,y] of [[72,834,-2044],[74,841,-2044]]){
    world.setVehicleCoordinates(local(index),x,y,12.6);
    world.setVehicleHeading(local(index),180);
   }
@@ -177,6 +187,7 @@ async function fightNearbyEscorts(page:Page){
  expect(guards).toHaveLength(8);
 
  let moving=false,firing=false,shots=0,defeated=false;
+ const trace:unknown[]=[];
  const deadline=Date.now()+30000;
  try{
   while(Date.now()<deadline){
@@ -185,7 +196,7 @@ async function fightNearbyEscorts(page:Page){
     const me=world.pedPosition(1);
     const guards=handles.filter(handle=>world.pedHealth(handle)>0).map(handle=>{
      const position=world.pedPosition(handle);
-     return {handle,position,seated:!!world.pedVehicle(handle),distance:Math.hypot(position.x-me.x,position.y-me.y)};
+     return {handle,position,hp:world.pedHealth(handle),seated:!!world.pedVehicle(handle),distance:Math.hypot(position.x-me.x,position.y-me.y)};
     }).sort((a,b)=>a.distance-b.distance);
     const target=guards.find(guard=>!guard.seated&&guard.distance<36)??guards[0];
     const move=!!target&&target.distance>(target.seated?11:34);
@@ -214,8 +225,10 @@ async function fightNearbyEscorts(page:Page){
      };
      requestAnimationFrame(alignAim);
     }
-    return {move,aim,alive:guards.length,shots:game.weapons().inventory.snapshot().shots};
+    const weapon=game.weapons().inventory.snapshot();
+    return {move,aim,alive:guards.length,shots:weapon.shots,ms:game.gameTimeMs(),hp:world.pedHealth(1),me,guards,target:target?.handle};
    },guards);
+   trace.push(battle);
    shots=battle.shots;
    if(battle.alive===0){defeated=true;break;}
    if(battle.move!==moving){
@@ -231,6 +244,7 @@ async function fightNearbyEscorts(page:Page){
    await page.waitForTimeout(270);
   }
  }finally{await page.keyboard.up('KeyW');await page.keyboard.up('ShiftLeft');await page.keyboard.up('ControlLeft');await page.mouse.up({button:'right'});}
+ await test.info().attach('escort-fight.json',{body:JSON.stringify(trace),contentType:'application/json'});
  expect(shots).toBeGreaterThan(0);
  expect(defeated).toBe(true);
 }

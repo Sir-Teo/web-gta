@@ -10,7 +10,7 @@ import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/na
 import type {NativePointLights} from '../world/nativePointLights';
 import {nativeEnvCoefficients} from '../assets/nativeEnvMap';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import {Group,Matrix4,Mesh,Vector3,type Object3D,type Scene} from 'three';
+import {Group,Material,Matrix4,Mesh,Vector3,type Object3D,type Scene} from 'three';
 import {DOOR_NODES,MODEL_FLAG} from './nativeDoor';
 import type {DffModel} from '../assets/dff';
 import type {ColModel} from '../assets/col';
@@ -99,6 +99,9 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     return name.includes('_dam')?{...a,flags:assets.model.atomics[i]?.flags??a.flags}:a;
   })};
   const damagedFrames=new Map<string,{ok:Object3D[];dam:Object3D[]}>();
+  // CVehicleModelInfo::PreprocessHierarchy only marks a component
+  // damageable if the dummy carries both intact and damaged atomics.
+  const damageModels=new Set<string>();
   // CAutomobile::SetDoorDamage/SetPanelDamage/SetBumperDamage visibility: doors show `_dam` only when damaged
   // (an opened door keeps its previous atomic); panels and bumpers show `_dam` from their first stage and vanish
   // at opened-damaged; not-present hides both.
@@ -178,7 +181,32 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   let wheelScales=wheelScalesFor(1);
   let previous={...physical.body.translation()},previousRotation={...physical.body.rotation()};
   let placedOnRails=false;
-  const dispose=()=>{if(disposed)return;disposed=true;root.removeFromParent();controller?.dispose();for(const part of parts.keys())part.dispose();parts.clear();visual?.dispose();physical.dispose();};
+  // CVehicle::SetWindowOpenFlag marks the door's atomics. RemoveWindowAlphaCB
+  // (PC 0x4C83B0) tests the original material alpha, before clump fading.
+  // Several doors can share one geometry. Swap just the affected draw slots.
+  let hiddenGlass:Material|undefined;
+  const openWindows=new Map<number,Map<Mesh,Mesh['material']>>();
+  const setWindowOpen=(index:number,open:boolean)=>{
+   const frame=doorFrames[index];
+   if(!frame||index<2||!visual||disposed||openWindows.has(index)===open)return;
+   if(!open){
+    for(const [mesh,materials] of openWindows.get(index)!)mesh.material=materials;
+    openWindows.delete(index);
+    return;
+   }
+   const alpha=new Set<Material>(visual.materialBindings.filter(b=>b.source.color[3]!==255).map(b=>b.material));
+   const original=new Map<Mesh,Mesh['material']>();
+   frame.traverse(node=>{
+    if(!(node instanceof Mesh)||node.userData.nativeAtomic===undefined)return;
+    const slots=Array.isArray(node.material)?node.material:[node.material];
+    if(!slots.some(m=>alpha.has(m)))return;
+    original.set(node,node.material);
+    hiddenGlass??=new Material();hiddenGlass.visible=false;
+    node.material=slots.map(m=>alpha.has(m)?hiddenGlass!:m);
+   });
+   openWindows.set(index,original);
+  };
+  const dispose=()=>{if(disposed)return;disposed=true;hiddenGlass?.dispose();openWindows.clear();root.removeFromParent();controller?.dispose();for(const part of parts.keys())part.dispose();parts.clear();visual?.dispose();physical.dispose();};
   const update=(alpha:number)=>{
     requireAsset(!disposed,'Native car is disposed.');requireAsset(Number.isFinite(alpha)&&alpha>=0&&alpha<=1,'Invalid vehicle interpolation fraction.');
     if(wheelAnimation?.update(wheelPrevious,wheelCurrent,alpha))root.partsChanged=true;
@@ -221,6 +249,12 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
       if(!group){group={ok:[],dam:[]};damagedFrames.set(base,group);}
       (name.endsWith('_dam')?group.dam:group.ok).push(node);
     }
+    for(const [base,{ok,dam}] of damagedFrames){
+      const dummy=frames.named.get(base+'_dummy');
+      if(!dummy)continue;
+      const attached=(frame:Object3D)=>frame.parent===dummy&&frame.children.some(node=>node.userData.nativeAtomic!==undefined);
+      if(ok.some(attached)&&dam.some(attached))damageModels.add(base);
+    }
     applyDamage();
     for(const name of DOOR_NODES){const frame=frames.named.get(name);doorFrames.push(frame);doorPositions.push(frame?new Vector3().setFromMatrixPosition(frame.matrix):new Vector3());}
     // The model's Z-up to Y-up turn never changes.
@@ -240,7 +274,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
       if(b.material.transparent!==transparent){b.material.transparent=transparent;b.material.needsUpdate=true;}
     }
   };
-  return {root,components,hasRoof,setComponentDamage(states:Record<string,number>){componentStates={...states};applyDamage();},body:physical.body,sources:physical.sources,dispose,update,setAlpha,materialBindings:allBindings,
+  return {root,components,hasRoof,setWindowOpen,setComponentDamage(states:Record<string,number>){componentStates={...states};applyDamage();},body:physical.body,sources:physical.sources,dispose,update,setAlpha,materialBindings:allBindings,
     stepHovercraftVisuals(speed:number,timeStep:number,forwardSpeed:number,rightSpeed:number){
       hovercraftVisuals?.step(speed,timeStep,wheelCurrent,forwardSpeed,rightSpeed);
     },
@@ -290,6 +324,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     /** CBouncingPanel::ProcessPanel output: the frame's rest matrix with native basis entries [column,row,value] overwritten. */
     setFrameBasis(name:string,entries:readonly [number,number,number][]){const frame=frames.named.get(name),index=frame?.userData.nativeFrame;if(!frame||!Number.isInteger(index))return false;matrixFromNative(frame.matrix,assets.model.frames[index].matrix);for(const [column,row,value] of entries)frame.matrix.elements[column*4+row]=value;frame.matrixWorldNeedsUpdate=root.partsChanged=true;return true;},
     hasFrame(name:string){return frames.named.has(name);},
+    hasDamageModel(base:string){return damageModels.has(base);},
     /** The four wheel frames' names (a wheel upgrade replaces the wheel on each). */
     wheelFrameNames(){return Object.fromEntries(NATIVE_CAR_WHEELS.map(wheel=>[wheel,assets.model.frames[wheelFrames[wheel]]?.name??''])) as Record<CarWheel,string>;},
     /** CVehicle::m_fWheelScale, which CAutomobile::PreRender's wheel frame scales follow. */

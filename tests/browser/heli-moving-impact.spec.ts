@@ -105,9 +105,9 @@ for(const blades of [true,false])for(const closing of [true,false]){
    expect(impact.heli.x).toBeLessThan(-5);
    expect(impact.record?.fromTruck).toBe(true);
    expect(impact.record!.intensity).toBeGreaterThan(300);
-   // One loss from the strongest record. The driver's .95, Maverick mass and
+   // One loss from the strongest record. The Maverick mass and
    // damage multiplier apply once, even when both the blades and the cabin hit.
-   const loss=(impact.record!.intensity*.95-25*5000/1500)*(.75*2000/5000)*.6/2;
+   const loss=(impact.record!.intensity-25*5000/1500)*(.75*2000/5000)*.6/2;
    expect(consumed.health).toBeCloseTo(1000-loss,3);
    // Same two-body impulse on the Yankee, with its own handling and the
    // 1.5 divisor when the other vehicle belongs to the player.
@@ -117,7 +117,7 @@ for(const blades of [true,false])for(const closing of [true,false]){
   }else{
    expect(impact.heli.x).toBeCloseTo(approach.heli.x,4);
    expect(impact.record).toEqual(blades?stage('blade').record:null);
-   expect(consumed.health).toBeCloseTo(blades?993.25:1000,4);
+   expect(consumed.health).toBeCloseTo(blades?992.5:1000,4);
    expect(consumed).toMatchObject({byAircraft:false,truckWeapon:-1,truckHealth:approach.truckHealth});
   }
   expect(consumed).toMatchObject({frame:impact.frame+1,record:null,byTruck:blades||closing,weapon:blades||closing?49:-1});

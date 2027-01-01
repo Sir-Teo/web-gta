@@ -72,6 +72,44 @@ test('a non-interruptible animation keeps its pose while the pedestrian falls an
  expect({airborne,landed}).toEqual({airborne:true,landed:true});
 });
 
+test('a wounded SWAT officer can finish the non-interruptible vent descent',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);await stageGroveStreet(page);
+ const handles=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return [3,5,7].map(d=>g.missionForProfiling().peds.create(24,'SWAT',{x:p.x+4,y:-p.z-d,z:p.y}));
+ });
+ await page.waitForFunction(handles=>handles.every((h:number)=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(h);
+  return p&&!p.collisionWait&&!p.air;
+ }),handles);
+ await page.evaluate(handles=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  handles.forEach((h:number,i:number)=>{
+   const interruptable=i===1;
+   w.setPedHealth(h,150);w.setPedSuffersCriticalHits(h,false);
+   w.givePedScriptedTask(h,{kind:'playAnim',animationName:'SWT_VENT_01',animationFile:'SWAT',blendSpeed:1000,
+    loop:false,lockX:false,lockY:false,keepLastFrame:false,time:-1,interruptable},interruptable?0x0605:0x0812);
+  });
+ },handles);
+ await page.waitForFunction(handles=>handles.every((h:number)=>(window as any).__game.missionForProfiling().runtime.world.pedIsPlayingAnim(h,'SWT_VENT_01')),handles);
+ const [hit,interruptible,fatal]=await page.evaluate(handles=>handles.map((h:number,i:number)=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=m.peds.entity(h),w=m.runtime.world;
+  g.weapons().damage(p.collider.handle,i===2?1000:30,{x:1,y:0,z:0},false,'bullet',{weapon:31,piece:3});
+  return {health:w.pedHealth(h),clip:p.view.reactionName,stagger:p.stagger};
+ }),handles);
+ expect(hit.health).toBeGreaterThan(0);expect(hit.health).toBeLessThan(150);
+ expect(hit.clip).toBe('swt_vent_01');expect(hit.stagger).toBe(0);
+ expect(interruptible.health).toBe(hit.health);expect(interruptible.clip).not.toBe(hit.clip);
+ expect(fatal.health).toBe(0);expect(fatal.clip).not.toBe(hit.clip);
+ // DRUGS4 only moves the officer onto the carpet when both checks succeed on the same tick.
+ await page.waitForFunction(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  return w.pedIsPlayingAnim(h,'SWT_VENT_01')&&w.pedAnimProgress(h,'SWT_VENT_01')===1;
+ },handles[0],{timeout:12000});
+});
+
 test('the mansion pool only submerges a pedestrian at the pool elevation',async({page})=>{
  test.setTimeout(90000);
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();

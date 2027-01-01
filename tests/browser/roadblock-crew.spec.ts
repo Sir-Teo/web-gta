@@ -197,7 +197,15 @@ test('scripted gang roadblocks place standing gang guards and burning wrecks wit
   g.missionForProfiling().runtime.game.disableCopBikes=true;
   g.traffic().update=()=>{};p.fleet.clearCarsInArea({x:2839,z:1886},24);
   crowd.nextCheck=Infinity;crowd.clearPedsInArea({x:2839,z:1886},24);
-  crowd.gangRoster=new GangPedRoster(crowd.catalog.gangs,()=>0);crowd.gangRoster.update(1<<2,1);
+  const roster=crowd.gangRoster=new GangPedRoster(crowd.catalog.gangs,()=>0);
+  roster.update(1<<2,1);
+  // The roster rotates on the next streaming tick. Snapshot it at the
+  // synchronous choice, before either model or weapon loading can yield.
+  const spawn=p.spawnGangRoadblockGuards;
+  p.spawnGangRoadblockGuards=(...args:unknown[])=>{
+   p.guardModelsAtDispatch=roster.resident(2);
+   return spawn.apply(p,args);
+  };
   crowd.pedTargets=()=>({gangStrengths:[0,0,100]});crowd.gangWeaponRandom=()=>.1;
   p.fleet.gangCarModel=(index:number)=>index===2?492:undefined;
   p.canSpawn=()=>true;
@@ -211,7 +219,7 @@ test('scripted gang roadblocks place standing gang guards and burning wrecks wit
   const guards=crowd.people.filter((ped:any)=>ped.flags?.stayInSamePlace&&ped.gang===0)
    .map((ped:any)=>({model:ped.modelRef,weapon:ped.weaponType,officer:ped.officer,task:ped.order?.kind}));
   return {error:p.error,barriers:p.roadblockBarriers.length,wrecks:p.roadblockWrecks.length,guards,
-   localModels:crowd.gangRoster.resident(2),
+   localModels:p.guardModelsAtDispatch,
    unit:unit&&{model:unit.car.modelId,wrecked:unit.car.wrecked,police:unit.car.lawEnforcer,engine:unit.car.engineOn,
     damaged:unit.car.damageState.doors.some((status:number)=>status!==0)}};
  });
@@ -262,6 +270,16 @@ test('scripted gang roadblocks place standing gang guards and burning wrecks wit
  await page.evaluate(()=>{
   const g=(window as any).__game,p=g.police(),z=g.groundAt(2839,1882,60);
   g.placePlayer(2839,(g.groundAt(2839,1850,60)??14)+.2,1850);
+  // Capture the actual initial strength. ProcessFire grows it on the next
+  // tick, before the poll for the wreck can return to the test runner.
+  const light=p.lightRoadblockFire;
+  p.lightRoadblockFire=(at:{x:number;y:number;z:number})=>{
+   p.lightRoadblockFire=light;
+   const putOut=light(at);
+   const fire=g.weapons().fires.active.find((f:any)=>Math.hypot(f.position.x-at.x,f.position.y+at.z,f.position.z-at.y)<.1);
+   g.__wreckIgnition={fire,strength:fire?.strength};
+   return putOut;
+  };
   const rolls=[.2,.1,.8,.5];p.random=()=>rolls.shift()??.8;
   p.registerScriptRoadblock({x:2835,y:-1882,z},{x:2843,y:-1882,z},true);
  });
@@ -270,9 +288,13 @@ test('scripted gang roadblocks place standing gang guards and burning wrecks wit
  const wreck=await page.evaluate(()=>{
   const g=(window as any).__game,p=g.police(),prop=p.roadblockWrecks[0],pos=prop.position;
   const fire=g.weapons().fires.active.find((f:any)=>Math.hypot(f.position.x-pos.x,f.position.y+pos.z,f.position.z-pos.y)<.1);
-  return {barriers:p.roadblockBarriers.length,fire:fire&&{generations:fire.generations,range:fire.removalDistance,strength:fire.strength}};
+  const ignition=g.__wreckIgnition;
+  return {barriers:p.roadblockBarriers.length,fire:fire&&fire===ignition?.fire&&{
+   generations:fire.generations,range:fire.removalDistance,initial:ignition.strength,strength:fire.strength}};
  });
- expect(wreck).toMatchObject({barriers:0,fire:{generations:2,range:92,strength:1}});
+ expect(wreck).toMatchObject({barriers:0,fire:{generations:2,range:92,initial:1}});
+ expect(wreck.fire.strength).toBeGreaterThanOrEqual(1);
+ expect(wreck.fire.strength).toBeLessThan(2);
  await page.evaluate(()=>{
   const g=(window as any).__game,p=g.police(),z=g.groundAt(2839,1873,60);
   p.fleet.gangCarModel=()=>undefined;p.fleet.riotRoadblockFallback=()=>undefined;

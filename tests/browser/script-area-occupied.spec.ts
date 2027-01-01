@@ -62,3 +62,39 @@ test('vehicle queries follow a script teleport before the next physics step',asy
  const occupied={blocked:true,box:true,sphere:true,objects:false};
  expect(result).toEqual({arrival:occupied,departed:{blocked:false,box:false,sphere:false,objects:false},second:occupied,elapsed:0});
 });
+
+test('MUSIC3 checks visible body damage separately from component status and vehicle health', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name:'Explore San Andreas', exact:true}).click({timeout:60000});
+  await endStoryMission(page);
+  const ids = await page.evaluate(() => {
+    const g = (window as any).__game, p = g.sim.player.position;
+    return [507,401].map((model,i) => g.missionForProfiling().vehicles.create(model,
+      {x:p.x+8+i*6, y:-p.z, z:-100},0));
+  });
+  await page.waitForFunction(ids => ids.every(id =>
+    (window as any).__game.missionForProfiling().vehicles.entity(id)?.car.body.isEnabled()), ids);
+  const states = await page.evaluate(([elegant,bravura]) => {
+    const m = (window as any).__game.missionForProfiling(), w = m.runtime.world;
+    const car = m.vehicles.entity(elegant), two = m.vehicles.entity(bravura);
+    const visible = (handle:number) => w.vehicleIsVisiblyDamaged(handle);
+    car.fix();
+    two.fix();
+    w.damageVehiclePanel(elegant,2);
+    const wing = { frame:car.car.hasFrame('wing_lr_dummy'), status:car.damageState.panels[2], visible:visible(elegant) };
+    w.damageVehicleDoor(bravura,4);
+    const door = { frame:two.car.hasFrame('door_lr_dummy'), status:two.damageState.doors[4], visible:visible(bravura) };
+    w.damageVehicleDoor(elegant,2);
+    const dent = { visible:visible(elegant), health:car.health };
+    car.fixDoor(2);
+    const afterDoor = visible(elegant);
+    car.fix();
+    return { wing, door, dent, afterDoor, repaired:visible(elegant) };
+  }, ids);
+  expect(states).toEqual({
+    wing:{ frame:false, status:1, visible:false },
+    door:{ frame:false, status:2, visible:false },
+    dent:{ visible:true, health:1000 },
+    afterDoor:true, repaired:false,
+  });
+});

@@ -21,7 +21,9 @@ function fixture(input=reference.cases[0].input){
 for(const [i,row] of reference.cases.entries())test(`native boat fire ownership gate ${i}`,()=>{
  const f=fixture(row.input);try{const fire=f.update();expect(!!fire).toBe(row.hasFire);if(fire){expect(fire.playStatus).toBe(FX_PLAY.playing);if(f.original)expect(fire).toBe(f.original);}if(row.calls.some(c=>c.call==='kill'))expect(f.original!.killStatus).toBe(FX_KILL.killed);}finally{f.host.dispose();}
 });
-for(const [model,expected] of [[430,[-1.5,-.5,1.2]],[452,[.4,-2.4,.8]],[453,[2,-1,.5]],[484,[-1.5,-.5,1.2]]] as const)test(`boat ${model} uses the PC fire location without an engine-frame fallback`,()=>{
+for(const model of [430,452,453,484])test(`boat ${model} uses the final fire location passed to CreateFxSystem`,()=>{
+ const expected=reference.cases.find(r=>r.input.model===model&&!r.input.fail&&r.calls.some(c=>c.call==='create'))!
+  .calls.find(c=>c.call==='create')!.position!;
  const f=fixture({...reference.cases[0].input,model});try{const fire=f.update()!;expect(Array.from(fire.local).slice(9)).toEqual(expected.map(Math.fround));expect(f.boat.fireDummy()).toEqual({x:Math.fround(expected[0]),y:Math.fround(expected[1]),z:Math.fround(expected[2])});}finally{f.host.dispose();}
 });
 test('boat fire does not request car overheat smoke or add engine velocity to particles',()=>{

@@ -42,3 +42,41 @@ test('a bike across the Johnson doorway holds it open and a slight bumper overha
  await remove(car);
  expect(errors).toEqual([]);
 });
+
+test('a distant forced close clears only the last eligible bike across the Johnson doorway',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.traffic().noSpawn=()=>true;g.police().canSpawn=()=>false;
+  g.placePlayer(2505.5,13,1688);
+ });
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime.game.garages;
+  const door=r.garages.find((v:any)=>v.name==='cjsafe');
+  return {door:door.doorState,inside:r.hideouts.carsInside(door),blocked:r.hideouts.carBlockingDoor(door)};
+ });
+ await expect.poll(read,{timeout:18000}).toEqual({door:1,inside:0,blocked:false});
+ const slots=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const bikes=[];
+  for(const x of [2503.5,2505.5,2507.5]){
+   const id=w.createCar(461,x,-1690.85,12.55);
+   await m.vehicles.whenSettled(id);
+   w.setVehicleHeading(id,0);w.freezeVehiclePosition(id,true);
+   bikes.push(m.vehicles.entity(id));
+  }
+  bikes.sort((a,b)=>g.fleet().vehicleSlot(a)-g.fleet().vehicleSlot(b));
+  // Keep the last slot mission-owned. The preceding two are ambient vehicles.
+  bikes[0].missionCar=bikes[1].missionCar=false;
+  (window as any).__blockers=bikes;
+  return bikes.map(b=>g.fleet().vehicleSlot(b));
+ });
+ expect(new Set(slots).size).toBe(3);
+ expect(await read()).toEqual({door:1,inside:0,blocked:true});
+ await page.evaluate(()=>(window as any).__game.placePlayer(2425,14,1693));
+ await expect.poll(async()=>(await read()).door,{timeout:15000}).toBe(0);
+ expect(await page.evaluate(()=>(window as any).__blockers.map((b:any)=>b.disposed))).toEqual([false,true,false]);
+});

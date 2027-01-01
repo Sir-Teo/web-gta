@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {describe,expect,test,vi} from 'vitest';
+import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {ScmMission} from '../src/simulation/ScmMission';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 
@@ -1134,4 +1135,33 @@ describe('locomotive driver handoff',()=>{
   expect(m.peds.occupantsOf(vehicle)).toEqual([next]);
   expect(m.peds.count).toBe(2);
  });
+});
+
+test.each([-1,1500])('joining the player group can replace an inherited stand-still (%i ms), never a later one',async time=>{
+ const {m,w,host}=await setup(false);
+ const h=m.peds.create(5,195,door),group=w.getPlayerGroup!(0),opcode=scmOpcode('TASK_STAND_STILL');
+ await vi.waitFor(()=>expect(m.peds.settledFor(h)).toBe(true),{interval:1});
+ const crowd=Object.create(WorldPedestrians.prototype) as WorldPedestrians;
+ const ped=Object.assign(m.peds.entity(h) as object,{mission:true,view:{},down:0}) as Parameters<WorldPedestrians['giveOrder']>[0];
+ const release=vi.fn(crowd.releaseIndefiniteStandStill.bind(crowd));
+ Object.assign(host,{giveScriptPedOrder:crowd.giveOrder.bind(crowd),releaseIndefiniteStandStill:release});
+ w.givePedScriptedTask!(h,{kind:'standStill',time},opcode);
+ expect(w.scriptTaskStatus!(h,opcode)).not.toBe(7);
+ w.setGroupMember!(group,h);
+ expect(release).toHaveBeenCalledExactlyOnceWith(m.peds.entity(h));
+ expect(w.scriptTaskStatus!(h,opcode)===7).toBe(time===-1);
+ expect(crowd.hasScriptTask(ped)).toBe(time!==-1);
+ w.givePedScriptedTask!(h,{kind:'standStill',time:-1},opcode);
+ w.setGroupMember!(group,h);
+ expect(release).toHaveBeenCalledOnce();
+ expect(w.scriptTaskStatus!(h,opcode)).not.toBe(7);
+});
+
+test('a recorded sequence containing only a stand-still remains a sequence',()=>{
+ const crowd=Object.create(WorldPedestrians.prototype) as WorldPedestrians;
+ const ped={mission:true,view:{},health:100,down:0} as Parameters<WorldPedestrians['giveOrder']>[0];
+ crowd.giveSequence(ped,[{kind:'standStill',seconds:Infinity}],false);
+ expect(crowd.releaseIndefiniteStandStill(ped)).toBe(false);
+ expect(crowd.hasScriptTask(ped)).toBe(true);
+ expect(crowd.sequenceProgress(ped)).toBe(0);
 });

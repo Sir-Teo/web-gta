@@ -9,7 +9,14 @@ type PedAnimationSource = {
 
 const pedPacks = new WeakMap<PedAnimationSource, Promise<AnimationPackage>>();
 type WorldAnimationSource = PedAnimationSource & {file:Blob;entry(name:string):ImgEntry|undefined};
-const archivePacks = new WeakMap<WorldAnimationSource, Map<string, Promise<AnimationPackage>>>();
+interface ArchivePack {pending:Promise<AnimationPackage>;decoded?:AnimationPackage}
+const archivePacks = new WeakMap<WorldAnimationSource, Map<string, ArchivePack>>();
+
+/** A task can start and be polled again in one browser frame. The already
+ * decoded archive block is available without waiting on a promise callback. */
+export function loadedArchiveAnimationBlock(source: WorldAnimationSource, name: string) {
+  return archivePacks.get(source)?.get(name.toLowerCase())?.decoded;
+}
 
 /** Share the archive's source tracks across readers. Each character binds and samples them independently. */
 export function loadWorldPedAnimations(source: PedAnimationSource) {
@@ -34,14 +41,16 @@ export function loadWorldAnimationBlock(source: WorldAnimationSource, name: stri
 
   let packs = archivePacks.get(source);
   const existing = packs?.get(block);
-  if (existing) return existing;
+  if (existing) return existing.pending;
 
   const entry = source.entry(`${block}.ifp`);
   if (!entry) return Promise.resolve(undefined);
   if (!packs) archivePacks.set(source, packs = new Map());
   const pending = readImgEntry(source.file, entry).then(bytes => readIfp(bytes));
-  packs.set(block, pending);
+  const item: ArchivePack = {pending};
+  packs.set(block, item);
   const cache = packs;
-  void pending.catch(() => { if (cache.get(block) === pending) cache.delete(block); });
+  void pending.then(decoded => { item.decoded = decoded; },
+    () => { if (cache.get(block) === item) cache.delete(block); });
   return pending;
 }

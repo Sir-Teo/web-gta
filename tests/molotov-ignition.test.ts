@@ -135,14 +135,14 @@ test('a detached camera keeps nearby ground fires alive and lets distant ones di
 test('burning engines block separate fires on automobiles and quads only, with strict vertical limits',()=>{
  const make=(modelId:number,y=12)=>{
   const body={handle:modelId,translation:()=>({...point,y})};
-  return {modelId,body,car:{body},onFire:true,quad:modelId===471,wrecked:false};
+  return {modelId,body,car:{body},onFire:modelId!==492,engineStatus:modelId===400?0:225,quad:modelId===471,wrecked:false};
  };
- const car=make(492),quad=make(471),bike=make(522),boat=make(452),above=make(461,17),below=make(462,7);
- const {weapons}=scene({cars:[car],bikes:[bike,quad,above,below],boats:[boat]} as unknown as Fleet);
+ const car=make(492),lowHealth=make(400),quad=make(471),bike=make(522),boat=make(452),above=make(461,17),below=make(462,7);
+ const {weapons}=scene({cars:[car,lowHealth],bikes:[bike,quad,above,below],boats:[boat]} as unknown as Fleet);
  weapons.debugExplosion(point,EXPLOSION.molotov);
  weapons.explosionSlots.update(17,1/60,false);
  expect(weapons.fires.active).toHaveLength(0);
  weapons.explosionSlots.update(33,1/60,true);
  for(const v of [car,quad,above,below])expect(weapons.fires.fireOn(v)).toBeUndefined();
- for(const v of [bike,boat])expect(weapons.fires.fireOn(v)).toBeDefined();
+ for(const v of [bike,boat,lowHealth])expect(weapons.fires.fireOn(v)).toBeDefined();
 });

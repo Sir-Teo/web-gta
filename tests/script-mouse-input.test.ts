@@ -23,6 +23,33 @@ test.each(['Space','Enter','NumpadEnter'])('%s queues one scene press independen
  }finally{input.dispose();}
 });
 
+test.each([0,2])('an unlocked WebKit drag uses client deltas when relative motion is zero (button %i)',button=>{
+ const {input,canvas,target}=setup(false);
+ const move=(clientX:number,clientY:number,movementX=0,movementY=0)=>
+  target.dispatchEvent(Object.assign(new Event('mousemove'),{clientX,clientY,movementX,movementY}));
+ try{
+  input.mouseSkipTarget=()=> 'ryder2a';
+  canvas.dispatchEvent(Object.assign(new Event('mousedown'),{button,clientX:720,clientY:450}));
+  move(745,450);move(755,445);move(775,435,3,-2);
+  expect(input.takeScriptMouseMovement()).toEqual({x:38,y:-7});
+  expect([input.lookX,input.lookY]).toEqual([38,-7]);
+  target.dispatchEvent(Object.assign(new Event('mouseup'),{button}));
+  expect(input.consume('SceneSkip')).toBe(false);
+  expect(input.consume('MouseClick')).toBe(false);
+  move(825,435);
+  expect([input.lookX,input.lookY]).toEqual([38,-7]);
+ }finally{input.dispose();}
+});
+
+test('a locked pointer ignores client position changes with no relative motion',()=>{
+ const {input,canvas,target}=setup();
+ try{
+  canvas.dispatchEvent(Object.assign(new Event('mousedown'),{button:0,clientX:100,clientY:100}));
+  target.dispatchEvent(Object.assign(new Event('mousemove'),{clientX:500,clientY:450,movementX:0,movementY:0}));
+  expect(input.takeScriptMouseMovement()).toEqual({x:0,y:0});
+ }finally{input.dispose();}
+});
+
 test('script mouse deltas accumulate independently of the camera and drain once per frame',()=>{
  const {input,move}=setup();try{move(4,-8);move(-1,2);expect(input.lookX).toBe(3);expect(input.lookY).toBe(-6);input.lookX=input.lookY=0;expect(input.takeScriptMouseMovement()).toEqual({x:3,y:-6});expect(input.takeScriptMouseMovement()).toEqual({x:0,y:0});}finally{input.dispose();}
 });
@@ -308,5 +335,29 @@ test('only a short click within one scene skips, even across mission frames',()=
   down();input.dropPresses();expect(up()).toBe(false);
   down();input.finishScriptFrame();expect(up()).toBe(true);
   expect(input.consume('SceneSkip')).toBe(false);
+ }finally{input.dispose();}
+});
+
+test('a short Action press keeps its source only until the script reads it',()=>{
+ const {input,target}=setup(false);
+ try{
+  const key=(type:string)=>target.dispatchEvent(Object.assign(new Event(type),{code:'Tab'}));
+  key('keydown');key('keyup');
+  expect(input.scriptDown('Tab')).toBe(true);
+  expect(input.scriptTouchPressed('Tab')).toBe(false);
+  input.finishScriptFrame();
+  input.hold('Tab','gamepad');input.release('Tab','gamepad');
+  expect(input.scriptTouchPressed('Tab')).toBe(false);
+  input.finishScriptFrame();
+  input.hold('Tab','touch');input.cancel('Tab','touch');
+  expect(input.scriptTouchPressed('Tab')).toBe(false);
+  input.hold('Tab','touch');input.releaseAfterFrame('Tab','touch');
+  input.frameStart();input.frameStart();
+  expect(input.down('Tab')).toBe(false);
+  expect(input.scriptTouchPressed('Tab')).toBe(true);
+  input.finishScriptFrame('Tab');
+  expect(input.scriptTouchPressed('Tab')).toBe(true);
+  input.finishScriptFrame();
+  expect(input.scriptTouchPressed('Tab')).toBe(false);
  }finally{input.dispose();}
 });

@@ -1,4 +1,4 @@
-import {fightHitHealth,fightHitIntensity} from './nativeCarDamage';
+import {collisionEngineDamage,fightHitHealth,fightHitIntensity} from './nativeCarDamage';
 import {physicalCanBeDamaged,type PhysicalProofs} from '../combat/nativePhysicalProofs';
 export type VehicleDamager={player?:true;ped?:unknown;car?:unknown};
 export interface VehicleDamageState {health:number;occupied:boolean;canBeDamaged?:boolean;onlyDamagedByPlayer?:boolean;proofs?:PhysicalProofs;lastWeaponDamage?:number;lastDamagedBy?:VehicleDamager}
@@ -23,7 +23,7 @@ export type MeleeVehicleSource={player:true;attached?:boolean}|{ped:unknown};
 /** Direct FightHitCar input to CAutomobile::VehicleDamage. Quads and helicopters
  * share this health path even though they use different physics hosts. */
 export function applyMeleeVehicleDamage(
- vehicle:VehicleDamageState & {wrecked:boolean;modelId:number;playersVehicle:boolean;takeLessDamage:boolean},
+ vehicle:VehicleDamageState & {wrecked:boolean;modelId:number;playersVehicle:boolean;takeLessDamage:boolean;engineStatus:number;burnTimer:number},
  handling:{mass:number;collisionDamageMultiplier:number},attack:number,weapon:number,source:MeleeVehicleSource,
  components?:(intensity:number)=>void,
 ){
@@ -35,14 +35,34 @@ export function applyMeleeVehicleDamage(
  const after=fightHitHealth(vehicle.health,intensity,handling.collisionDamageMultiplier,vehicle.modelId,vehicle.playersVehicle,vehicle.takeLessDamage);
  if(after<f(vehicle.health))recordVehicleDamage(vehicle,weapon,byPlayer,byPlayer?undefined:source);
  vehicle.health=after;
+ collisionEngineDamage(vehicle);
 }
-/** What CVehicle::InflictDamage asks of the game beyond the car:
- * - whether CStats::GetPercentageProgress has reached 100, which takes the player's own car's share of the damage
- *   from 0.95 to 0.42;
- * - the name of the head of CTheScripts::pActiveScripts (STRAP3 quarters it again);
- * - STAT_COST_OF_PROPERTY_DAMAGED, which the player's harm adds to.
- * The host sets them. */
-export const carDamageHost={playerVehicleBody:():number|undefined=>undefined,fullCompletion:():boolean=>false,headScriptName:():string|undefined=>undefined,addPropertyDamage:(_dollars:number)=>{}};
+/** The current vehicle, completion reward and property damage stat come from the live game. */
+export const carDamageHost={
+ playerVehicleBody:():number|undefined=>undefined,fullCompletion:():boolean=>false,
+ addPropertyDamage:(_dollars:number)=>{},onPlayerDamagedLaw:()=>{},
+};
+/** PC Vehicle.cpp:1944 checks the inflictor after BlowUpCar. A mounted gun can
+ * credit CJ for the kill while the firing vehicle remains the inflictor. */
+export function reportLawVehicleHit(vehicle:{lawEnforcer:boolean;wrecked:boolean},byPlayer?:boolean,by?:VehicleDamager|null){
+ if(vehicle.lawEnforcer&&!vehicle.wrecked&&byPlayer&&(by===undefined||by?.player))carDamageHost.onPlayerDamagedLaw();
+}
+/** The common bike and boat tail of InflictDamage, after proofs and tyre hits. */
+export function finishBikeOrBoatHit(
+ vehicle:VehicleDamageState & {lawEnforcer:boolean;wrecked:boolean;bombTimerMs:number;bombDetonatedByPlayer:boolean;blowUp:(byPlayer:boolean)=>void},
+ amount:number,explosive:boolean,byPlayer?:boolean,by?:VehicleDamager|null,
+){
+ if(vehicle.occupied)amount=playerVehicleDamage(amount);
+ notePlayerVehicleHarm(amount,byPlayer);
+ const destroyed=vehicle.health>0&&vehicle.health<=amount;
+ if(vehicle.health>0)vehicle.health=destroyed?0:vehicle.health-amount;
+ if(destroyed){
+  if(explosive){vehicle.bombTimerMs=blastBombTimerMs();vehicle.bombDetonatedByPlayer=byPlayer===true;}
+  else vehicle.blowUp(byPlayer===true);
+ }
+ reportLawVehicleHit(vehicle,byPlayer,by);
+ return destroyed;
+}
 /**
  * CAutomobile::VehicleDamage (PC 0x6A792B, Android 0x6A483C and 0x6A4964–0x6A49A4).
  * Collision proof applies to the driver too. For everyone else's vehicle,
@@ -54,11 +74,11 @@ export function refusesCollisionDamage(vehicle:VehicleDamageState,otherBody?:num
  return !!vehicle.onlyDamagedByPlayer&&!vehicle.occupied&&!rammedByPlayer&&
   (otherBody===undefined||otherBody!==carDamageHost.playerVehicleBody());
 }
-/** CVehicle::InflictDamage's share for the player's own vehicle (STATUS_PLAYER): a quarter first while strap3 heads
- * pActiveScripts (an iOS-only hack: strcmp with "strap3"), then 0.95, or 0.42 once progress reaches 100%. */
+/** PC Vehicle.cpp:1771, Automobile.cpp:1858, Bike.cpp:538 and Boat.cpp:499.
+ * STATUS_PLAYER receives the half-damage reward at 100% progress. Each
+ * caller applies it at that vehicle's own point in the damage calculation. */
 export function playerVehicleDamage(amount:number){
- if(carDamageHost.headScriptName()?.toLowerCase()==='strap3')amount*=.25;
- return amount*(carDamageHost.fullCompletion()?.42:.95);
+ return carDamageHost.fullCompletion()?amount*.5:amount;
 }
 /** CVehicle::InflictDamage: more than 10 of the player's harm, after that share, adds rand() % 20 + 5 dollars to
  * STAT_COST_OF_PROPERTY_DAMAGED (and 2 to the unused m_nHavocCaused). */
@@ -73,4 +93,20 @@ export function blastBombTimerMs(){return (Math.floor(Math.random()*0x8000)&0x7f
  * molotov, the guns from the pistol to the sniper rifle, the minigun and the drive-by Uzi; not the flamethrower. */
 export function firesExplodesOrShoots(weapon:number){
  return weapon===16||weapon>=18&&weapon<=36||weapon>=38&&weapon<=40||weapon===51||weapon===52;
+}
+
+/** CVehicle::InflictDamage's chance, out of 128, that an AI ped's round on a car's body bursts a tyre (iOS jump table
+ * 0x10047887c): 5 for the pistols, the shotgun, the Uzis, the MP5, the TEC-9 and a drive-by, 10 for the AK-47 and M4,
+ * 64 for the Desert Eagle, none for anything else; at most 1 from a shooter on a motorbike. The player's never do. */
+export function aiTyreBurstChance(weapon:number,shooterOnBike=false){
+ const chance=weapon===22||weapon===23||weapon===25||weapon===28||weapon===29||weapon===32||weapon===52?5:weapon===30||weapon===31?10:weapon===24?64:0;
+ return shooterOnBike?Math.min(chance,1):chance;
+}
+/** PC Vehicles/Vehicle.cpp:1785–1834. Only an accepted body hit by
+ * a ped gets a second chance at a tyre. The bike shooter branch takes
+ * precedence over the protection for the patrol bike's officer. */
+export function npcBodyShotBurstsTyre(hit:{weapon?:number;byPlayer?:boolean;by?:VehicleDamager|null;shooterOnBike?:boolean},copBike=false){
+ if(hit.weapon===undefined||hit.byPlayer!==false||hit.by?.ped==null||copBike&&!hit.shooterOnBike)return false;
+ const chance=aiTyreBurstChance(hit.weapon,hit.shooterOnBike);
+ return chance>0&&Math.floor(Math.random()*128)<chance;
 }

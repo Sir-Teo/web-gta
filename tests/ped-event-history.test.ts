@@ -132,3 +132,40 @@ test('one remaining responder keeps group priority until its task ends',()=>{
  inform(EVENT.shotFired);
  expect(members[2].event).toEqual({type:EVENT.shotFired,source:undefined});
 });
+
+test('a horn glance tracks the body, refreshing the blend without interrupting the fight',()=>{
+ const {crowd,ped,shot}=encounter();
+ const car=crowd.runOverVehicles[0],point={x:0,y:0,z:0};
+ let valid=true;
+ car.body={isValid:()=>valid,translation:()=>point};
+ crowd.canSpawn=()=>false;
+ crowd.clock=10;crowd.damageRandom.next=()=>200;
+ expect(crowd.stepGetRunOver(ped,.1)).toBeUndefined();
+ expect(ped.event).toBe(shot);
+ const p=crowd.people[0];
+ expect(p.look).toMatchObject({endTime:11300,blendMs:500,blend:0});
+ expect(p.trackedLook.task).toBe(p.look);
+ point.x=3;
+ expect(p.trackedLook.position().x).toBe(3);
+ p.look.blend=.6;p.look.blendingOut=true;crowd.clock=11;
+ crowd.stepGetRunOver(ped,.1);
+ expect(p.look).toMatchObject({endTime:12300,targetTime:11500,blend:.6,blendingOut:false});
+ valid=false;
+ expect(p.trackedLook.position()).toBeUndefined();
+});
+
+test('declining a horn glance does not suppress its separate turn task',()=>{
+ for(const reason of ['offscreen','range','script']){
+  const {crowd,ped,shot}=encounter(),p=crowd.people[0];
+  crowd.clock=10;crowd.damageRandom.next=()=>199;
+  crowd.canSpawn=()=>reason==='offscreen';
+  if(reason==='range')crowd.lookAtCamera=()=>({x:0,y:0,z:17});
+  if(reason==='script')crowd.triggerScriptLook(p,{kind:'lookAtPoint',x:5,y:6,z:7,seconds:10});
+  const prior=p.look;
+  ped.actor.player.heading=Math.PI;
+  crowd.stepGetRunOver(ped,.1);
+  expect(p.look).toBe(prior);
+  expect(p.event).toMatchObject({type:EVENT.potentialGetRunOver,stored:shot});
+  expect(p.carReact?.fromFarHorn).toBe(true);
+ }
+});

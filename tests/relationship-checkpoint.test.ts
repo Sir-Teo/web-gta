@@ -4,7 +4,8 @@ import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 import {ScmThread} from '../src/engine/ScmThread';
 import {STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../src/engine/ScmGameState';
-import {readPedRelationships} from '../src/ped/nativeDecisionMaker';
+import {EVENT,makeDecision,readPedRelationships,TASK} from '../src/ped/nativeDecisionMaker';
+import {ScmMission} from '../src/simulation/ScmMission';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {captureIntroCheckpoint,readIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {captureCampaign,restoreCampaign,type CampaignCheckpoint} from '../src/simulation/campaignCheckpoint';
@@ -90,4 +91,71 @@ test('invalid or duplicate directed pairs cannot change live campaign state',()=
   expect(()=>restoreCampaign(b.r,{...saved,pedRelationships:edits} as CampaignCheckpoint,0)).toThrow();
   expect(b.crowd.gangHatesPlayer(0)).toBe(false);
  }
+});
+
+test('mission cleanup releases both directions of temporary roles before saving',()=>{
+ const {r,crowd,run}=setup();
+ run(896539,1); // SMOKE3 sets MISSION1 to hate PLAYER1.
+ const pairs=[[24,0,4],[0,24,1],[23,31,3],[31,23,0],[31,24,2],[23,22,4]] as const;
+ for(const [from,to,id] of pairs.slice(1)){
+  r.world!.setRelationship!(id,from,to);
+  r.game.recordPedRelationship(id,from,to,true);
+ }
+ for(const [from,to,id] of pairs)expect(crowd.pedTypeRelationshipSet(id,from,to)).toBe(true);
+ const finish=(mission:boolean)=>{
+  const t=r.start(0,[],{mission,space:new Uint8Array([0x4e,0])}).thread;
+  t.name='TEMP';
+  r.terminateAllWithName('TEMP');
+ };
+ finish(false);
+ expect(crowd.pedTypeRelationshipSet(4,24,0)).toBe(true);
+ finish(true);
+ for(const [from,to,id] of pairs){
+  const keep=from<24&&to<24;
+  expect(crowd.pedTypeRelationshipSet(id,from,to),from+' to '+to).toBe(keep);
+  expect(r.game.pedRelationships.has(from*32+to)).toBe(keep);
+ }
+ expect(crowd.pedTypeRelationshipSet(1,8,0)).toBe(true);
+ const save=captureCampaign(r,0,true)!;
+ expect(save.pedRelationships).toHaveLength(23);
+});
+
+test('old campaign and compact saves do not make Green Sabre allies attack CJ for firing',()=>{
+ const a=setup(),b=setup(),c=setup();
+ const stale:[number,number,number,number][]=[[24,0,4,0],[8,31,4,0],[24,25,4,0],[8,0,0,0],[7,0,4,0]];
+ const saved:CampaignCheckpoint=copy(captureCampaign(a.r,0,true)!);
+ delete saved.pedRelationshipVersion;
+ saved.pedRelationships=stale;
+ restoreCampaign(b.r,saved,100);
+ restoreIntroCheckpoint(c.r,readIntroCheckpoint({stage:7,tutorial:3,passes:7,progress:7,respect:27,pedRelationships:stale})!);
+ for(const {r,crowd} of [b,c]){
+  expect(crowd.pedTypeRelationshipSet(4,24,0)).toBe(false);
+  expect(crowd.pedTypeRelationshipSet(4,8,31)).toBe(false);
+  expect(crowd.pedTypeRelationshipSet(4,24,25)).toBe(false);
+  expect(crowd.pedTypeRelationshipSet(0,8,0)).toBe(true);
+  expect(crowd.gangHatesPlayer(0)).toBe(true);
+  expect([...r.game.pedRelationships.values()]).toEqual(stale.slice(3));
+ }
+});
+
+test('the Green Sabre shot response targets the other crew after SMOKE3 ends',()=>{
+ const {r,crowd,run}=setup();
+ // Use the actual LA1FIN2 decision maker copy, clears and gunshot row.
+ const scene=new ScmMission(file,{infoLabels:['TEST'],population:[]} as any,{} as any);
+ const {game,world}=scene.runtime;
+ const script=Uint8Array.from([...file.slice(1182337,1182482),0x4e,0]);
+ const t=new ScmThread(script,0,0,new DataView(new ArrayBuffer(4096)),{game,world,startScript(){}});
+ t.run(0,32);
+ const dm=scene.decisionMaker(game.decisionMakers.actualIndex(t.locals.getInt32(231*4,true)));
+ const response=(shooter?:number)=>{
+  const relation=crowd.seatedDamageRelationship({scriptPedType:24},shooter===undefined?undefined:{scriptPedType:shooter});
+  return makeDecision(dm,EVENT.shotFired,relation,false,()=>0);
+ };
+ run(896539,1);
+ expect(response()).toBe(TASK.killPedOnFoot);
+ r.start(0,[],{mission:true,space:new Uint8Array([0x4e,0])}).thread.name='SMOKE3';
+ r.terminateAllWithName('SMOKE3');
+ run(1182313,1); // MISSION1 hates MISSION2.
+ expect(response()).toBe(TASK.none);
+ expect(response(25)).toBe(TASK.killPedOnFoot);
 });

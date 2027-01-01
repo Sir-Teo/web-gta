@@ -1,5 +1,6 @@
 import {expect,test} from 'vitest';
-import {GangWars,GANG,WAR_STATE,ATTACK_STATE,GANG_WAR_TEXT,attackWaveComposition,attackWaveWeapon,type GangWarHost} from '../src/simulation/GangWars';
+import {ScmGameState} from '../src/engine/ScmGameState';
+import {GangWars,queueGangWarNotice,GANG,WAR_STATE,ATTACK_STATE,GANG_WAR_TEXT,attackWaveComposition,attackWaveWeapon,type GangWarHost} from '../src/simulation/GangWars';
 import type {WorldZones,WorldZone} from '../src/assets/worldZones';
 const zone=(infoLabel:string,i:number,min:[number,number],max:[number,number]):WorldZone=>({infoLabel,textLabel:infoLabel,type:0,min:[min[0],min[1],-100],max:[max[0],max[1],500],level:0,line:0,source:'t',zoneInfoIndex:i});
 function world(){
@@ -18,7 +19,7 @@ function host(zones:WorldZones){
  const h:GangWarHost={nowMs:()=>now,player:()=>state.player,playerOnMission:()=>false,playerInAircraft:()=>false,weatherLA:()=>true,zones:()=>zones,
   createAttackWave:(f,w)=>{log.push(`wave:${f}:${w}`);return state.waveOk;},createDefendingGroup:(g,p,d)=>{log.push(`defend:${g}:${d.toFixed(2)}`);return state.defendersOk;},
   attackWaveOvercome:()=>state.overcome,releasePedsInAttackWave:(e,r)=>{log.push(`release:${e}:${r}`);return state.released;},releaseCarsInAttackWave:()=>{},
-  tellGangMembersTo:w=>{state.gangWar=!w;},clearTheStreets:()=>{state.streets=true;},message:t=>log.push(`msg:${t}`),help:t=>log.push(`help:${t}`),respect:d=>{state.respect+=d;},
+  tellGangMembersTo:w=>{state.gangWar=!w;},clearTheStreets:()=>{state.streets=true;},message:key=>log.push(`msg:${GANG_WAR_TEXT[key]}`),respect:d=>{state.respect+=d;},
   blip:b=>{state.blip=b;},zoneColours:()=>{},streamGangs:()=>{},random:()=>.5};
  return {h,state};
 }
@@ -135,7 +136,7 @@ test('a defensive war picks a Families zone by enemy turf, times out with lost s
  g.timeTillNextAttack=100;run(g,state,200);
  // Ganton holds the Grove Street home and is never attacked; Jefferson beside Idlewood is.
  expect(g.state2).toBe(ATTACK_STATE.notified);expect(g.zoneToFightOver?.infoLabel).toBe('JEF');expect(g.gang1).toBe(GANG.ballas);
- expect(state.log).toContain(`help:${GANG_WAR_TEXT.GW_ATK}`);expect(state.blip).toMatchObject({gang:GANG.ballas});
+ expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_ATK}`);expect(state.blip).toMatchObject({gang:GANG.ballas});
  const far=Math.hypot(2200-3000,-1550+1000);expect(Math.abs(g.fightTimer-(far*200+240000))).toBeLessThan(300);
  // Never showing up: the gang gains 30 in the zone, respect drops 30.
  run(g,state,far*200+241000,1000);
@@ -263,4 +264,41 @@ test('an attack wave is made as iOS makes it: its size, its two weapons and its 
  expect(attackWaveWeapon({a:22,b:5},.3,.5)).toBe(5);
  expect(attackWaveWeapon({a:22,b:5},0,0)).toBe(22);
  expect(attackWaveWeapon({a:22,b:5},1,.99)).toBe(5);
+});
+
+test('gang-war notices wait for mission text and enter Brief immediately, once per key',()=>{
+ const game=new ScmGameState(),{messages}=game;
+ messages.addMessageQ('CM2_5',3000,1,true,100);
+ queueGangWarNotice(game,'GW_PROV',200);
+ expect(messages.briefs[0]?.key).toBe('CM2_5');
+ expect(messages.briefs[1]).toMatchObject({key:'GW_PROV',flags:1,visibleTime:4500,previousBrief:true});
+ const history=()=>messages.previousBriefs.flatMap(entry=>entry?[entry.key]:[]);
+ expect(history()).toEqual(['GW_PROV','CM2_5']);
+ messages.process(3101);
+ messages.process(7601);
+ expect(messages.briefs[0]).toMatchObject({key:'GW_PROV',createdAt:3101});
+ expect(history()).toEqual(['GW_PROV','CM2_5']);
+ messages.process(7602);
+ expect(messages.briefs[0]).toBeUndefined();
+ for(const key of ['GW_CLR1','GW_CLR2','GW_YRS'] as const)queueGangWarNotice(game,key,8000);
+ expect(history()).toEqual(['GW_YRS','GW_CLR2','GW_CLR1','GW_PROV','CM2_5']);
+});
+test('a full queue still records a war loss, and retreat logs the extra PC warning',()=>{
+ const game=new ScmGameState(),{messages}=game;
+ queueGangWarNotice(game,'GW_FLEE',0);
+ expect(messages.briefs[0]?.key).toBe('GW_FLEE');
+ expect(messages.previousBriefs.slice(0,2).map(entry=>entry?.key)).toEqual(['GW_WARN','GW_FLEE']);
+ for(let i=1;i<messages.briefs.length;i++)messages.addMessageQ('CM2_5',1000,1,true,0);
+ queueGangWarNotice(game,'GW_NOSH',100);
+ expect(messages.briefs.some(entry=>entry?.key==='GW_NOSH')).toBe(false);
+ expect(messages.previousBriefs[0]?.key).toBe('GW_NOSH');
+});
+test('an incoming attack uses quick help and leaves the current brief on screen',()=>{
+ const game=new ScmGameState(),{messages,help}=game;
+ messages.addMessageQ('CM2_5',3000,1,true,100);
+ queueGangWarNotice(game,'GW_ATK',200);
+ expect(help).toMatchObject({message:'GW_ATK',quick:true,permanent:false});
+ expect(messages.previousBriefs[0]?.key).toBe('GW_ATK');
+ expect(messages.briefs[0]?.key).toBe('CM2_5');
+ expect(messages.briefs[1]).toBeUndefined();
 });

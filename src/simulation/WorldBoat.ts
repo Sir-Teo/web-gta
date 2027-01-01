@@ -1,6 +1,9 @@
 import {stepCheatFlight} from './nativeCheatFlight';
 import {CHEATS} from './nativeCheats';
 import type {Vec3} from '../core/math';
+import {MODEL_FLAG} from './nativeDoor';
+import {CarExitSpace} from './nativeCarExit';
+import {PED_ORIGIN_HEIGHT} from './nativeSwim';
 import type {PedestrianHit} from './vehiclePedContact';
 import {vehicleSolverGroups} from './solverGroups';
 import {DrivableVehicle} from './VehiclePool';
@@ -11,6 +14,7 @@ import {bindClumpAlpha} from '../render/nativeClumpAlpha';
 import {bindNativeBoatComponents} from '../render/nativeBoatComponents';
 import {attachBoatWaterDepth} from '../render/boatWaterDepth';
 import type {BoatFlapMotion} from './nativeBoatFlap';
+import {wholeFrameMs} from '../core/nativeTimeStep';
 import {boatFireControl,boatFirePosition} from './nativeBoatFire';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
@@ -21,6 +25,7 @@ import {carriedByRecording,syncFrozenVehicle} from './nativeFrozenVehicle';
 import {usesRecordingMotion,type RecordedVehicle} from './recordingBody';
 import {NativeDrivingAnims} from './nativeDrivingAnims';
 import {vehicleDestroyed} from './vehicleDestroyed';
+import {canPedStepOutCar} from '../vehicle/nativeDieInCar';
 import {boatDriverNeedsBreath,boatSubmerged} from './playerBreath';
 import {splitThrottle,type VehiclePedals} from '../input/vehiclePedals';
 import {padSteeringAxis} from './nativeSteeringInput';
@@ -42,10 +47,10 @@ import {requireAsset} from '../assets/binary';
 import {addWakePoint,applyNativeBoatBuoyancy,createWakeTrail,pruneWakeTrail,nativeBuoyancySplashEdges,nativeSplashParticles,type NativeBoatBody,type NativeVec} from './nativeBuoyancy';
 import {NATIVE_GRAVITY_MS2} from './nativeGravity';
 import type {PhysicalProofs} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,carDamageHost,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
+import {finishBikeOrBoatHit,carDamageHost,playerVehicleDamage,recordVehicleDamage,vehicleRefusesWeaponDamage,type VehicleDamager} from './carDamageHost';
 import {stepBombTimer} from '../vehicle/nativeCarBomb';
 import {nativeBoatDrive} from './nativeBoatDrive';
-import {DEFAULT_CRUISE_SPEED,MISSION_NONE,MISSION_GOTOCOORDINATES_ASTHECROWSWIMS,boatCruiseSpeed,boatGotoCoords,boatStop,steerAIBoat,type BoatPilot} from './nativeBoatAI';
+import {DEFAULT_CRUISE_SPEED,MISSION_NONE,MISSION_GOTOCOORDINATES_ASTHECROWSWIMS,boatCruiseSpeed,boatGotoCoords,boatStop,steerAIBoat,type BoatAIControls,type BoatPilot} from './nativeBoatAI';
 const IDLE_CONTROL_RANGE=150,BOAT_STREAM_RANGE=250,BOAT_CONTROL_FRAMES_PER_SECOND=30;
 /** CBoat::PreRender sets the physical contact brightness to .5 (iOS 0x10045b26c). */
 const BOAT_CONTACT_BRIGHTNESS=.5;
@@ -89,6 +94,7 @@ export class WorldBoat extends DrivableVehicle {
  readonly wake=createWakeTrail();
  readonly splashes:{position:NativeVec;velocity:NativeVec}[]=[];splashReport?:NativeVec;private splashClock=0;
  /** Native hull health: 1000, burning below 250, then BlowUpCar after 5000 ms. */
+ lawEnforcer=false;
  health=1000;burnTimer=0;wrecked=false;
  /** Set by BlowUpCar until the weapon system spawns its explosion. */
  pendingExplosion=false;
@@ -126,19 +132,13 @@ export class WorldBoat extends DrivableVehicle {
   const weapon=options.weapon??(explosive?51:options.kind==='fire'?37:options.kind==='melee'?0:22);
   if(this.wrecked||vehicleRefusesWeaponDamage(this,weapon,options.byPlayer))return false;
   recordVehicleDamage(this,options.weapon??(explosive?51:options.kind==='fire'?37:-1),options.byPlayer,options.by);
-  if(this.occupied)amount=playerVehicleDamage(amount);
-  notePlayerVehicleHarm(amount,options.byPlayer);
-  if(this.health<=0)return false;
-  if(this.health>amount){this.health-=amount;return false;}
-  this.health=0;
-  if(explosive){this.bombTimerMs=blastBombTimerMs();this.bombDetonatedByPlayer=options.byPlayer===true;}else this.blowUp(options.byPlayer===true);
-  return true;
+  return finishBikeOrBoatHit(this,amount,explosive,options.byPlayer,options.by);
  }
  /** m_wBombTimer (ms): a blast's victim blows up when ProcessDelayedExplosion has counted it down. */
  bombTimerMs=0;bombDetonatedByPlayer=false;explosionByPlayer=false;
  /** CBoat::BlowUpCar: the hull is scorched and thrown up 0.13 units a frame, and the occupant is killed with it. */
  blowUp(byPlayer=false){
-  if(this.wrecked||this.canBeDamaged===false)return;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('boat',this);
+  if(this.wrecked||this.canBeDamaged===false)return;this.lawEnforcer=false;this.explosionByPlayer=byPlayer;this.wrecked=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.pendingExplosion=true;vehicleDestroyed.report?.('boat',this);
   const v=this.body.linvel();this.body.setLinvel({x:v.x,y:v.y+.13*50,z:v.z},true);
   this.scorch();
   if(this.occupied){this.occupied=false;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
@@ -148,13 +148,13 @@ export class WorldBoat extends DrivableVehicle {
  get crimeKey(){return `boat:${this.body.handle}`;}
  /** CBoat::ProcessControl's fire section: the blow-up timer is cleared only above 460 health or once wrecked; below
   * that it holds, and under 250 health, with the hull within 200 units of the camera along each ground axis (the
-   * standalone caller may use the player as its camera), it runs (TimeStep × 20 ms a frame) until past 5000 ms the hull blows up. */
+   * standalone caller may use the player as its camera), it accumulates whole milliseconds until the timer exceeds 5000 ms. */
  private processFire(dt:number,camera=this.sim.player.position){
   const p=this.body.translation(),state=boatFireControl(this.health,this.wrecked,[p.x,-p.z,p.y],[camera.x,-camera.z,camera.y]);
   if(state.reset){this.burnTimer=0;this.ignitionVehicle=undefined;return;}
   if(!state.burning)return;
-  // The PC timer is a float in milliseconds; the selected iOS build truncates each added millisecond interval.
-  this.burnTimer=Math.fround(Math.fround(this.burnTimer*1000)+Math.fround(Math.fround(dt*50)*20))/1000;
+  // PC boat.cpp:568 and Timer.h:100. Truncate each increment before adding to the float timer.
+  this.burnTimer=Math.fround(Math.fround(this.burnTimer*1000)+wholeFrameMs(dt*1000))/1000;
   if(this.burnTimer*1000>5000){
    // CBoat::ProcessControl (0x6c1e98) passes the saved fire source to BlowUpCar.
    const source=this.ignitionVehicle;
@@ -211,6 +211,32 @@ export class WorldBoat extends DrivableVehicle {
   if(!this.playerAboardOrTouching())return `Get onto the ${this.name} first.`;
   return '';
  }
+ /** The Squalo has a narrow seam between its aft tread and cockpit.
+  * A centre ray through it reaches the keel. Require support on both
+  * sides of that seam, within the player's foot radius and step height. */
+ deckSupport(p:Vec3){
+  const floor=(x:number,z:number)=>{
+   const top=p.y+.38;
+   const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x,y:top,z},{x:0,y:-1,z:0}),
+    .8,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,undefined,
+    c=>c.parent()?.handle===this.body.handle);
+   if(hit&&hit.normal.y>=Math.SQRT1_2)return top-hit.timeOfImpact;
+  };
+  const centre=floor(p.x,p.z);
+  if(centre!==undefined)return centre;
+  const heading=this.heading(),dx=.19*Math.sin(heading),dz=.19*Math.cos(heading);
+  const front=floor(p.x+dx,p.z+dz),back=floor(p.x-dx,p.z-dz);
+  if(front!==undefined&&back!==undefined&&Math.abs(front-back)<=.36)return Math.max(front,back);
+ }
+ supportHelmWalk(){
+  const player=this.sim.player;
+  if(player.swimming||player.verticalSpeed>0)return;
+  const height=this.deckSupport(player.position);
+  if(height===undefined||height<player.position.y-.06)return;
+  if(height>player.position.y)this.sim.alignToStreamedFloor(height+.02);
+  player.grounded=true;
+  return this.body.velocityAtPoint({...player.position,y:height});
+ }
  playerAboardOrTouching(){
   const p=this.sim.player.position,handle=this.body.handle;
   const under=this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+.3,z:p.z},{x:0,y:-1,z:0}),.8,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody);
@@ -220,15 +246,65 @@ export class WorldBoat extends DrivableVehicle {
   this.sim.world.intersectionsWithShape({x:p.x,y:p.y+.9,z:p.z},{x:0,y:0,z:0,w:1},new RAPIER.Capsule(.6,.36),collider=>{if(collider.parent()?.handle===handle){touching=true;return false;}return true;},RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.sim.playerBody);
   return touching;
  }
- /** '' when the player may disembark, otherwise the refusal reason. Deep-water
-  * exits put the player overboard swimming (CTaskComplexInWater engages). */
+ /** '' when the player may release the helm, otherwise the refusal reason. */
  exitCheck(){
   if(this.sim.player.health<=0)return '';
   // CVehicle::CanPedStepOutCar: a boat can be left at any speed unless it lies on its side (|up.z| ≤ 0.1), when the
   // ordinary still-car limits apply.
+  return this.canStepOut()?'':'Wait for the boat to settle before leaving it.';
+ }
+ canStepOut(){
   const v=this.body.linvel(),w=this.body.angvel(),s=1/50,q=this.body.rotation(),upY=1-2*(q.x*q.x+q.z*q.z);
-  if(Math.abs(upY)<=.1&&(Math.hypot(v.x,v.z)*s>.01||Math.abs(v.y)*s>.05||(w.x*w.x+w.y*w.y+w.z*w.z)*s*s>.0004))return 'Wait for the boat to settle before leaving it.';
-  return '';
+  const native=(a:typeof v)=>({x:a.x*s,y:-a.z*s,z:a.y*s});
+  return canPedStepOutCar(upY,native(v),native(w),true);
+ }
+ worldPoint(local:Vec3){
+  return new Vector3(local.x,local.z,-local.y).applyQuaternion(this.body.rotation() as Quaternion).add(this.body.translation());
+ }
+ private driverOrigin(){
+  const seat=this.seat();
+  if(seat)return {...seat,z:seat.z+((this.modelFlags&MODEL_FLAG.sitInBoat) ? .5 : 0)};
+ }
+ /** CTaskSimpleCarSetPedOut::PositionPedOutOfCollision, boat branch.
+  * The driver rides at ped_frontseat, while syncPlayer tracks the hull
+  * origin. Convert the lifted driver origin back to standing feet. */
+ helmExit(){
+  const seat=this.driverOrigin(),q=this.body.rotation();
+  if(!seat||this.wrecked||!this.inWater||!this.underwater&&1-2*(q.x*q.x+q.z*q.z)<=.1)return;
+  const p=this.worldPoint(seat);
+  p.y-=PED_ORIGIN_HEIGHT;
+  const heading=this.heading(),shape=new RAPIER.Capsule(.6,.3);
+  for(const nudge of [0,.3]){
+   const foot={x:p.x,y:p.y,z:p.z};
+   if(this.underwater){
+    // A drowning boat tries straight down. A successful second try
+    // returns before the standing flag and speed transfer (PC 2142–51).
+    foot.y-=nudge;
+   }else{
+    foot.x-=nudge*Math.sin(heading);foot.z-=nudge*Math.cos(heading);
+    const floor=this.deckSupport(foot);
+    if(floor===undefined)continue;
+    foot.y=floor+.02;
+   }
+   if(!this.sim.world.intersectionWithShape({...foot,y:foot.y+.9},{x:0,y:0,z:0,w:1},
+    shape,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider)){
+    return {foot,standing:!this.underwater||nudge===0};
+   }
+  }
+ }
+ /** PC Ped.cpp:625–835. Only commit this search when the driver is
+  * leaving. Resolving a blocked exit also stops the hull's motion. */
+ releaseHelm(){
+  const clear=this.helmExit();
+  if(clear)return {...clear,carry:clear.standing};
+  const seat=this.driverOrigin();
+  if(!seat||this.wrecked||!this.inWater)return;
+  const space=new CarExitSpace(this.sim,this,this.sim.exitSurface);
+  const foot=space.forcedBoatFoot(seat,this.sim.nearestExitNode);
+  if(!foot)return;
+  const level=this.waterLevel?.(foot.x,-foot.z),floor=space.ground({...foot,y:foot.y+PED_ORIGIN_HEIGHT});
+  const standing=floor!==undefined&&Math.abs(foot.y-floor)<.08&&(level===undefined||foot.y>=level-.5);
+  return {foot,standing,carry:false};
  }
  /** Clear disembark spot beside the hull, or null when both sides are blocked. */
  exitFoot(){
@@ -251,23 +327,32 @@ export class WorldBoat extends DrivableVehicle {
   const side=new Vector3(this.assets.collision!.bounds.max[0]+1.2,0,0).applyQuaternion(new Quaternion().copy(this.body.rotation()));
   return {x:p.x+side.x,y:level-.8,z:p.z+side.z};
  }
- /** Boarding warp with the seated driver pose (no boat entry clips exist in the archive). */
+ /** Take control after BoatApproach, or immediately for scripted placement. */
  finishEnter(){
+  this.trafficControls=undefined;this.lawEnforcer=false;
   // At the helm the boat is STATUS_PLAYER: its autopilot keeps its settings but no longer drives it.
   if(this.pilot)this.pilot.physics=false;
   this.scriptDriverPresent=false;this.playerBrakeFrames=0;this.engineRunning=!this.engineBroken&&!this.wrecked;
   this.sim.setCrouched(false);this.occupied=true;this.driverPose='car_sit';this.driving.reset();this.sim.seatPlayer(this.body);this.syncPlayer();return `${this.name} · W/S throttle · A/D steer · Space brake · F exit`;
  }
- finishExit(foot?:{x:number;y:number;z:number}){
-  const spot=foot??this.exitFoot();
+ finishExit(foot?:Vec3){
+  const helm=foot?undefined:this.releaseHelm();
+  const spot=foot??helm?.foot??this.exitFoot();
   const exit=spot??this.exitOverboard();
   if(!exit)return 'No clear ground beside the boat.';
-  this.occupied=false;this.throttle=0;this.playerPedals=undefined;this.steer=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
-  if(spot){this.sim.player.position=spot;this.sim.player.previous={...spot};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=true;this.sim.playerBody.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z},true);this.sim.playerBody.setNextKinematicTranslation({x:spot.x,y:spot.y+.9,z:spot.z});this.sim.playerCollider.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z});return 'On foot';}
-  // No ground beside the hull: overboard into the water (swim engages on the next step).
-  this.sim.player.position=exit;this.sim.player.previous={...exit};this.sim.player.speed=0;this.sim.player.verticalSpeed=0;this.sim.player.grounded=false;
-  this.sim.playerBody.setTranslation({x:exit.x,y:exit.y+.9,z:exit.z},true);this.sim.playerBody.setNextKinematicTranslation({x:exit.x,y:exit.y+.9,z:exit.z});this.sim.playerCollider.setTranslation({x:exit.x,y:exit.y+.9,z:exit.z});
-  return 'Swimming';
+  this.occupied=false;this.throttle=0;this.playerPedals=undefined;this.steer=0;
+  this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);
+  this.sim.placePlayerFeet(exit.x,exit.y,exit.z);
+  const player=this.sim.player;
+  if(!foot)player.heading=this.heading();
+  if(helm?.carry){
+   const v=this.body.linvel();
+   this.sim.inheritVehicleExitVelocity({x:.9*v.x,y:.9*v.y-.1*50,z:.9*v.z});
+  }else{
+   player.speed=player.verticalSpeed=0;
+  }
+  player.grounded=helm?.standing??!!spot;
+  return player.grounded?'On foot':'Swimming';
  }
  interact(){
   if(this.sim.player.health<=0)return '';
@@ -308,6 +393,16 @@ export class WorldBoat extends DrivableVehicle {
   // ProcessDelayedExplosion (CBoat::ProcessControl) runs whether or not the hull is in the world: a blast's victim
   // carried out of range still goes up on time.
   if(stepBombTimer(this,dt*50)&&!this.wrecked)this.blowUp(this.bombDetonatedByPlayer);
+  // CBoat::ProcessControl, PC boat.cpp:361–374. Scorched hulls lose a
+  // fixed amount per control frame, before the distant wreck early return.
+  // Test the current buoyancy first, allowing one step below 80% of weight.
+  if(this.wrecked&&gameFrameDue!==false){
+   const f=Math.fround,mass=f(this.handling.values.mass),weight=f(mass*f(.008));
+   if(this.water.buoyancy>f(f(weight*100)/125)){
+    this.water.buoyancy=f(this.water.buoyancy-f(f(mass*f(.001))*f(.008)));
+   }
+  }
+  const controlDt=gameFrameDue===undefined?dt:1/30;
   const awaitingGround=this.settleSpawnGround?.()===false;
   const focus=this.sim.worldFocus??this.sim.player.position,at=this.body.translation();
   const dx=at.x-focus.x,dy=at.y-focus.y,dz=at.z-focus.z;
@@ -327,7 +422,7 @@ export class WorldBoat extends DrivableVehicle {
   setVehicleRenderRange(this,nearby||recorded||!!cameraNearby);
   if(!steps&&!leavingRange)return;
   this.previous={...at};this.previousRotation={...this.body.rotation()};
-  if(frozen){this.processFire(dt,camera);return;}
+  if(frozen){if(gameFrameDue!==false)this.processFire(controlDt,camera);return;}
   // Attached to another vehicle (ATTACH_CAR_TO_CAR): a kinematic body the host sets on it after the step.
   if(this.body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased)return;
   if(recorded){
@@ -355,10 +450,7 @@ export class WorldBoat extends DrivableVehicle {
    }
   }
   this.stepPropeller(dt,recorded);
-  // CBoat::ProcessControl: a scorched hull loses buoyancy each frame until it is down to 80% of its weight and sinks.
-  // The loss is per game frame (30 fps), not scaled by the timestep.
-  if(this.wrecked){const mass=this.handling.values.mass,floor=mass*.008*100/125;if(floor<this.water.buoyancy)this.water.buoyancy=Math.max(floor,this.water.buoyancy-mass*.001*.008*dt*30);}
-  this.processFire(dt,camera);
+  if(gameFrameDue!==false)this.processFire(controlDt,camera);
   this.floatOnWater(dt,recorded);
   if(this.sim.cheatFlight&&!recorded)stepCheatFlight(this.sim.cheatFlight,this,dt,'boat',this.occupied?0:3,true);
   if(!recorded)this.holdAnchor();
@@ -403,7 +495,7 @@ export class WorldBoat extends DrivableVehicle {
   this.lockedHeading=undefined;
   if(!this.occupied){
    const q=this.body.rotation(),p=this.body.translation(),v=this.body.linvel(),f=new Vector3(0,0,-1).applyQuaternion(q as Quaternion);
-   const c=steerAIBoat(this.autopilot(),{position:{x:p.x,y:-p.z},forward:{x:f.x,y:-f.z},moveSpeed:{x:v.x/50,y:-v.z/50}});
+   const c=this.trafficControls||steerAIBoat(this.autopilot(),{position:{x:p.x,y:-p.z},forward:{x:f.x,y:-f.z},moveSpeed:{x:v.x/50,y:-v.z/50}});
    this.gasPedal=c.gas;this.brakePedal=c.brake;this.steerAngle=c.steer;this.brake=c.handbrake;
    return;
   }
@@ -582,8 +674,7 @@ export class WorldBoat extends DrivableVehicle {
   // CBoat::ProcessControl: collisions only hurt a hull at 250 health or more, and never past 1; the fire below 250
   // then burns it out.
   if(raw<=25||this.health<250)return;
-  // The player's own boat: iOS ScalePlayerVehicleDamage (0.95, 0.42 at 100% progress, a quarter of that in strap3)
-  // where PC halved the power only at 100%.
+  // PC Boat.cpp:499 applies the completion reward after the raw power gate.
   const power=this.occupied?playerVehicleDamage(raw):raw;
   const divisor=(this.occupied?2:4)*(this.takeLessDamage?3:1);
   this.health-=(power-25)/divisor;
@@ -629,6 +720,23 @@ export class WorldBoat extends DrivableVehicle {
  /** CAutoPilot as a script sets it on a boat (nativeBoatAI.ts), made on first use; `physics` is STATUS_PHYSICS. */
  pilot?:BoatPilot&{physics:boolean};
  private scriptDriverPresent=false;
+ private trafficControls?:BoatAIControls;
+ setTrafficControls(mission:number,cruiseSpeed:number,controls:BoatAIControls){
+  const pilot=this.autopilot();
+  pilot.mission=mission;pilot.cruiseSpeed=cruiseSpeed;pilot.physics=true;
+  this.engineRunning=!this.wrecked&&!this.engineBroken;
+  this.trafficControls=controls;
+ }
+ releasePatrol(){
+  this.lawEnforcer=false;
+  this.releaseTraffic();
+ }
+ releaseTraffic(){
+  this.trafficControls=undefined;
+  if(this.occupied||this.wrecked||this.missionCar)return;
+  this.boatStop();
+  this.autopilot().physics=false;
+ }
  get physicsControlled(){return this.scriptDriverPresent||this.pilot?.physics===true;}
  /** CVehicle's engine flag is independent of who is steering. */
  private engineOn?:boolean;

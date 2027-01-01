@@ -1,3 +1,6 @@
+import type {VehicleScanIndex} from './VehicleScanIndex';
+import {nativePlanarDistanceSquared} from './nativeObjectSearch';
+import {slowForExit} from './nativeVehicleExitSpeed';
 import {stepCheatFlight} from './nativeCheatFlight';
 import {componentVelocityAt,poweredSurface,solveContactPair,type MovingContactFrame} from './movingContact';
 import type {InstalledCollisionSource} from './nativeScene';
@@ -16,9 +19,11 @@ import {createSwingingChassis,type NativeSwingingChassis} from './nativeSwinging
 import {NativeMovingComponent,movingComponentSpeed,movingComponentSpec,movingComponentCollision,movingComponentPivot,stepCementDrum,applyMovingCollisionShapes,MOVING_COMPONENT_SURFACE} from './nativeMovingComponent';
 import {crashShake} from '../engine/nativePadShakes';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
-import {blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
+import {PED_MASS} from '../combat/nativeCarPedHit';
+import {recordPedestrianHit,type PedestrianHit,type PedestrianRecord} from './vehiclePedContact';
+import {reportLawVehicleHit,npcBodyShotBurstsTyre,blastBombTimerMs,carDamageHost,refusesCollisionDamage,firesExplodesOrShoots,notePlayerVehicleHarm,playerVehicleDamage,recordVehicleDamage,applyMeleeVehicleDamage,type MeleeVehicleSource,type VehicleDamager} from './carDamageHost';
 import type {AircraftImpactFrame} from './AircraftImpactFrame';
-import {strongestAircraftVehicleImpact} from './nativeAircraftImpact';
+import {strongestAircraftVehicleImpact,vehicleImpactMassFactor} from './nativeAircraftImpact';
 import {isVehicleCollisionPart,setVehicleHeavy} from './nativeVehicleBody';
 import {padSteeringAxis} from './nativeSteeringInput';
 import {cullAirResistance} from './nativeAirResistance';
@@ -37,7 +42,6 @@ import {playCarHorn} from './nativeCarHorn';
  * mass every step, so a car let off the throttle slows and stops. MODEL_RCBANDIT brakes at a fifth. */
 const WHEEL_FRICTION=.9,MODEL_RC_BANDIT=441,MODEL_TAXI=420,MODEL_CABBIE=438;
 import {NATIVE_WHEELBASE_SURFACE} from '../assets/surfaceIds';
-import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {CHEATS} from './nativeCheats';
 import {initialCarCollisionLighting,nativeCarContactBrightness} from './nativeCarContactLighting';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
@@ -53,12 +57,13 @@ import {Quaternion,Vector3,type Scene} from 'three';
 import {placeAutomobileOnRoad} from './nativeAutomobileRoadPlacement';
 import {touchCarBurnout} from './nativePedals';
 import {sampleNativeChassis} from './nativeChassis';
+import type {Vec3} from '../core/math';
 import {applyNativeWheelDeltas} from './nativeWheelMotion';
 import {nativeVehicleSuspension} from './nativeVehicleSuspension';
 import {resolveCarWheelFrames} from '../assets/carWheelFrames';
 import {BAGGAGE_TRAILERS,stepTrailerLegGrip,stepTrailerSupport,stepTrailerSupportExtension,trailerSupportLines,trailerWeightShare,type TrailerSupportLine} from './nativeTrailerSupport';
 import type {WheelSurfaceInput} from './nativeWheelParameters';
-import {MODEL as TOW_MODEL,TOW_LINK_SCAN_RANGE,TOWED_MOVING_SPEED_SQ,towBarPoint,towBarReachesHitch,towHitchPoint,towLinkHolds,tractorLinkImpulse,trailerLegReach,trailerLinkImpulse,type TowBody,type TowLinkPair,type TowModel} from './nativeTowLink';
+import {MODEL as TOW_MODEL,hasTowHoist,stepTowHoist,trailerControls,HOIST_DOWN,HOIST_LOADED_LIMIT,HOIST_ENGAGED,TOW_LINK_SCAN_RANGE,TOW_LINK_SCAN_MAX_ENTITIES,TOWED_MOVING_SPEED_SQ,towBarPoint,towBarReachesHitch,towHitchPoint,towLinkHolds,tractorLinkImpulse,trailerLegReach,trailerLinkImpulse,type TowBody,type TowLinkPair,type TowModel} from './nativeTowLink';
 import type {Simulation} from './Simulation';
 import {configureVehicleCollider} from './solverGroups';
 import {burstCompressionRandomUpper} from './nativeGroundCompression';
@@ -71,6 +76,11 @@ import type {WorldTrain} from './WorldTrain';
 const MODEL_VORTEX=539;
 /** What CAutomobile::BlowUpCarsInPath needs of a vehicle it touches. */
 export interface CrushableVehicle {modelId:number;wrecked:boolean;blowUp():void;crimeKey:string}
+/** PC Automobile.cpp:1791. Outside the player's ride, these flags skip
+ * the whole inverted VehicleDamage branch, including its saved contact. */
+function skipInvertedDamage(car:WorldCar,upY:number){
+ return upY<0&&!car.playersVehicle&&(car.noUpsideDownDamage||car.remoteControlled||car.drowning);
+}
 /** eCarWheel indices of the native wheel names. */
 const CAR_WHEEL_INDEX={frontLeft:0,rearLeft:1,frontRight:2,rearRight:3} as const;
 /** CVehicle::ProcessWheel's fBurstTyreMod (0x8D34B4). */
@@ -79,13 +89,13 @@ const BURST_TYRE_MOD=.13;
  * dummy, in 3D, hits the tank, which then takes PETROL_TANK_DAMAGE (0x44898000) or what health is left. */
 const PETROL_TANK_REACH=.25,PETROL_TANK_DAMAGE=1100;
 import {VEHICLE_ELASTICITY,newObjectState,twoBodyCollision,vehicleHitsObject,vehicleUprootsObject} from './nativeObjectDamage';
-import {FixedComponentResponse,fixedImpactFrame,strongestFixedImpact,readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
+import {RoadRecoil,FixedComponentResponse,fixedImpactFrame,strongestFixedImpact,readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {installNativeCar,type NativeCarAssets} from './installNativeCar';
 import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
 import type {NativeCollisionSource} from './nativeCollision';
 import {CAR_DOOR_FRAMES,maximumPassengersFromDoors} from './nativeVehiclePassengers';
-import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,progressShotWindscreen,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
+import {ENGINE_DAMAGE,collisionEngineDamage,CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,applyComponentDamage,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,progressShotWindscreen,type ComponentChange,type NativeCarDamage} from './nativeCarDamage';
 import {carWindscreenFrame,findGlassTriangles,shotCrossesWindscreen} from './nativeGlass';
 import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor';
 import {NativeBouncingPanel} from './nativeBouncingPanel';
@@ -107,13 +117,7 @@ type V3={x:number;y:number;z:number};
 type WorldCollisionSources=ReadonlyMap<number,Pick<InstalledCollisionSource,'source'>&Partial<Pick<InstalledCollisionSource,'entityKind'>>>;
 /** Browser (x, y up, z south) to native (x, y north, z up). */
 const native=(v:V3):Vec=>[v.x,-v.z,v.y];
-/** CVehicle::InflictDamage's chance, out of 128, that an AI ped's round on a car's body bursts a tyre (iOS jump table
- * 0x10047887c): 5 for the pistols, the shotgun, the Uzis, the MP5, the TEC-9 and a drive-by, 10 for the AK-47 and M4,
- * 64 for the Desert Eagle, none for anything else; at most 1 from a shooter on a motorbike. The player's never do. */
-export function aiTyreBurstChance(weapon:number,shooterOnBike=false){
- const chance=weapon===22||weapon===23||weapon===25||weapon===28||weapon===29||weapon===32||weapon===52?5:weapon===30||weapon===31?10:weapon===24?64:0;
- return shooterOnBike?Math.min(chance,1):chance;
-}
+export {aiTyreBurstChance} from './carDamageHost';
 const rotate=(q:{x:number;y:number;z:number;w:number},v:V3)=>new Vector3(v.x,v.y,v.z).applyQuaternion(q as never);
 const pointVelocity=(linear:V3,angular:V3,offset:V3):V3=>({
  x:linear.x+angular.y*offset.z-angular.z*offset.y,
@@ -133,6 +137,7 @@ export const carRefusesDamage=(car:{canBeDamaged:boolean;proofs?:{bullet:boolean
 };
 /** Who hurt a car: the player's ped, another ped, or a vehicle. */
 export type CarDamager=VehicleDamager;
+const TRAILER_CONTROLS={steerAngle:0,gas:0,brake:0,handbrake:false} as const;
 const IDLE_PHYSICS_CONTROLS={steerAngle:0,gas:0,brake:.5,handbrake:true} as const;
 const WRECKED_CONTROLS={steerAngle:0,gas:0,brake:.05,handbrake:true} as const;
 const FORCED_STOP_CONTROLS={steerAngle:0,gas:0,brake:1,handbrake:true} as const;
@@ -251,6 +256,7 @@ export class WorldCar extends DrivableVehicle {
  bombInstalledByPlayer=false;bombDetonatedByPlayer=false;
  /** vehicleFlags.bDriverLastFrame, and the car-gun button last frame (CPad::CarGunJustDown). */
  private driverLastFrame=false;private carGunLast=false;
+ engineStatus=0;
  readonly damageState=createCarDamage();
  /** CAutomobile::m_doors in eDoors order. */
  readonly doors:ReturnType<typeof createCarDoors>;
@@ -357,6 +363,8 @@ export class WorldCar extends DrivableVehicle {
   remoteControlled=false;
   get controlled(){return this.occupied||this.remoteControlled;}
   trafficOrigin=false;
+  /** A driver was assigned by the tractor or combine generator. */
+  farmTraffic=false;
   partOfConvoy?:boolean;
   forcedRandomRouteSeed?:number;
   /** The clump alpha (0 to 255): a generated car starts at 0 and CVehicle::UpdateClumpAlpha raises it 16 a frame. */
@@ -391,9 +399,6 @@ export class WorldCar extends DrivableVehicle {
   onWindscreenCrack?:()=>void;
   /** CarWindscreenShatters reports the sound at the vehicle origin before releasing the panes. */
   onWindscreenShatter?:(frame:NonNullable<ReturnType<typeof carWindscreenFrame>>,moveSpeed:Vec,origin:Vec)=>void;
-  private hasDamageableWindscreen(){
-   return this.car.hasFrame('windscreen_dummy')&&this.car.hasFrame('windscreen_ok')&&this.car.hasFrame('windscreen_dam');
-  }
   /** 0x6fdfd4 checks the automobile base class, including monster trucks.
    * The glass test is independent of vehicle health damage and of seat occupancy. */
   shootWindscreen(from:V3,direction:V3,range:number,random:()=>number=Math.random){
@@ -406,7 +411,7 @@ export class WorldCar extends DrivableVehicle {
    if(!shotCrossesWindscreen(collision.mesh,id=>!!this.surfaces.get(id)?.values.glass,start,travel,!!(this.modelFlags&MODEL_FLAG.big)))return;
    if(!progressShotWindscreen(this.damageState,random))return;
    // SetPanelDamage requires a damageable node, even though the panel status already changed.
-   if(!this.hasDamageableWindscreen())return;
+   if(!this.car.hasDamageModel('windscreen'))return;
    this.applyComponents([{kind:'panel',index:4,state:this.damageState.panels[4]}],true);
   }
   /** The windscreen's glass quad in native world space from the collision's glass triangles and the car's matrix. */
@@ -501,6 +506,10 @@ export class WorldCar extends DrivableVehicle {
   const self=this;
   const h=assets.handling.values;this.swingingChassis=createSwingingChassis(this.modelId,h.handlingFlags);this.mass=h.mass;this.turnMass=h.turnMass;this.collisionDamageMultiplier=h.collisionDamageMultiplier;this.boundsMaxX=Math.max(.5,assets.collision.bounds.max[0]);
   this.groupColliders();
+  // PC Automobile.cpp:340. These undamaged parts occupy the first
+  // bouncing panel slot until Fix resets all three slots.
+  if(this.modelId===TOW_MODEL.towtruck&&this.car.hasFrame('misc_b'))this.panels.push(new NativeBouncingPanel('misc_b',2,1));
+  if(this.modelId===TOW_MODEL.tractor&&this.car.hasFrame('boot_dummy'))this.panels.push(new NativeBouncingPanel('boot_dummy',1,1));
   // CTrailer: a trailer other than the baggage ones stands on two support legs at its front while nothing tows it.
   if(assets.vehicle.type==='trailer'&&assets.vehicle.frontWheelSize!==undefined){
    const wheels=nativeVehicleSuspension(assets.vehicle,assets.handling,assets.model,assets.wheelFrames??resolveCarWheelFrames(assets.model));
@@ -566,10 +575,10 @@ export class WorldCar extends DrivableVehicle {
   this.onWeaponDamage?.('player' in source?'player':'ped',{weapon,source});
  }
  /** Weapon damage: CVehicle::InflictDamage (unreversed in gta-reversed; iOS 0x1004781b4), the weapon's damage off the
-  * health one for one (the player's own car takes 0.95 of it, 0.42 once progress reaches 100%), plus
+  * health one for one before the completion reward, plus
   * CAutomobile::VehicleDamage's component progression for the hit COL piece. Returns true only when the car is
   * wrecked. */
- damage(amount:number,collider?:number,explosive=false,_shotDir?:{x:number;y:number;z:number},options:{kind?:Exclude<CarDamageKind,'explosion'>;byPlayer?:boolean;weapon?:number;by?:CarDamager|null;point?:{x:number;y:number;z:number}}={}){
+ damage(amount:number,collider?:number,explosive=false,_shotDir?:{x:number;y:number;z:number},options:{kind?:Exclude<CarDamageKind,'explosion'>;byPlayer?:boolean;weapon?:number;by?:CarDamager|null;shooterOnBike?:boolean;point?:{x:number;y:number;z:number}}={}){
   const kind:CarDamageKind=explosive?'explosion':options.kind??'bullet';
   if(this.wrecked||carRefusesDamage(this,kind)||options.weapon!==undefined&&!physicalCanBeDamaged(this.proofs,options.weapon))return false;
   // CVehicle::CanVehicleBeDamaged: a car only the player may damage (bInvulnerable) refuses anyone else's harm, and the
@@ -577,12 +586,10 @@ export class WorldCar extends DrivableVehicle {
   // CPhysical::CanPhysicalBeDamaged flags as fire, explosion or bullet; the flamethrower is not flagged).
   if(this.onlyDamagedByPlayer&&!this.occupied&&options.byPlayer===false)return false;
   if(this.occupied&&Math.fround(this.health)<250&&(explosive||(options.weapon!==undefined?firesExplodesOrShoots(options.weapon):kind==='bullet')))return false;
+  if(kind==='bullet'&&options.point&&!this.tyresDontBurst&&npcBodyShotBurstsTyre(options))this.burstTyreAt(options.point);
   // CVehicle::InflictDamage: a car with health left keeps the weapon and whoever used it. A blast is WEAPON_EXPLOSION
   // (51) and a fire WEAPON_FLAMETHROWER (37); the player's harm is his own ped's.
   recordVehicleDamage(this,options.weapon??(explosive?51:kind==='fire'?37:-1),options.byPlayer,options.by);
-  // The player's own car (STATUS_PLAYER): 0.95 of the damage, 0.42 once CStats::GetPercentageProgress reaches 100. The
-  // iOS build quarters it first while the most recently started script still running is strap3 (Management Issues):
-  // strcmp of pActiveScripts' name with "strap3".
   if(this.occupied)amount=playerVehicleDamage(amount);
   // More than 10 of the player's harm (his ped's or his vehicle's) adds to STAT_COST_OF_PROPERTY_DAMAGED, whatever
   // health the car has left.
@@ -602,6 +609,7 @@ export class WorldCar extends DrivableVehicle {
   // 3 s later and blasts ripple through a row of cars. Any other weapon blows it up at once (BlowUpCar).
   const before=this.health;
   if(before>0)this.health=before>amount?before-amount:0;
+  if(before>=CAR_FIRE_HEALTH&&this.health>0&&this.health<CAR_FIRE_HEALTH)this.engineStatus=ENGINE_DAMAGE.burning;
   const piece=collider===undefined?undefined:this.pieceOf(collider);
   if(piece!==undefined&&amount>25&&this.canBeVisiblyDamaged)this.applyComponents(applyCollisionComponents(this.damageState,piece,amount,this.mass,{localDir:0,dirDotRight:0},Math.random,true));
   let destroyed=false;
@@ -614,10 +622,7 @@ export class WorldCar extends DrivableVehicle {
    else this.blowUp();
    destroyed=true;
   }
-  // The player's harm to a law enforcer (bIsLawEnforcer) gives him at least one star (SetWantedLevelNoDrop(1)),
-  // whether or not the car had health left. A police car stands in for the flag as when he rams one, but not the one he
-  // drives: dragging its cop out clears it.
-  if(options.byPlayer===true&&!this.occupied&&LAW_ENFORCEMENT_MODELS.has(this.modelId)&&!this.abandoned)WorldCar.onPlayerDamagedLaw?.();
+  reportLawVehicleHit(this,options.byPlayer,options.by);
   return destroyed;
  }
  /** Whether a point (browser world axes) is within PETROL_TANK_REACH of the model's petrolcap dummy (DUMMY_GAS_CAP). */
@@ -658,9 +663,10 @@ export class WorldCar extends DrivableVehicle {
    if(change===true)continue;
    if(change.kind==='panel'){
     const frame=PANEL_FRAMES[change.index],node=`${frame}_dummy`;
+    if(!this.car.hasDamageModel(frame))continue;
     const shotGlass=windscreenShot&&frame==='windscreen';
     if(shotGlass&&change.state===DAMSTATE.opened)this.onWindscreenCrack?.();
-    if(!shotGlass&&change.state===DAMSTATE.damaged&&!(this.modelFlags&MODEL_FLAG.bouncePanels)&&this.car.hasFrame(node)&&!this.panels.some(p=>p.frame===node)&&this.panels.length<3){
+    if(!shotGlass&&change.state===DAMSTATE.damaged&&!(this.modelFlags&MODEL_FLAG.bouncePanels)&&!this.panels.some(p=>p.frame===node)&&this.panels.length<3){
      // ApplyDamage sends the panel group (windscreen and bumpers) to SetBumperDamage, a type 0 bouncing panel, and
      // the wings to SetPanelDamage, type 1 for the rear two.
      if(change.index>=4)this.panels.push(new NativeBouncingPanel(node,0,-.5+Math.random()*.3));
@@ -704,11 +710,13 @@ export class WorldCar extends DrivableVehicle {
  }
  private refreshVisuals(all=false){
   const p=this.damageState.panels;
-  if(p.some((s,i)=>{
+  // SetComponentVisibility latches bIsDamaged when a damaged atomic
+  // is selected. A stored dent on a missing component cannot set it.
+  this.visiblyDamaged ||= p.some((s,i)=>{
    if(s!==DAMSTATE.opened&&s!==DAMSTATE.damaged)return false;
-   if(PANEL_FRAMES[i]==='windscreen')return this.hasDamageableWindscreen();
-   return s===DAMSTATE.opened||!PANEL_FRAMES[i].startsWith('bump_');
-  })||this.damageState.doors.some(s=>s===DAMSTATE.damaged))this.visiblyDamaged=true;
+   const frame=PANEL_FRAMES[i];
+   return (s===DAMSTATE.opened||!frame.startsWith('bump_'))&&this.car.hasDamageModel(frame);
+  })||this.damageState.doors.some((s,i)=>s===DAMSTATE.damaged&&this.car.hasDamageModel(DOOR_FRAMES[i]));
   const states:Record<string,number>={...this.visual};
   PANEL_FRAMES.forEach((name,i)=>{if(all||this.damageState.panels[i]!==DAMSTATE.ok)states[name]=this.damageState.panels[i];});
   DOOR_FRAMES.forEach((name,i)=>{states[name]=this.damageState.doors[i];});
@@ -793,9 +801,10 @@ export class WorldCar extends DrivableVehicle {
  }
  blowUp(){
   if(this.wrecked||!this.canBeDamaged)return;const cutscene=this.cutsceneExplosion;
+  this.lawEnforcer=false;
   // BlowUpCar: the bomb goes with the car.
   this.bombOnBoard=BOMB.none;this.bombTimerMs=0;
-  const driverAboard=!!this.autopilot&&!this.driverOut&&!this.occupied;this.wrecked=true;this.engineRunning=false;this.health=0;this.autopilot=undefined;this.pendingExplosion=!cutscene||cutscene.explosion;this.onBlowUp?.(driverAboard);vehicleDestroyed.report?.('road',this,this.pendingExplosion);
+  const driverAboard=!!this.autopilot&&!this.driverOut&&!this.occupied;this.wrecked=true;this.engineStatus=ENGINE_DAMAGE.destroyed;this.engineRunning=false;this.health=0;this.autopilot=undefined;this.pendingExplosion=!cutscene||cutscene.explosion;this.onBlowUp?.(driverAboard);vehicleDestroyed.report?.('road',this,this.pendingExplosion);
   const doors:ComponentChange[]=[];
   for(let i=0;i<this.damageState.doors.length;i++){if(this.damageState.doors[i]!==DAMSTATE.notPresent){this.damageState.doors[i]=DAMSTATE.notPresent;doors.push({kind:'door',index:i,state:DAMSTATE.notPresent});}}
   // FuckCarCompletely resets every panel status to OK afterwards, so bumper and panel atomics keep their earlier damage.
@@ -821,11 +830,13 @@ export class WorldCar extends DrivableVehicle {
  /** CAutomobile::Fix (0x6A3440): every damage status back to OK, damaged atomics hidden, doors shut and bouncing panels
   * reset. The cheat that calls it sets health to 1000 and the burn timer to 0. */
  fix(){
+  this.engineStatus=0;
   const d=this.damageState;d.panels.fill(DAMSTATE.ok);d.doors.fill(DAMSTATE.ok);d.lights.fill(false);d.wheels.fill(0);
   for(const wheel of Object.keys(CAR_WHEEL_INDEX) as CarWheel[])this.car.setWheelHidden(wheel,false);
   // A model without doors gets its side doors back as not present, as it was built.
   if(this.modelFlags&MODEL_FLAG.noDoors)for(const door of [DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear])d.doors[door]=DAMSTATE.notPresent;
   this.panels.length=0;
+  this.drawnHoist=undefined;
   this.doors.forEach((door,i)=>{if(door.angle!==0||door.prevAngle!==0){door.angle=door.prevAngle=door.angVel=0;this.car.setDoorAngle(i,door.axis,0);}});
   this.visual={};this.refreshVisuals(true);
   this.visiblyDamaged=false;
@@ -866,15 +877,18 @@ export class WorldCar extends DrivableVehicle {
   const state=this.damageState.doors[DOOR.boot];
   if(state===DAMSTATE.ok||state===DAMSTATE.damaged)this.openDoor(DOOR.boot,1);
  }
- /** DAMAGE_CAR_DOOR and DAMAGE_CAR_PANEL (unreversed): the component crumpled in place, a door shut, as
-  * CDamageManager's first step of damage leaves it; a component already past that stays as it is. */
+ /** PC script10.cpp calls CDamageManager::ApplyDamage at the 150
+  * threshold with the component group multiplier, without health loss. */
+ private damageScriptComponent(component:number){
+  if(!this.canBeVisiblyDamaged)return;
+  const change=applyComponentDamage(this.damageState,component,150,Math.random);
+  if(change)this.applyComponents([change]);
+ }
  damageDoor(door:number){
-  const state=this.damageState.doors[door];if(state!==DAMSTATE.ok&&state!==DAMSTATE.opened)return;
-  this.damageState.doors[door]=DAMSTATE.damaged;this.applyComponents([{kind:'door',index:door,state:DAMSTATE.damaged}]);
+  if(door>=0&&door<DOOR_FRAMES.length)this.damageScriptComponent(COMPONENT.bonnet+door);
  }
  damagePanel(panel:number){
-  if(this.damageState.panels[panel]!==DAMSTATE.ok)return;
-  this.damageState.panels[panel]=DAMSTATE.damaged;this.applyComponents([{kind:'panel',index:panel,state:DAMSTATE.damaged}]);
+  if(panel>=0&&panel<PANEL_FRAMES.length)this.damageScriptComponent(COMPONENT.wingLF+panel);
  }
  /** CONTROL_CAR_DOOR (unreversed in gta-reversed; the iOS handler, 0x100201a28, confirms it): an angle of 0 or more
   * opens the door to that ratio (CDoor::Open), a negative one leaves it as it hangs; then
@@ -936,14 +950,10 @@ export class WorldCar extends DrivableVehicle {
   * step the caller polls at. */
  canJumpOut(seconds=1/50){
   const v=this.car.body.linvel(),s=1/50,v2=(v.x*v.x+v.z*v.z)*s*s,up=rotate(this.car.body.rotation(),{x:0,y:1,z:0});
-  if(!(up.y<.3&&this.collisionAge<=1))return v2>=.1&&v2<=.5;
+  if(!(up.y<.3&&this.collisionAge<1))return v2>=.1&&v2<=.5;
   if(v2>=.1)return true;
   if(this.canStepOut())return false;
-  // The tenth is taken once per game frame (30 fps), unscaled; the fixed branch is timestep-scaled.
-  const tenth=Math.pow(.9,seconds*30),w=this.car.body.angvel();this.car.body.setAngvel({x:w.x*tenth,y:w.y*tenth,z:w.z*tenth},true);
-  const timeStep=seconds*50,m2=(v.x*v.x+v.y*v.y+v.z*v.z)*s*s;
-  const mult=m2/100>(timeStep*.008)**2?tenth:Math.max(0,1-timeStep/Math.sqrt(m2)*.016);
-  this.car.body.setLinvel({x:v.x*mult,y:v.y*mult,z:v.z*mult},true);
+  slowForExit(this.car.body,seconds,v);
   return false;
  }
  /** CVehicle::IsSphereTouchingVehicle against the collision bounding box. */
@@ -1206,7 +1216,7 @@ export class WorldCar extends DrivableVehicle {
   const ai=holding??(status===3?this.autopilot:undefined);
   const p=this.input.pedals;
   p.accelerate=driving?((axes.forward??axes.y>0)?255:0):Math.round((ai?.throttle??0)*255);p.brake=driving?((axes.back??axes.y<0)?255:0):Math.round((ai?.brake??0)*255);
-  p.handbrake=playerControl?(driving&&handbrake)||this.exitHandbrake||this.exitHeld:ai?.handbrake??!this.abandoned;
+  p.handbrake=playerControl?(driving&&handbrake)||this.exitHandbrake||this.exitHeld:ai?.handbrake??(status!==10&&!this.abandoned);
   // ProcessControlInputs' automaticallyHandBrake: while the driver waits to slow down, is dragged out or holds exit,
   // the gas is 0 and the brake full, not the handbrake alone.
   p.automaticallyHandbrake=playerControl&&(this.exitHandbrake||this.exitHeld);
@@ -1230,7 +1240,7 @@ export class WorldCar extends DrivableVehicle {
   // With physics active, use the live autopilot pedals even after a recording seek restored a frame's controls.
   // STATUS_FORCED_STOP overrides the arresting driver's pad and any script autopilot.
   this.input.ai=this.wrecked?WRECKED_CONTROLS:this.arrestedDriver?FORCED_STOP_CONTROLS:
-   ai?.native??abandoned??(status===3&&!ai?IDLE_PHYSICS_CONTROLS:undefined);
+   status===10?this.towControls():ai?.native??abandoned??(status===3&&!ai?IDLE_PHYSICS_CONTROLS:undefined);
   // CAutomobile::DoHoverSuspensionRatios: the Vortex rides its wheel lines on the water surface.
   const hover=this.modelId===MODEL_VORTEX&&this.waterLevel&&hoverActive(this.axes().up[2],this.drowning)
    ?(line:HoverWheelLine,groundContactZ:number|undefined)=>hoverWheelContact({...line,groundContactZ,waterLevel:this.waterLevel!(line.end.x,line.end.y,line.end.z,false)}):undefined;
@@ -1374,7 +1384,12 @@ export class WorldCar extends DrivableVehicle {
    * Temporary collider deactivation outside this command leaves them alone. */
   setScriptCollisionGravity(enabled:boolean){
    const gravity=this.input.gravity;
-   if(gravity)gravity.applyGravity=gravity.usesCollision=enabled;
+   if(!gravity)return;
+   // A parked car can sleep through a change of support. Refresh its
+   // suspension on the next dynamic step, including after a long hold
+   // inside a replacement collision model (RYDER2).
+   if(gravity.usesCollision!==enabled)this.resetFakePhysicsCounter();
+   gravity.applyGravity=gravity.usesCollision=enabled;
   }
   /** 0574 off and a dumper/fork eject clear m_nFakePhysics (+e8). */
   resetFakePhysicsCounter(){
@@ -1428,7 +1443,15 @@ export class WorldCar extends DrivableVehicle {
    // hydraulics CONTROL_CAR_HYDRAULICS worked moved lines under a body that did not step.
    // physicalFlags.bCarriedByRope: on a crane's hook it never rests. Natively the gravity ProcessControl adds is in the
    // speed the fake physics averages, before the rope takes it off; here the rope's speed is all the body has.
-   if(this.statusOverride===3||this.occupied||this.autopilot||WorldCar.hasDriverPed?.(this)||this.carriedByRope){this.fakeFrames=0;if(body.isSleeping())body.wakeUp();return false;}
+   // PC Trailer.cpp:210–221 clears m_nNoOfStaticFrames throughout
+   // deployment. A detached trailer can come to rest on its nose before
+   // its legs touch down. Keep stepping until the supports reach full travel.
+   const deploying=this.trailerLegs&&this.trailerLegs.extension<1;
+   if(this.towingVehicle||deploying||this.statusOverride===3||this.occupied||this.autopilot||WorldCar.hasDriverPed?.(this)||this.carriedByRope){
+    this.fakeFrames=0;
+    if(body.isSleeping())body.wakeUp();
+    return false;
+   }
    // A train scan marks the sector's cars (+0x64 bit 11, Android 0x6d5ff0).
    // ProcessCollision still runs CheckCollision at zero speed (0x4a3184–31b4).
    // Keep the parked controls at rest but let Rapier solve the approaching engine.
@@ -1868,6 +1891,7 @@ export class WorldCar extends DrivableVehicle {
   * SetPedIn (646df4) and RemoveDriver (6dc048) replace that choice. */
  get scriptStatus(){
   if(this.wrecked)return 5;
+  if(this.towingVehicle)return 10; // STATUS_TRAILER, including a car on the hook
   if(this.statusOverride!==undefined)return this.statusOverride;
   if(this.controlled)return this.scriptDriven?3:0;
   if(this.driverless||this.driverOut&&!this.driverLeaving)return 4;
@@ -1897,54 +1921,76 @@ export class WorldCar extends DrivableVehicle {
  holdForEntry=false;
  /** The NPC driver was dragged out or left; the car keeps no autopilot. */
  driverOut=false;
+ private pedestrianImpact?:PedestrianRecord;
+ /** The ped controller resolves these contacts outside the chassis solver.
+  * Keep the struck COL piece even if the ped despawns before the next car step. */
+ recordPedestrianImpact(other:RAPIER.Collider,contact:PedestrianHit&{collider:RAPIER.Collider},heading:number,forwardShift:number){
+  if(this.wrecked)return;
+  const hit=recordPedestrianHit(this.pedestrianImpact,other,contact,other===this.sim.playerCollider,heading,forwardShift);
+  if(!hit||hit===this.pedestrianImpact)return;
+  hit.piece=this.pieceOf(contact.collider.handle)??COLLISION_COMPONENT.default;
+  this.pedestrianImpact=hit;
+ }
  /** CAutomobile::VehicleDamage reads the strongest contact's record, including its source, point and COL piece. */
- private collisionDamage(impact:VehicleContactImpact|undefined){
+ private collisionDamage(solid:VehicleContactImpact|undefined){
+  const ped=this.pedestrianImpact;
+  this.pedestrianImpact=undefined;
+  const impact=ped&&ped.intensity>(solid?.intensity??0)&&!this.wrecked?ped:solid;
   this.damageIntensity=impact?.intensity??0;
   if(!impact)return;
-  this.loadImpact=recordAttachmentImpact(this.loadImpact,impact,this.mass,this.sourceOwner);
+  const pedestrian='pedestrian' in impact?impact.pedestrian:undefined;
+  this.loadImpact=pedestrian?undefined:recordAttachmentImpact(this.loadImpact,impact,this.mass,this.sourceOwner);
   // CAutomobile::VehicleDamage returns at once for a car that cannot be damaged, and a collision-proof one takes
   // nothing from a crash.
   if(!this.canBeDamaged||this.proofs?.collision)return;
-  // The player's own car (STATUS_PLAYER): iOS ScalePlayerVehicleDamage (0x100477f94) takes the intensity to 0.95 (0.42
-  // at 100% progress, a quarter of that in strap3) where PC halved it only at 100%, before the threshold, the shake,
-  // the panels and the health loss all read it.
-  const intensity=this.occupied?playerVehicleDamage(impact.intensity):impact.intensity;
   const q=this.car.body.rotation();
-  if(this.noUpsideDownDamage&&!this.occupied&&1-2*(q.x*q.x+q.z*q.z)<0)return;
-  if(intensity<=this.mass/1500*25)return;
-  const v=this.car.body.linvel(),{point,normal:direction,collider,other}=impact;
+  if(skipInvertedDamage(this,1-2*(q.x*q.x+q.z*q.z)))return;
+  if(impact.intensity<=this.mass/1500*25)return;
+  const v=this.car.body.linvel(),{point,normal:direction,other}=impact;
   const up={x:2*(q.x*q.y-q.w*q.z),y:1-2*(q.x*q.x+q.z*q.z),z:2*(q.y*q.z+q.w*q.x)},right={x:1-2*(q.y*q.y+q.z*q.z),y:2*(q.x*q.y+q.w*q.z),z:2*(q.x*q.z-q.w*q.y)};
-  const piece=this.pieceOf(collider.handle)??COLLISION_COMPONENT.default,parent=other.parent(),handle=parent?.handle;
+  const piece='piece' in impact?impact.piece:this.pieceOf(impact.collider.handle)??COLLISION_COMPONENT.default;
+  const parent=pedestrian?undefined:other.parent(),handle=parent?.handle;
   const player=this.playerVehicle?.(),playerBike=this.playerBikeBody?.();
   const aircraft=parent&&this.aircraftImpacts?.aircraft(parent);
   const damager=handle===undefined?undefined:aircraft??this.otherCar?.(handle)??this.otherTrain?.(handle);
   const rammedByPlayer=handle!==undefined&&(player!==this&&handle===player?.car.body.handle||handle===playerBike||
    !!aircraft&&handle===carDamageHost.playerVehicleBody());
-  // VehicleDamage (iOS 0x10043f9f0–0x10043fa74) checks the incoming
-  // normal even for a wall. Only a non-mission physics driver responds.
-  if(this.onHeadOnCollision&&!this.missionCar&&!this.controlled&&!this.driverOut&&this.autopilot&&
-   Math.fround(intensity/this.mass)>Math.fround(.1)){
+  // VehicleDamage checks the original impulse for the driver's reaction,
+  // then reduces longitudinal vehicle impacts inside an interior.
+  const react=this.onHeadOnCollision&&!this.missionCar&&!this.controlled&&!this.driverOut&&this.autopilot&&
+   Math.fround(impact.intensity/this.mass)>Math.fround(.1);
+  const indoorVehicle=!pedestrian&&this.sim.indoors?.()&&(!!damager||rammedByPlayer||isVehicleCollisionPart(other));
+  let adjusted=impact.intensity;
+  if(react||indoorVehicle){
    const forward=rotate(q,{x:0,y:0,z:-1});
-   if(Math.fround(forward.dot(direction))<Math.fround(-.4))this.onHeadOnCollision();
+   const dot=Math.fround(forward.dot(direction));
+   if(react&&dot<Math.fround(-.4))this.onHeadOnCollision?.();
+   if(indoorVehicle&&Math.abs(dot)>Math.fround(.4))adjusted=Math.fround(adjusted*Math.fround(.333));
   }
-  if(refusesCollisionDamage(this,handle,rammedByPlayer))return;
+  // Only negative forward animation shift from a standing pedestrian
+  // reduces the impulse. The raw winner remains the collision record.
+  const shift=pedestrian?.normalShift??0;
+  if(shift<0)adjusted=Math.max(0,adjusted+shift*PED_MASS);
+  // PC applies the completion reward before the impact threshold.
+  const intensity=this.occupied?playerVehicleDamage(adjusted):adjusted;
+  if(intensity<=this.mass/1500*25)return;
+  if(refusesCollisionDamage(this,handle,rammedByPlayer||pedestrian?.player))return;
   // A crash with another vehicle leaves it as the damager, by WEAPON_RAMMEDBYCAR (49).
   const rammer=damager??(rammedByPlayer?player:undefined);
   if(rammer){this.lastWeaponDamage=49;this.lastDamagedBy={car:rammer};}
   // CPhysical::ApplyCollision: under the float-away cheat a vehicle the player's vehicle hits loses its gravity.
   if(rammedByPlayer&&CHEATS.isActive('carsFloatAway')&&this.input.gravity)this.input.gravity.applyGravity=false;
   // Hits from below by buildings (ground) do not damage: DotProduct(direction, up) > 0.6.
-  if(!damager&&(!parent||parent.isFixed())&&direction.x*up.x+direction.y*up.y+direction.z*up.z>.6)return;
+  if(!pedestrian&&!damager&&(!parent||parent.isFixed())&&direction.x*up.x+direction.y*up.y+direction.z*up.z>.6)return;
   // dmgDrawCarCollidingParticles: sparks, a puff of smoke and paint chips at the hit when the car moves faster than
   // √(0.02/50) units a frame.
   if((v.x**2+v.y**2+v.z**2)/2500>.02/50)this.collisionFx={position:{...point},force:intensity};
   const p=this.car.body.translation(),localDir=((point.x-p.x)*right.x+(point.y-p.y)*right.y+(point.z-p.z)*right.z)/this.boundsMaxX,dirDotRight=direction.x*right.x+direction.y*right.y+direction.z*right.z;
-  // Android 0x6a49ec checks bIsLawEnforcer and FindPlayerVehicle(-1,false).
-  // Keep the existing road vehicle model check for non-aircraft contacts.
-  const playerBody=aircraft?.body??player?.car.body;
-  if(rammedByPlayer&&playerBody&&(aircraft?this.lawEnforcer:LAW_ENFORCEMENT_MODELS.has(this.modelId))&&!this.abandoned){
-   const pv=playerBody.linvel(),mine=v,theirs=(pv.x**2+pv.y**2+pv.z**2)/2500;
-   if(theirs>=(mine.x**2+mine.y**2+mine.z**2)/2500&&theirs>.01)WorldCar.onPlayerRammedLaw?.();
+  // CAutomobile::VehicleDamage compares the two bodies after collision response.
+  // FindPlayerVehicle includes a passenger's ride and excludes a remote vehicle.
+  if(this.lawEnforcer&&!this.abandoned&&!this.wrecked&&parent&&handle===carDamageHost.playerVehicleBody()){
+   const pv=parent.linvel(),theirs=pv.x**2+pv.y**2+pv.z**2;
+   if(theirs>=v.x**2+v.y**2+v.z**2&&theirs>25)WorldCar.onPlayerRammedLaw?.();
   }
   // 0x6A7A6E: the player's car shakes his pad over 50, at min(250, intensity / mass × 800 + 100) for 40000 over that
   // in ms, held off 2 s.
@@ -1960,11 +2006,11 @@ export class WorldCar extends DrivableVehicle {
   if(CHEATS.isActive('smashNBoom')&&rammedByPlayer){this.blowUp();return;}
   // Only a car that had health left is held at 1; one already drained (on its roof, say) stays at nothing.
   if(this.health<=0&&Math.trunc(previous)>0){this.health=1;const rhino=rammedByPlayer?player?.modelId===432:damager?.modelId===432;if(rhino&&!this.occupied)this.blowUp();}
+  collisionEngineDamage(this);
  }
  /** SetWantedLevelNoDrop(1) for the player, when his car rams a manned law car (the host wires the law). */
  static onPlayerRammedLaw?:()=>void;
  /** CVehicle::InflictDamage's end: the player's ped harmed a law enforcer. */
- static onPlayerDamagedLaw?:()=>void;
  /** CPad::StartShake for the player's pad from his car's crash: time (ms), frequency and the delay before a weaker one. */
  static onPlayerCarShake?:(time:number,frequency:number,delayMs:number)=>void;
  /** CAutomobile::ProcessControl's road shake inputs for the player's car (nativePadShakes' roadShake): the greatest
@@ -1977,21 +2023,11 @@ export class WorldCar extends DrivableVehicle {
   for(const ground of this.wheelGround)if(ground)roughness=Math.max(roughness,(this.surfaces.get(ground.material)?.values.roughness??0)*.1);
   if(!this.touchingSand&&(suspension>0||roughness>0))WorldCar.onRoadShake(suspension,roughness,Math.sqrt(speedSq),this.mass,timeStep);
  }
- /** The player's flipped-car count (CPlayerInfo::m_nUpsideDownCounter) and its 32-frame clock. */
- upsideDownCounter=0;private upsideDownClock=0;
- /** A flipped car burns. CAutomobile::VehicleDamage takes 4 health per 1/50 s frame from any upside-down
-  * car that is not the player's, so it catches fire and blows up. CPlayerInfo::Process, which handles the
-  * player's own car, is a retail stub; its Vice City ancestor (reVC, PlayerInfo.cpp) checks every 32
-  * frames at 30 fps, adds 2 for a car on its roof or 1 on its side while it is slower than 0.05 units per
-  * frame and out of water, clears the count otherwise, and past 6 caps health at 249, just below burning. */
+ /** The player samples a separate counter on the global frame clock. */
  private upsideDownDamage(seconds:number){
-  if(this.wrecked||!this.car.body.isEnabled()||!this.canBeDamaged)return;
+  if(this.playersVehicle||this.wrecked||!this.car.body.isEnabled()||!this.canBeDamaged)return;
   const q=this.car.body.rotation(),upY=1-2*(q.x*q.x+q.z*q.z);
-  if(!this.playersVehicle){this.upsideDownCounter=0;this.upsideDownClock=0;if(upY<0&&!this.noUpsideDownDamage)this.health=Math.max(0,this.health-4*seconds*50);return;}
-  this.upsideDownClock+=seconds;if(this.upsideDownClock<32/30)return;this.upsideDownClock-=32/30;
-  const v=this.car.body.linvel(),speed=Math.hypot(v.x,v.y,v.z)/50;
-  if(upY<0&&speed<.05&&!this.inWater)this.upsideDownCounter+=upY<-.5?2:1;else this.upsideDownCounter=0;
-  if(this.upsideDownCounter>6)this.health=Math.min(this.health,249);
+  if(upY<0&&!skipInvertedDamage(this,upY))this.health=Math.max(0,this.health-4*seconds*50);
  }
  /** CAutomobile::ProcessSwingingDoor and CBouncingPanel::ProcessPanel from the previous step's move and turn speeds. */
  private processComponents(seconds:number){
@@ -2022,7 +2058,10 @@ export class WorldCar extends DrivableVehicle {
   for(const panel of this.panels){
    const position=this.car.nativeFramePosition(panel.frame);if(!position)continue;
    const delta=pointDelta(this.worldOffset(position)),local:Vec=[delta[0]*axes.right[0]+delta[1]*axes.right[1]+delta[2]*axes.right[2],delta[0]*axes.forward[0]+delta[1]*axes.forward[1]+delta[2]*axes.forward[2],delta[0]*axes.up[0]+delta[1]*axes.up[1]+delta[2]*axes.up[2]];
-   this.car.setFrameBasis(panel.frame,panel.process(local,timeStep));
+   const entries=panel.process(local,timeStep);
+   // PreRender adds the hanging wire's offsets after counter-rotating
+   // its frame. While linked it follows the hitch instead.
+   if(panel.frame!=='misc_b')this.car.setFrameBasis(panel.frame,entries);
   }
  }
  /** CPhysical::m_nNumEntitiesCollided: entities this car touched during the last step, wheels included. */
@@ -2126,6 +2165,11 @@ export class WorldCar extends DrivableVehicle {
  towingVehicle?:WorldCar;
  /** CVehicle::m_pVehicleBeingTowed: the trailer this vehicle tows. */
  towedVehicle?:WorldCar;
+ // A script can attach immediately after creation, before the tractor's
+ // first audio frame. Only the first of the two clunks can play at once.
+ pendingTowSound?:'attach'|'detach';
+ pendingHarvestSound=false;
+ harvestFrames=0;
  get isTrailer(){return this.assets.vehicle.type==='trailer';}
  /** A model frame's point in the model's space (native axes), carried up through its parents to the clump's root, as
   * CVehicleModelInfo's dummy positions are. */
@@ -2153,7 +2197,54 @@ export class WorldCar extends DrivableVehicle {
  private nativeWorldPoint(local:{x:number;y:number;z:number}){const w=this.worldPoint(local);return {x:w.x,y:-w.z,z:w.y};}
  /** GetTowHitchPos and GetTowBarPos: the point in the world (native axes), or none. */
  towHitchPos(checkModelInfo:boolean,other?:WorldCar){const p=towHitchPoint(this.towModel,checkModelInfo,other?.towModel);return p&&this.nativeWorldPoint(p);}
- towBarPos(checkModelInfo:boolean,other?:WorldCar){const p=towBarPoint(this.towModel,checkModelInfo,other?.towModel);return p&&this.nativeWorldPoint(p);}
+ towBarPos(checkModelInfo:boolean,other?:WorldCar){const p=towBarPoint(this.towModel,checkModelInfo,other?.towModel,this.hoist);return p&&this.nativeWorldPoint(p);}
+ private towControls(){
+  const cab=this.towingVehicle;
+  if(!cab||!this.isTrailer)return TRAILER_CONTROLS;
+  return trailerControls(cab.audio.brakePedal,BAGGAGE_TRAILERS.has(this.modelId)?cab.heading()-this.heading():undefined);
+ }
+ /** CAutomobile::TowTruckControl and PreRender (PC Automobile.cpp:7928,5655).
+  * The fully raised arm starts at zero. The final 100 counts release the load. */
+ hoist=0;
+ towTruckControl(seconds:number,sectors:VehicleScanIndex){
+  if(!this.occupied||this.scriptStatus!==0||!this.car.body.isEnabled())return;
+  this.hoist=stepTowHoist(this.hoist,this.controlsDisabled?0:this.pad.stick?.upDown??0,seconds*50,!!this.towedVehicle);
+  if(this.hoist===HOIST_DOWN&&!this.towedVehicle){
+   const bar=this.towBarPos(false,this);
+   if(bar)for(const other of this.towCandidates(sectors,bar)){
+    // bIsLocked protects a mission vehicle. m_nDoorLock controls entry only.
+    if(other.missionCar||other.isTrailer&&other.modelId!==TOW_MODEL.farmtr1)continue;
+    const hitch=other.towHitchPos(true,this);
+    if(!hitch||!towBarReachesHitch(bar,hitch,.5))continue;
+    if(other.setTowLink(this,false))this.hoist=HOIST_ENGAGED;
+    break;
+   }
+  }
+ }
+ private drawnHoist?:number;
+ private drawTowHoist(){
+  const cable=this.panels[0]?.frame==='misc_b'?this.panels[0]:undefined;
+  if(!this.towedVehicle&&!cable&&this.drawnHoist===this.hoist)return;
+  this.drawnHoist=this.towedVehicle?undefined:this.hoist;
+  const angle=.4*this.hoist/HOIST_DOWN,c=Math.cos(angle),s=Math.sin(angle);
+  this.car.setFrameBasis('misc_a',[[0,0,1],[0,1,0],[0,2,0],[1,0,0],[1,1,c],[1,2,s],[2,0,0],[2,1,-s],[2,2,c]]);
+  if(this.modelId!==TOW_MODEL.towtruck)return;
+  let pitch=-angle,roll=0;
+  const load=this.towedVehicle,hitch=load?.towHitchPos(true,this),bar=load&&this.towBarPos(true,load);
+  if(hitch&&bar){
+   const {forward,right}=this.axes();
+   // Project the hitch onto the unit-length cable. A teleport can
+   // exceed its reach during the last frame before the link breaks.
+   const deflection=(axis:readonly number[])=>Math.asin(Math.max(-1,Math.min(1,
+    (hitch.x-bar.x)*axis[0]+(hitch.y-bar.y)*axis[1]+(hitch.z-bar.z)*axis[2])));
+   pitch+=deflection(forward);
+   roll=-deflection(right);
+  }
+  const cp=Math.cos(pitch),sp=Math.sin(pitch),cr=Math.cos(roll),sr=Math.sin(roll);
+  const sway=!load?cable?.rotation:undefined;
+  this.car.setFrameBasis('misc_b',[[0,0,cr],[0,1,0],[0,2,-sr],[1,0,sr*sp],[1,1,cp],[1,2,cr*sp],
+   [2,0,sr*cp+(sway?.[1]??0)],[2,1,-sp+(sway?.[0]??0)],[2,2,cr*cp]]);
+ }
  /** The body as the tow link reads it (native axes and speeds). */
  private towBody():TowBody{
   const body=this.car.body,c=sampleNativeChassis(body,'tow'),p=body.translation();
@@ -2164,7 +2255,11 @@ export class WorldCar extends DrivableVehicle {
   * gta-reversed has it); put on the bar (ATTACH_TRAILER_TO_CAB), the legs are up at once, it is turned to the
   * tractor's heading, moved so its hitch is on the bar, given the tractor's speed and set on the road. */
  setTowLink(tractor:WorldCar,setMyPosToTowBar:boolean){
-  if(!this.isTrailer||tractor===this||this.wrecked||this.disposed||tractor.disposed)return false;
+  if(tractor===this||this.wrecked||this.disposed||tractor.disposed)return false;
+  // CAutomobile::SetTowLink allows a parked or AI-driven car. A car
+  // already on the hook cannot be taken by a second truck.
+  if(!this.isTrailer&&(this.towingVehicle||![2,3,4,10].includes(this.scriptStatus)))return false;
+  for(let parent:WorldCar|undefined=tractor;parent;parent=parent.towingVehicle)if(parent===this)return false;
   // RegisterReference protects both directions in CTrailer::SetTowLink
   // (Android 0x6D2D80 / 0x6D2D90). Release the previous contact filter too.
   if(this.towingVehicle&&this.towingVehicle!==tractor)this.breakTowLink();
@@ -2172,23 +2267,30 @@ export class WorldCar extends DrivableVehicle {
   this.towingVehicle=tractor;tractor.towedVehicle=this;this.sim.setTowPair(this.car,tractor.car,true);
   if(!setMyPosToTowBar){
    const pair=this.towPair();
-   if(pair&&tractor.car.body.isDynamic())applyNativeWheelDeltas(tractor.car.body,[tractorLinkImpulse(pair,true,false)]);
+   // CTrailer jolts the cab. CAutomobile matches its own hitch speed,
+   // except while the hook is fully down (CVehicle::UpdateTrailerLink).
+   if(pair&&this.isTrailer&&tractor.car.body.isDynamic())applyNativeWheelDeltas(tractor.car.body,[tractorLinkImpulse(pair,true,false)]);
+   if(pair&&!this.isTrailer&&tractor.hoist<=HOIST_ENGAGED&&this.car.body.isDynamic())applyNativeWheelDeltas(this.car.body,[trailerLinkImpulse(pair,true,false)]);
+   if(this.isTrailer)tractor.pendingTowSound??='attach';
    return true;
   }
   if(this.trailerLegs)this.trailerLegs.extension=0;
+  if(!this.isTrailer&&hasTowHoist(tractor.modelId))tractor.hoist=HOIST_LOADED_LIMIT;
   const body=this.car.body,f=tractor.worldOffset({x:0,y:1,z:0}),yaw=Math.atan2(-f.x,-f.z);
   body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
   const hitch=this.towHitchPos(true,this),bar=tractor.towBarPos(true,this);
   if(!hitch||!bar){this.breakTowLink();return false;}
   const p=body.translation();
   body.setTranslation({x:bar.x-(hitch.x-p.x),y:bar.z-(hitch.z-p.y),z:-(bar.y-(hitch.y+p.z))},true);
-  body.setLinvel(tractor.car.body.linvel(),true);
+  if(this.isTrailer)body.setLinvel(tractor.car.body.linvel(),true);
   this.placeOnRoadProperly();
+  if(this.isTrailer)tractor.pendingTowSound??='attach';
   return true;
  }
  /** CTrailer::BreakTowLink: the trailer is free (STATUS_ABANDONED). */
  breakTowLink(){
   const tractor=this.towingVehicle;if(!tractor)return false;
+  if(this.isTrailer)tractor.pendingTowSound??='detach';
   if(tractor.towedVehicle===this)tractor.towedVehicle=undefined;
   this.towingVehicle=undefined;this.sim.setTowPair(this.car,tractor.car,false);
   return true;
@@ -2204,7 +2306,7 @@ export class WorldCar extends DrivableVehicle {
   * trailer, a link that no longer holds or a tow point gone breaks it. */
  stepTowLink(seconds:number){
   const tractor=this.towingVehicle;if(!tractor)return;
-  if(this.wrecked||this.disposed||tractor.disposed){this.breakTowLink();return;}
+  if(this.controlled||this.wrecked||this.disposed||tractor.disposed){this.breakTowLink();return;}
   const body=this.car.body,cab=tractor.car.body;
   // STATUS_GHOST advances the bodies outside Rapier. Both vehicles
   // still exchange the native tow impulses and test for a broken link.
@@ -2213,6 +2315,9 @@ export class WorldCar extends DrivableVehicle {
   const hitch=this.towHitchPos(true,tractor),bar=tractor.towBarPos(true,this);
   if(!hitch||!bar){this.breakTowLink();return;}
   const timeStep=seconds*50,pair=()=>({...this.towPair({hitch,bar})!,timeStep});
+  // PC Vehicle.cpp:6101,6144. With the arm fully down the two
+  // points can drift apart. The distance/angle test still breaks the link.
+  if(tractor.hoist>HOIST_ENGAGED){if(!towLinkHolds(pair()))this.breakTowLink();return;}
   const v=cab.linvel(),w=body.linvel(),moving=v.x!==0||v.y!==0||v.z!==0||(w.x*w.x+w.y*w.y+w.z*w.z)/2500>TOWED_MOVING_SPEED_SQ;
   const towCab=cab.isDynamic()&&moving;
   for(const pull of [false,true]){
@@ -2224,18 +2329,26 @@ export class WorldCar extends DrivableVehicle {
  /** CTrailer::ProcessAI's ScanForTowLink, for a trailer standing free with its legs over half out (or a baggage cart):
   * the first vehicle within ten units of its hitch whose tow bar is within 0.4 across and a unit up or down of it
   * takes it. Not while a recording plays it, and never the farm trailer. */
- scanForTowLink(vehicles:Iterable<WorldCar>){
-  if(this.towingVehicle||!this.isTrailer||this.wrecked||this.disposed||this.recordingSlot>=0||this.modelId===TOW_MODEL.farmtr1)return;
+ scanForTowLink(sectors:VehicleScanIndex){
+  if(this.towingVehicle||!this.isTrailer||!this.abandoned||this.disposed||this.recordingSlot>=0||this.modelId===TOW_MODEL.farmtr1)return;
   if(!(BAGGAGE_TRAILERS.has(this.modelId)||(this.trailerLegs?.extension??0)>.5)||!this.car.body.isEnabled())return;
   const hitch=this.towHitchPos(false,this);if(!hitch)return;
-  let found=0;
-  for(const other of vehicles){
-   if(other===this||other.disposed||!other.car.body.isEnabled())continue;
-   const p=other.car.body.translation();if(Math.hypot(p.x-hitch.x,-p.z-hitch.y)>=TOW_LINK_SCAN_RANGE)continue;
-   // CWorld::FindObjectsInRange hands back at most sixteen.
-   if(++found>16)return;
+  for(const other of this.towCandidates(sectors,hitch)){
    const bar=other.towBarPos(false,this);
    if(bar&&towBarReachesHitch(bar,hitch)){this.setTowLink(other,false);return;}
+  }
+ }
+ private *towCandidates(sectors:VehicleScanIndex,point:Vec3){
+  let found=0;
+  // CWorld::FindObjectsInRange visits the repeat lists in sector order.
+  // All vehicle origins in the 2D radius count against its 16 results.
+  // CTrailer filters itself and asks about tow bars only after that cap.
+  for(const other of sectors.placementCandidates(point,TOW_LINK_SCAN_RANGE)){
+   if(other.disposed||!other.car.body.isEnabled())continue;
+   const p=other.car.body.translation();
+   if(!(nativePlanarDistanceSquared(point,{x:p.x,y:-p.z,z:p.y})<TOW_LINK_SCAN_RANGE**2))continue;
+   if(++found>TOW_LINK_SCAN_MAX_ENTITIES)return;
+   if(other!==this&&other instanceof WorldCar)yield other;
   }
  }
  /** CAutomobile::PlaceOnRoadProperly (0x6AF420): the ground under the front and rear wheel lines (the nearer of what
@@ -2292,11 +2405,10 @@ export class WorldCar extends DrivableVehicle {
  }
  /** CPhysical::ApplyCollision uses each car's incoming velocity at the common contact point.
   * World axes are sufficient here since both motions and the normal use the same basis. */
- private impactMotion(center:V3,move:V3,turn:V3){
-  const perFrame=(v:V3)=>({x:v.x/50,y:v.y/50,z:v.z/50});
-  const moveSpeed=perFrame(move),turnSpeed=perFrame(turn);
-  return (p:V3)=>({mass:this.mass,turnMass:this.turnMass,elasticity:VEHICLE_ELASTICITY,
-   offset:{x:p.x-center.x,y:p.y-center.y,z:p.z-center.z},moveSpeed,turnSpeed});
+ private impactMotion(move:V3,turn:V3){
+  const trailer=this.towedVehicle;
+  return {center:this.body.worldCom(),move,turn,mass:this.mass,turnMass:this.turnMass,heavy:this.heavy,
+   towedMass:trailer&&!trailer.disposed?trailer.mass:undefined};
  }
  promoteSimpleContact(){
   if(this.scriptStatus!==2)return;
@@ -2317,6 +2429,7 @@ export class WorldCar extends DrivableVehicle {
   let fixedFrame:ReturnType<typeof fixedImpactFrame>|undefined,forward:V3|undefined;
   let strongest:VehicleContactImpact|undefined;
   const response=component&&record?new FixedComponentResponse(body):undefined;
+  let recoil:RoadRecoil|undefined,hitWall=false;
   // A prop the props pass removed has left the world with its contacts.
   for(const [collider,other] of this.stepPairs){if((other as {removed?:boolean}).removed)continue;
    if(frame&&(!other.isValid()||!collider.isValid()))continue;
@@ -2355,6 +2468,9 @@ export class WorldCar extends DrivableVehicle {
     if(!manifold.numSolverContacts()&&!velocityAt)return;
     const n=manifold.normal(),normal=flipped?n:{x:-n.x,y:-n.y,z:-n.z};
     if(forDamage&&fixed){
+     // Automobile.cpp:6143. A static chassis hit disables the adjustments.
+     // Wheel suspension rays do not set this flag.
+     if(!hitWall)for(let i=0;i<count;i++)if(manifold.contactDist(i)<=0){hitWall=true;break;}
      fixedFrame??=fixedImpactFrame(body,pre,preTurn,this.mass,this.turnMass,this.sim.world.timestep,this.drowning);
      // Only solid, upright surfaces opposing forward travel qualify. A
      // wheel touching the road or a parked car cannot trigger this.
@@ -2372,24 +2488,34 @@ export class WorldCar extends DrivableVehicle {
     }
     if(best<=0)return;
     const intensity=best/50;
-    if(forDamage&&!fixed){
+    // Vehicle.cpp:957 and Physical.cpp:3775 use soft contact for a
+    // coupled pair. Retain its collision record and audio below.
+    const coupled=otherBody&&(otherBody===this.towingVehicle?.body||otherBody===this.towedVehicle?.body);
+    if(forDamage&&!fixed&&!coupled){
      const hit=owner!==undefined?this.otherCar?.(owner):undefined;
      // The solver distributes its impulse across a manifold. Its largest individual
      // impulse can vary with contact count and includes overlap correction.
-     const planeMotion=aircraft&&frame?.motion(otherBody);
-     const carMotion=planeMotion&&frame?.motion(body);
-     if(planeMotion&&carMotion){
-      // 0x4a4048–0x4a4090 records both sides of this chassis impact.
-      // A helicopter blade alone never submits a hit on the other body.
-      const pair=strongestAircraftVehicleImpact(carMotion,planeMotion,manifold,normal,strongest?.intensity??0,flipped);
-      if(pair)strongest={collider,other,point:pair.point,normal,intensity:pair.intensity};
-     }else if(hit?.stepVelocity&&hit.stepTurn&&pre&&preTurn&&body.isDynamic()&&otherBody?.isDynamic()&&!this.towedVehicle&&!hit.towedVehicle){
-      const a=this.impactMotion(body.worldCom(),pre,preTurn);
-      const b=hit.impactMotion(otherBody.worldCom(),hit.stepVelocity,hit.stepTurn);
-      for(let i=0;i<manifold.numSolverContacts();i++){
-       const point=manifold.solverContactPoint(i);if(!point)continue;
-       const pair=twoBodyCollision(a(point),b(point),normal);
-       if(pair&&pair.intensityA>(strongest?.intensity??0))strongest={collider,other,point,normal,intensity:pair.intensityA};
+     let peer=aircraft&&frame?.motion(otherBody);
+     let self=peer&&frame?.motion(body);
+     // Both readers use the same pair order. PC Physical.cpp:2472
+     // substitutes the trailer factor only when the tractor initiates.
+     if(hit?.stepVelocity&&hit.stepTurn&&pre&&preTurn&&body.isDynamic()&&otherBody?.isDynamic()){
+      self=this.impactMotion(pre,preTurn);
+      peer=hit.impactMotion(hit.stepVelocity,hit.stepTurn);
+     }
+     if(self&&peer){
+      const road=hit&&otherBody&&!hitWall;
+      const minimum=strongest?.intensity??0;
+      const pair=strongestAircraftVehicleImpact(self,peer,manifold,normal,road?0:minimum,flipped);
+      if(pair&&pair.intensity>minimum)strongest={collider,other,point:pair.point,normal,intensity:pair.intensity};
+      if(road){
+       // ApplyForce divides out the mass multiplier after damage is recorded.
+       const factor=vehicleImpactMassFactor(self,flipped?peer:undefined);
+       recoil??=new RoadRecoil();
+       const depth=-manifold.contactDist(index);
+       const point=pair?.point??manifold.solverContactPoint(0);
+       if(point&&depth>0)recoil.overlap(otherBody,depth,this.sim.world.timestep,point,normal,self,peer);
+       recoil.add(otherBody,normal,impulse,pair?.point,pair?pair.intensity*50/factor:0);
       }
      }else if(intensity>(strongest?.intensity??0)){
       const local=flipped?manifold.localContactPoint2(index):manifold.localContactPoint1(index);
@@ -2415,6 +2541,7 @@ export class WorldCar extends DrivableVehicle {
     simple=false;
    }
   }
+  if(!hitWall)recoil?.apply(body,this.scriptStatus===0);
   response?.apply();
   // Wheel line contacts record the entity they rest on, which for the road is the world.
   this.entitiesCollided=touched.size+(this.audio.contactWheels>0&&!touched.size?1:0);
@@ -2611,7 +2738,9 @@ export class WorldCar extends DrivableVehicle {
   // 09FE may reset the display while leaving the private COL raised.
   this.lastComponentAngle=this.movingCollisionAngle??0;
   this.lastLoadAngle=this.movingComponent.angle;
-  this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
+  this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);
+  if(hasTowHoist(this.modelId))this.drawTowHoist();
+  this.debris.step(seconds);this.debris.sync();
   // The player rides with the car, driving it or as a passenger.
   if(this.playersVehicle)this.syncSeatedPlayer(false);
  }

@@ -1,3 +1,4 @@
+import {exitCheckSeconds} from './nativeVehicleExitSpeed';
 import {vehicleLinearVelocity} from './nativeFrozenVehicle';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Quaternion,Vector3} from 'three';
@@ -574,7 +575,7 @@ export class BikeMount {
   this.finish();return true;
  }
  /** One fixed step. Returns the jump-off tumble's world motion once the rider is set out. */
- step(dt:number,arrested=false,heading?:number):{x:number;z:number}|undefined{
+ step(dt:number,arrested=false,heading?:number,gameFrameDue?:boolean):{x:number;z:number}|undefined{
   const bike=this.bike;if(!this.phase||!bike)return;
   // A bike deleted or cleared away under the mount or dismount ends it (its body is gone).
   if(bike.disposed&&!this.rolling){this.abandon();return;}
@@ -636,7 +637,9 @@ export class BikeMount {
    case 'waitSlow':{
     bike.brake=true;bike.throttle=0;
     if(!this.prepareClips(bike))return;
-    if(bike.canStepOut())this.beginGetOff(bike);else if(bike.canJumpOut(dt))this.beginJumpOff(bike);
+    const elapsed=bike.quad?exitCheckSeconds(dt,gameFrameDue):dt;
+    if(!elapsed)return;
+    if(bike.canStepOut())this.beginGetOff(bike);else if(bike.canJumpOut(elapsed))this.beginJumpOff(bike);
     return;
    }
    case 'forceOut':{

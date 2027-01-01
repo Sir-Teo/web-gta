@@ -294,14 +294,19 @@ export class EntryExitManager {
   return {enex:e,spawn,warping:false,walk:[p[0]+d[0]/length*4,p[1]+d[1]/length*4,p[2]+d[2]/length*4]};
  }
  /** The fade-driven part of CEntryExit::TransitionFinished (0x4404A0, reconstructed): returns 'fade' with the black-out
-  * seconds to start, 'teleport' once the screen is black, or undefined while waiting. */
- finishStep(fading:boolean):{fade:number}|'teleport'|undefined{
+  * seconds to start, the arrival action once black, or undefined while waiting. */
+ finishStep(fading:boolean):{fade:number}|'teleport'|'food-date'|undefined{
   const t=this.active;if(!t)return undefined;
   // Warps, food dates and vehicles black out over 0.5 s at once; a walk-in (state 1) fades over 1 s once its
   // CTaskComplexGotoDoorAndOpen is the primary task, the next frame.
   if(this.state===0){if(!t.walk){this.state=2;return {fade:.5};}this.state=1;return undefined;}
   if(this.state===1){this.state=2;return {fade:1};}
-  if(this.state===2&&!fading){this.state=3;return 'teleport';}
+  if(this.state===2&&!fading){
+   this.state=3;
+   // 0x440718 returns before the camera, world load and ped teleport.
+   // GF_DATE uses the area and door name to load its own dinner scene.
+   return has(t.enex,ENEX.FOOD_DATE)?'food-date':'teleport';
+  }
   return undefined;
  }
  /** TransitionFinished's arrival: AddEntryExitToStack, the spawn point's entered-without-exit clear and DELETE_ENEX. */
@@ -312,7 +317,7 @@ export class EntryExitManager {
   if(t.enex!==t.spawn)t.enex.link=t.spawn;
   this.push(t.enex);this.enteredBy=t.spawn.area?t.enex:undefined;
   set(t.spawn,ENEX.ENTERED_WITHOUT_EXIT,false);
-  if(has(t.spawn,ENEX.DELETE_ENEX))set(t.spawn,ENEX.ENABLE_ACCESS,false);
+  if(!has(t.enex,ENEX.FOOD_DATE)&&has(t.spawn,ENEX.DELETE_ENEX))set(t.spawn,ENEX.ENABLE_ACCESS,false);
   this.active=undefined;this.exitLinkBeforeTransition=undefined;
  }
  /** Streaming can fail after the fade. Preserve the last successful door and leave this one ready to try again. */

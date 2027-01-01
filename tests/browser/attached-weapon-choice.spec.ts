@@ -47,9 +47,18 @@ test('basketball cleanup restores the prior weapon choice before detaching from 
  expect(result.selected).toBe(0);expect(result.collision).toBe(true);
 });
 
-test('SHRANGE empties each old mounted weapon and preserves the next grant through the same-tick handoff',async({page})=>{
+function rangeScript(){
  const main=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
- const {start,end}=readScmHeader(main).missions[113],script=main.subarray(start,end);
+ const {start,end}=readScmHeader(main).missions[113];
+ return main.subarray(start,end);
+}
+
+// GIVE_WEAPON_TO_CHAR, DETACH_CHAR_FROM_CAR, ATTACH_CHAR_TO_OBJECT.
+const handoffs=[[28,4706],[25,4773],[30,4840]] as const;
+const handoff=(script:Uint8Array,at:number)=>commands(script,at,at+12,at+17);
+
+test('SHRANGE empties each old mounted weapon and preserves the next grant through the same-tick handoff',async({page})=>{
+ const script=rangeScript();
  const object=await stage(page);
  const result=await page.evaluate(({object,enter,rounds,exit})=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime,inv=g.weapons().inventory;
@@ -66,7 +75,7 @@ test('SHRANGE empties each old mounted weapon and preserves the next grant throu
   });
   run(exit);
   return {before,mounted,steps,selected:inv.selected,after:ammo(34),lastAmmo:ammo(30),collision:g.sim.playerCollider.isEnabled()};
- },{object,enter:commands(script,4576),rounds:[4706,4773,4840].map(at=>commands(script,at,at+12,at+17)),exit:commands(script,10460)});
+ },{object,enter:commands(script,4576),rounds:handoffs.map(([,at])=>handoff(script,at)),exit:commands(script,10460)});
  expect(result.mounted).toMatchObject({weapon:22,collision:false});
  expect(result.mounted.ammo).toBeGreaterThanOrEqual(30000);
  expect(result.steps).toEqual([28,25,30].map(weapon=>({weapon,oldAmmo:0,ammo:99999,collision:false})));
@@ -76,8 +85,7 @@ test('SHRANGE empties each old mounted weapon and preserves the next grant throu
 });
 
 test('SHRANGE raises the pistol above the counter while CJ is attached to the cue stand',async({page})=>{
- const main=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
- const {start,end}=readScmHeader(main).missions[113],script=main.subarray(start,end);
+ const script=rangeScript();
  const object=await stage(page,'POOLCUE');
  await page.evaluate(({object,enter})=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
@@ -95,4 +103,39 @@ test('SHRANGE raises the pistol above the counter while CJ is attached to the cu
  await expect.poll(async()=>(await pose()).height).toBeGreaterThan(1.1);
  await page.mouse.up({button:'right'});
  await expect.poll(async()=>(await pose()).height).toBeLessThan(1);
+});
+
+test('SHRANGE keeps the two-handed weapons facing downrange through the scripted handoffs',async({page})=>{
+ const script=rangeScript();
+ const object=await stage(page,'POOLCUE');
+ const run=(bytes:number[])=>page.evaluate(({object,bytes})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  r.globals.setInt32(8065*4,object,true);
+  r.start(0,[],{space:Uint8Array.of(...bytes,0x4e,0)}).thread.run(g.gameTimeMs(),20,0);
+ },{object,bytes});
+ const pose=()=>page.evaluate(()=>{
+  const g=(window as any).__game,r=g.render(),v=r.nativeCharacter,gun=g.weapons();
+  const muzzle=gun.muzzle?.(),hand=v.hand(24)?.getWorldPosition(r.camera.position.clone());
+  // The grip is below the barrel. Measure horizontal alignment independent
+  // of the height of the flash frame above the right hand.
+  const ray=r.camera.getWorldDirection(r.camera.position.clone());
+  const barrel=muzzle&&hand&&muzzle.sub(hand);
+  const forward=barrel&&barrel.setY(0).normalize().dot(ray.setY(0).normalize());
+  return {id:gun.inventory.selected,ready:gun.ready,aimed:gun.aiming,blend:v.aimBlend,
+   forward,attached:!g.sim.playerCollider.isEnabled(),scoped:!!r.firstPerson};
+ });
+ await run(commands(script,4576));
+ await expect.poll(pose).toMatchObject({id:22,ready:true,attached:true});
+ await page.mouse.down({button:'right'});
+ try{
+  for(const [id,at] of handoffs){
+   await run(handoff(script,at));
+   await expect.poll(pose).toMatchObject({id,ready:true,aimed:true,attached:true,scoped:false,blend:1});
+   // With the idle pelvis the shotgun and rifle pointed 45 degrees left.
+   if(id!==28)await expect.poll(async()=>(await pose()).forward).toBeGreaterThan(.96);
+  }
+ }finally{await page.mouse.up({button:'right'});}
+ await expect.poll(pose).toMatchObject({aimed:false,blend:0});
+ await run(commands(script,10460));
+ await expect.poll(pose).toMatchObject({attached:false});
 });

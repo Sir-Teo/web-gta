@@ -6,11 +6,17 @@ const base={swerve:.2,accel:1,brake:0,handbrake:false};
 // MISSION_FOLLOWCAR_CLOSE (iOS 0x1001997d0).
 test('beyond the follow distance + 10 the car heads for the leader as any close mission does',()=>{
  expect(followCarClosePedals(base,37,27,.1,.1)).toBe(base);
+ expect(followCarClosePedals(base,36.999999,27,.1,.1)).toBe(base);
+ expect(followCarClosePedals(base,36.999997,27,.1,.1)).not.toBe(base);
+});
+
+test('small errors inside a float interval do not tap either pedal',()=>{
+ expect(followCarClosePedals(base,26.9999999,27,.1,.100000002)).toEqual({...base,accel:0,brake:0});
 });
 
 test('inside it, the gap past the follow distance (x2, x5 when short) plus the leader\'s speed less its own sets gas or brake',()=>{
  // 3 units long, both at 0.1 a frame: 3 x 2 = 6, a twentieth: 0.3 gas.
- expect(followCarClosePedals(base,30,27,.1,.1)).toEqual({...base,accel:.3,brake:0});
+ expect(followCarClosePedals(base,30,27,.1,.1)).toEqual({...base,accel:Math.fround(.3),brake:0});
  // Level with the distance and 0.05 a frame faster than the leader: -3, a brake of 0.3.
  const slow=followCarClosePedals(base,27,27,.1,.15);expect(slow.accel).toBe(0);expect(slow.brake).toBeCloseTo(.3,6);
  // 2 short: -10, a full brake; far behind and slow, full gas.

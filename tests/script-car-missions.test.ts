@@ -79,6 +79,12 @@ test('seated retaliation steers at the live ped and follows the PC switch bounda
  let target:{x:number;y:number;z:number}|undefined={x:0,y:0,z:-25};
  missions.pursuePedByCar(c,()=>true,()=>target,()=>30);
  expect(missions.mission(c)).toBe('killPedFar');
+ for(const distance of [26,26,25,20]){
+  target.z=-distance;
+  missions.step(1/50);
+  expect(missions.mission(c)).toBe('killPedFar');
+ }
+ target.z=-19.99;
  missions.step(1/50);
  expect(missions.mission(c)).toBe('killPedClose');
  target={x:10,y:0,z:-10};
@@ -89,6 +95,11 @@ test('seated retaliation steers at the live ped and follows the PC switch bounda
  missions.step(1/50);
  expect(right*steer()).toBeLessThan(0);
  target={x:0,y:100,z:-25};
+ missions.step(1/50);
+ expect(missions.mission(c)).toBe('killPedClose');
+ target.z=-25.01;
+ missions.step(1/50);
+ expect(missions.mission(c)).toBe('killPedFar');
  missions.step(1/50);
  expect(missions.mission(c)).toBe('killPedFar');
  target=undefined;
@@ -453,6 +464,36 @@ test.each([[WEATHER_REGION.default,108,false],[WEATHER_REGION.default,109,true],
   missions.step(1/50);
   expect(missions.mission(driver.car)).toBe(direct?'blockPlayerClose':'blockPlayerFar');
  });
+
+test.each([2,4,15,17,52,61])('pursuit %i keeps its lane without spending a random draw on a long link',mission=>{
+ const random=vi.fn(()=>.1),missions=signalMissions([{}, {}, {position:[0,-35],sameLanes:2,oppositeLanes:2}],random);
+ const driver=signalDriver(),leader=car(0,60);
+ driver.at.z=-25;
+ missions.player=()=>({position:leader.at,velocity:{x:0,y:0,z:0}});
+ expect(missions.carMission(driver.car,{mission,target:leader.car,cruise:20,style:2})).toBe(true);
+ expect(missions.routeNodes(driver.car)?.current.position[1]).toBe(-4);
+ driver.at.z=8;
+ missions.step(1/50);
+ expect(missions.routeNodes(driver.car)?.current.position[1]).toBe(-19);
+ expect(random).not.toHaveBeenCalled();
+});
+
+test('a rural shortcut uses the current position before leading the target on the next tick',()=>{
+ const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
+ missions.weatherRegion=()=>WEATHER_REGION.desert;
+ missions.pathAreas()!.get(0)!.lengths.set([16,16,69,69,40,40]);
+ driver.at.z=40;
+ driver.car.lawEnforcer=true;
+ missions.player=()=>({position:{x:driver.at.x,y:0,z:4},velocity:{x:6,y:0,z:0}});
+ missions.carMission(driver.car,{mission:4,cruise:20,style:2});
+ driver.raw.car.body.rotation=()=>({x:0,y:0,z:0,w:1});
+ const steer=()=>(driver.raw.autopilot as NonNullable<WorldCar['autopilot']>).native!.steerAngle;
+ missions.step(1/50);
+ expect(missions.mission(driver.car)).toBe('blockPlayerClose');
+ expect(steer()).toBeCloseTo(0,5);
+ missions.step(1/50);
+ expect(Math.abs(steer())).toBeGreaterThan(.05);
+});
 
 test('a rural pursuit keeps the road until the physics driver reaches a node decision',()=>{
  const missions=signalMissions([{}, {}, {}]),driver=signalDriver();
@@ -1288,6 +1329,18 @@ test('a temporary action runs for its time over the mission, then the mission (o
  missions.step(.02);expect(raw.autopilot).toEqual({steering:0,throttle:0,brake:0,handbrake:false,native:{steerAngle:0,gas:0,brake:.5,handbrake:true}});
 });
 
+test.each([6,7,8,9,10,11,20,21])('temporary action %i holds its pedals through the exact deadline',action=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c}=car(0,0);
+ const task=missions.tempAction(c,action,.25);
+ missions.step(.25);
+ expect(task.running()).toBe(true);
+ expect(missions['missions'].get(c)?.temp?.action).toBe(action);
+ const last=c.autopilot?.native;
+ missions.step(.125);
+ expect(c.autopilot?.native).toEqual(last);
+ expect(missions['missions'].get(c)?.temp?.action).toBe(action===20||action===21?TEMPACT.wait:undefined);
+});
+
 test('a swerve to a stop waits 4 s as it runs out',()=>{
  const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
  missions.tempAction(c,20,2);missions.step(.05);
@@ -1305,9 +1358,12 @@ test('the temporary actions the scripts use',()=>{
  expect(scriptTempActionPedals(21,1000,{forwardSpeed:0})).toEqual({swerve:-.25,accel:0,brake:.001,handbrake:false});
  expect(scriptTempActionPedals(7,0,{forwardSpeed:0})).toEqual({swerve:1,accel:1,brake:0,handbrake:false});
  expect(scriptTempActionPedals(4,0,{forwardSpeed:0})).toEqual({swerve:1,accel:0,brake:0,handbrake:true});
- // Reversing brakes first while the car still rolls forward.
- expect(scriptTempActionPedals(22,0,{forwardSpeed:.1})).toEqual({swerve:0,accel:0,brake:.5,handbrake:false});
- expect(scriptTempActionPedals(14,0,{forwardSpeed:0})).toEqual({swerve:-1,accel:-.5,brake:0,handbrake:false});
+ // The action ids select different brake cutoffs. Equality still backs up.
+ expect(scriptTempActionPedals(3,0,{forwardSpeed:.04})).toMatchObject({accel:-.5,brake:0});
+ expect(scriptTempActionPedals(3,0,{forwardSpeed:.041})).toMatchObject({accel:0,brake:.5});
+ expect(scriptTempActionPedals(22,0,{forwardSpeed:.1})).toEqual({swerve:0,accel:-.5,brake:0,handbrake:false});
+ expect(scriptTempActionPedals(22,0,{forwardSpeed:.101})).toMatchObject({accel:0,brake:.5});
+ expect(scriptTempActionPedals(14,0,{forwardSpeed:0})).toEqual({swerve:-Math.fround(.7),accel:-.75,brake:0,handbrake:false});
  expect(scriptTempActionPedals(99,0,{forwardSpeed:0})).toBeUndefined();
 });
 
@@ -1409,7 +1465,10 @@ test('a ram on the player closes in within the straight-line distance, and a blo
  expect(missions.carMission(blocker.car,{mission:17,target:other.car,cruise:30,style:2})).toBe(true);
  missions.step(1/50);expect(missions.mission(blocker.car)).toBe('blockCarClose');
  // Inside 5 units of where the target will be it holds the handbrake; past 10 it blocks again.
+ // Both coordinates round to the exact native threshold.
+ other.at.z=-4.9999999;missions.step(1/50);expect(missions.mission(blocker.car)).toBe('blockCarClose');
  other.at.z=-4;missions.step(1/50);expect(missions.mission(blocker.car)).toBe('blockCarStop');
+ other.at.z=-10.0000001;missions.step(1/50);expect(missions.mission(blocker.car)).toBe('blockCarStop');
  other.at.z=-12;missions.step(1/50);expect(missions.mission(blocker.car)).toBe('blockCarClose');
  // The target gone, the mission ends.
  other.raw.disposed=true;missions.step(1/50);expect(missions.mission(blocker.car)).toBe('none');
@@ -1461,6 +1520,53 @@ test('a scripted player ram lets the side turn finish, then reverses briefly onl
  missions.step(.02);expect(missions.inTempAction(rammer.car)).toBe(false);
 });
 
+test('only a law enforcer ramming a fast player vehicle requests passenger speech',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),rammer=sized(0,0);
+ const velocity={x:0,y:40,z:-20},player=sized(0,-8,velocity),warn=vi.fn();
+ rammer.raw.randomSeed=128;
+ missions.onPursuitPassenger=warn;
+ missions.player=()=>({position:player.at,vehicle:player.car,velocity});
+ missions.carMission(rammer.car,{mission:3,cruise:20,style:2});
+ missions.step(.02);
+ velocity.z=-20.01;
+ missions.step(.02);
+ expect(warn).not.toHaveBeenCalled();
+ rammer.car.lawEnforcer=true;
+ velocity.z=-20;
+ missions.step(.02);
+ expect(warn).not.toHaveBeenCalled();
+ velocity.z=-20.01;
+ missions.step(.02);
+ expect(warn).toHaveBeenCalledTimes(1);
+ missions.tempAction(rammer.car,TEMPACT.reverseLeft,.1);
+ missions.step(.02);
+ expect(warn).toHaveBeenCalledTimes(1);
+ missions.tempAction(rammer.car,TEMPACT.reverse,.1);
+ missions.step(.02);
+ expect(warn).toHaveBeenCalledTimes(2);
+ missions.player=()=>({position:player.at,velocity});
+ missions.step(.02);
+ expect(warn).toHaveBeenCalledTimes(2);
+});
+
+test('an overturned car refreshes its wait, then resets both clocks after a second upright',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0);
+ let flipped=true;
+ driver.raw.car.body.rotation=()=>flipped?{x:1,y:0,z:0,w:0}:{x:0,y:0,z:0,w:1};
+ missions.gotoCoords(driver.car,{x:0,y:0,z:-50},{straight:true,cruise:20,style:2});
+ missions.step(.25,undefined,250);
+ expect(driver.car.autopilot?.native).toMatchObject({gas:0,brake:.2,handbrake:false});
+ missions.step(2,undefined,2250);
+ flipped=false;
+ missions.step(1,undefined,3250);
+ expect(missions.inTempAction(driver.car)).toBe(true);
+ missions.step(.25,undefined,3500);
+ expect(missions.inTempAction(driver.car)).toBe(false);
+ expect(missions['missions'].get(driver.car)?.jam).toMatchObject({timeToStartMission:3500,timeSwitchedToRealPhysics:3500});
+ missions.step(.25,undefined,3750);
+ expect(driver.car.autopilot?.native?.gas).toBeGreaterThan(0);
+});
+
 test('a close rammer backs out of a recent collision after a one-second jam and keeps its mission',()=>{
  const missions=new ScriptCarMissions(()=>undefined),rammer=sized(0,0);
  const pedals=()=>((rammer.raw.autopilot as NonNullable<WorldCar['autopilot']>).native!);
@@ -1482,6 +1588,30 @@ test('a close rammer backs out of a recent collision after a one-second jam and 
  missions.step(.25,undefined,25000);missions.step(.25,undefined,25250);
  expect(missions.inTempAction(rammer.car)).toBe(false);
  expect(pedals().gas).toBeGreaterThan(0);
+});
+
+test('persistent contact waits a fresh second after each reverse before escalating to the next maneuver',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),rammer=sized(0,0);
+ rammer.raw.collisionAge=0;
+ missions.player=()=>({position:{x:4,y:0,z:-8},velocity:{x:0,y:0,z:0}});
+ missions.carMission(rammer.car,{mission:3,cruise:20,style:2});
+ let ms=20000;
+ const tick=(dt:number)=>{
+  ms+=dt;
+  missions.step(dt/1000,undefined,ms);
+  return missions.inTempAction(rammer.car);
+ };
+ tick(250);
+ for(const [action,duration] of [[TEMPACT.reverse,1500],[TEMPACT.reverse,4000],[TEMPACT.reverseLeft,2500],[TEMPACT.reverseRight,2500]]){
+  expect(tick(1000)).toBe(false);
+  expect(tick(250)).toBe(true);
+  const state=missions['missions'].get(rammer.car)!;
+  expect(state.temp?.action).toBe(action);
+  expect(tick(duration)).toBe(true);
+  expect(tick(250)).toBe(false);
+  expect(state.jam?.timeToStartMission).toBe(ms);
+  expect(state.jam?.lastRecovery).toBe(ms-duration-250);
+ }
 });
 
 test('close following and stop-for-cars rams do not use the one-second jam recovery',()=>{

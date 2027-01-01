@@ -184,7 +184,7 @@ function retryLeaving(controller:RAPIER.KinematicCharacterController,collider:RA
   return controller.computedMovement();
 }
 /** A capsule can spend a whole stride sliding back down a stair nosing.
- * Retry only at a fixed, walkable tread within this controller's step limits.
+ * Retry only at a fixed tread, the foot of a ramp or a low floor seam.
  * Sweep up first for headroom, then take the original stride and let the
  * controller snap back onto the edge. Never integrate the temporary pose. */
 function retryStair(controller:RAPIER.KinematicCharacterController,collider:RAPIER.Collider,
@@ -193,7 +193,7 @@ function retryStair(controller:RAPIER.KinematicCharacterController,collider:RAPI
   let hit=controller.computedCollision(0);
   for(let i=1;hit&&hit.normal1.y>=.999&&i<controller.numComputedCollisions();i++)hit=controller.computedCollision(i);
   const face=hit?.collider;
-  if(!hit||!face||hit.normal1.y<.05||hit.normal1.y>=.7||
+  if(!hit||!face||hit.normal1.y<-.01||hit.normal1.y>=.7||
     hit.normal1.x*desired.x+hit.normal1.z*desired.z>=0)return;
   const height=controller.autostepMaxHeight(),width=controller.autostepMinWidth();
   if(!height||!width||face.parent()?.isFixed()===false)return;
@@ -201,12 +201,39 @@ function retryStair(controller:RAPIER.KinematicCharacterController,collider:RAPI
   if(!(shape instanceof RAPIER.Capsule))return;
   const start=collider.translation(),floor=start.y-shape.halfHeight-shape.radius-controller.offset();
   const edge=hit.witness1,rise=edge.y-floor;
-  if(rise<=.01||rise>height)return;
+  if(rise<=.01)return;
   const reach=width/Math.hypot(hit.normal1.x,hit.normal1.z);
-  const ray=new RAPIER.Ray({x:edge.x-hit.normal1.x*reach,y:floor+height+.01,z:edge.z-hit.normal1.z*reach},{x:0,y:-1,z:0});
-  const tread=face.castRayAndGetNormal(ray,height,false);
-  if(!tread||tread.normal.y<.99||Math.abs(ray.origin.y-tread.timeOfImpact-edge.y)>.005)return;
-  const lift=Math.min(rise,controller.snapToGroundDistance()??0,.1);
+  const dx=-hit.normal1.x*reach,dz=-hit.normal1.z*reach;
+  // A stair mesh can start with a lip and rise continuously beyond it.
+  // The PC leg line reaches below the body spheres even when ducking.
+  // Keep the short crouch step for flat ledges. On a ramp require the
+  // supporting plane to meet the lip and stay within the climb angle.
+  const angle=Math.min(controller.maxSlopeClimbAngle(),Math.PI/4);
+  const depth=width*Math.tan(angle)+.01;
+  const ray=new RAPIER.Ray({x:edge.x+dx,y:edge.y+depth,z:edge.z+dz},{x:0,y:-1,z:0});
+  let lift=Math.min(rise,controller.snapToGroundDistance()??0,.1);
+  const tread=face.castRayAndGetNormal(ray,depth+.005,false);
+  if(!tread){
+    // A vertical mesh seam can protrude through a continuous floor.
+    // CTempColModels::ms_colModelPed1 has a .35 leg sphere at -.20,
+    // leaving .45 above the leg line's foot. Check the floor beyond the
+    // face and clearance at the bottom of that sphere before stepping.
+    const clearance=1-.2-.35,margin=.03;
+    if(height<.3||rise>clearance||face.shapeType()!==RAPIER.ShapeType.TriMesh)return;
+    const across=new RAPIER.Ray({x:edge.x-dx,y:floor+clearance,z:edge.z-dz},{x:dx,y:0,z:dz});
+    if(face.castRay(across,2,false)>=0)return;
+    for(const t of [.1,.5,1]){
+      const down=new RAPIER.Ray({x:edge.x+t*dx,y:floor+clearance,z:edge.z+t*dz},{x:0,y:-1,z:0});
+      const base=face.castRayAndGetNormal(down,clearance+margin,false);
+      if(!base||base.normal.y<.999||Math.abs(base.timeOfImpact-clearance)>margin)return;
+    }
+    lift=Math.min(height,controller.snapToGroundDistance()??0);
+  }else{
+    if(hit.normal1.y<.05||rise>Math.max(height,shape.radius)||tread.normal.y<Math.cos(angle))return;
+    const n=tread.normal,climb=-(dx*n.x+dz*n.z)/n.y;
+    if(rise>height&&climb<=.005)return;
+    if(Math.abs(depth-tread.timeOfImpact-climb)>.005)return;
+  }
   if(!lift)return;
   controller.computeColliderMovement(collider,{x:0,y:lift,z:0},undefined,undefined,filter);
   if(controller.computedMovement().y<lift-.001)return;

@@ -252,11 +252,11 @@ test('a separating contact still applies blade torque and leaves a single record
  expect(h.health).toBe(1000);
  expect(h.rotorDamageRecord).toBeDefined();
  h.beforeStep(1/60,idle,undefined,true);
- // (.95 * 5000/30 - 25 * 5000/1500) * (.75 * 2000/5000) * .6 / 2
- expect(h.health).toBeCloseTo(993.25,4);
+ // (5000/30 - 25 * 5000/1500) * (.75 * 2000/5000) * .6 / 2
+ expect(h.health).toBeCloseTo(992.5,4);
  expect(h.rotorDamageRecord).toBeUndefined();
  h.beforeStep(1/30,idle);
- expect(h.health).toBeCloseTo(993.25,4);
+ expect(h.health).toBeCloseTo(992.5,4);
 });
 
 test.each([[.15,.15],[.075,.075],[.074,-.074],[.02,-.02]])('at speed %f a hit has no physical impulse and reverses only below .075',async(speed,result)=>{
@@ -308,7 +308,7 @@ test('removing the target releases its identity before damage but preserves the 
  h.hitRotorSolids(disk,[hit]);
  world.removeRigidBody(target);
  h.beforeStep(1/30,idle);
- expect(h.health).toBeCloseTo(993.25,4);
+ expect(h.health).toBeCloseTo(992.5,4);
  expect(h.rotorDamageRecord).toBeUndefined();
 });
 
@@ -321,7 +321,7 @@ test('upward contact only suppresses damage for buildings, even when a script pr
   h.rotorTarget=()=>({building});
   h.hitRotorSolids(disk,[upward]);
   h.beforeStep(1/30,idle);
-  expect(h.health).toBeCloseTo(building?1000:993.25,4);
+  expect(h.health).toBeCloseTo(building?1000:992.5,4);
  }
 });
 
@@ -365,7 +365,7 @@ test.each([.25,20])('a %f m/s landing and a blade strike share a single damage r
  // A stronger upward building hit wins first and is then filtered by
  // VehicleDamage. It cannot turn the weaker blade hit into a second loss.
  h.beforeStep(1/60,idle,undefined,true);
- expect(h.health).toBeCloseTo(speed>1?1000:993.25,4);
+ expect(h.health).toBeCloseTo(speed>1?1000:992.5,4);
  expect(h.rotorDamageRecord).toBeUndefined();
 });
 

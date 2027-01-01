@@ -78,7 +78,7 @@ export function vehiclePedContact(body:RAPIER.RigidBody,physics:VehiclePedPhysic
  // Ordinary vertical support belongs to the controller. A distant
  // moving part must not turn landing on a fixed roof into a car strike.
  const rigidPedMove=frame&&pedVelocity.y?{...pedMove,z:0}:pedMove;
- let strongest:{impact:PedCarImpact;normal:V;point:V;linear:V;moveSpeed:V;powered:boolean}|undefined;
+ let strongest:{collider:RAPIER.Collider;impact:PedCarImpact;normal:V;point:V;linear:V;moveSpeed:V;powered:boolean}|undefined;
  for(let i=0;i<body.numColliders();i++){
   const collider=body.collider(i);
   if(!canHitPed(physics,collider))continue;
@@ -99,7 +99,7 @@ export function vehiclePedContact(body:RAPIER.RigidBody,physics:VehiclePedPhysic
   const extra=frame&&poweredPedSurface(frame,collider,point)?frame.velocityAt(point):undefined;
   const speed=extra?velocity({x:linear.x+extra.x,y:linear.y+extra.y,z:linear.z+extra.z}):moveSpeed;
   const impact=carHitsPed({mass:physics.mass,turnMass:physics.turnMass,elasticity:VEHICLE_ELASTICITY,offset,moveSpeed:speed,turnSpeed},extra?pedMove:rigidPedMove,toNative(normal));
-  if(impact&&impact.pedIntensity>(strongest?.impact.pedIntensity??0))strongest={impact,normal,point,linear,moveSpeed,powered:!!extra};
+  if(impact&&impact.pedIntensity>(strongest?.impact.pedIntensity??0))strongest={collider,impact,normal,point,linear,moveSpeed,powered:!!extra};
  }
  return strongest;
 }

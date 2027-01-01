@@ -29,7 +29,7 @@ test("the player's own car on its roof is set alight after about four seconds",a
  await expect.poll(async()=>(await state()).nativeCar?.occupied,{timeout:15000}).toBe(true);
  await page.waitForTimeout(800);
  await page.evaluate(()=>(window as any).__game.flipCar());
- // Not the fast drain of other cars: the Vice City counter, then a cap at 249.
+ // CPlayerInfo samples every 32 frames. Four stationary roof samples cap health at 249.
  await page.waitForTimeout(2000);expect((await state()).nativeCar.health).toBeGreaterThan(900);
  await expect.poll(async()=>(await state()).nativeCar.health,{timeout:8000}).toBeLessThanOrEqual(249);
  expect(errors).toEqual([]);

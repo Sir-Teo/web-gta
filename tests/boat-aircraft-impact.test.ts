@@ -58,7 +58,7 @@ test.each([
  const {boat,hit}=collision();
  boat.occupied=occupied;boat.takeLessDamage=strong;
  hit();
- expect(boat.health).toBeCloseTo(1000-((occupied?430*.95:430)-25)/divisor,5);
+ expect(boat.health).toBeCloseTo(1000-(430-25)/divisor,5);
  expect(boat.lastWeaponDamage).toBe(22);expect(boat.lastDamagedBy).toEqual({player:true});
 });
 
@@ -81,7 +81,7 @@ test.each([25,26])('the 25 power gate uses the handling multiplier before player
  boat.occupied=true;
  boat['handling'].values.collisionDamageMultiplier=power/430;
  hit();
- expect(boat.health).toBeCloseTo(power===25?1000:1000-(26*.95-25)/2,5);
+ expect(boat.health).toBeCloseTo(power===25?1000:1000-(26-25)/2,5);
 });
 
 test.each([{wheel:true},{stopped:true}])('wheel-only or unsolved aircraft contacts cause no damage %j',options=>{

@@ -11,7 +11,7 @@ export const games=[
 ];
 
 /** Stage travel through the actual casino entrance and position CJ at a staffed table. */
-export async function stageCasinoTable(page:Page,game:typeof games[number],touch=false,campaign=false){
+export async function stageCasinoTable(page:Page,game:typeof games[number],touch=false,campaign=false,{money=5000,skill=0}={}){
  const url=touch?'/?touch=1':'/';
  await page.goto(campaign?url+(touch?'&':'?')+'campaign':url);
  for(const name of campaign?['Start Game','New Game','Start new game']:['Explore San Andreas']){
@@ -20,17 +20,18 @@ export async function stageCasinoTable(page:Page,game:typeof games[number],touch
  }
  await endStoryMission(page);
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
- const area=await page.evaluate(({city,game})=>{
+ const area=await page.evaluate(({city,game,money,skill})=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   const door=g.entryExits().pool.find((e:any)=>e.name===game.door&&e.area===0);
   // INITIAL gives tables a 50% or 60% chance of staffing. Guarantee a dealer
   // for this fixture, leaving the script's model and dialogue choices intact.
   r.game.scriptBrains.brains.find((b:any)=>b.model===game.model).percentageChance=100;
-  r.game.stats.set(city,3);g.sim.money=5000;
+  r.game.stats.set(city,3);g.sim.money=money;
+  if(skill)r.game.stats.set(81,skill);
   r.world.switchEntryExit(door.name,true);
   r.world.setPedCoordinates(1,(door.rect[0]+door.rect[2])/2,(door.rect[1]+door.rect[3])/2,door.entranceZ-1);
   return door.link.area;
- },{city:STAT_CITY_UNLOCKED,game});
+ },{city:STAT_CITY_UNLOCKED,game,money,skill});
  await page.waitForFunction(({area,game})=>{
   const g=(window as any).__game;
   return g.state().lighting.area===area&&g.state().fadeAlpha===0&&g.sim.player.grounded&&

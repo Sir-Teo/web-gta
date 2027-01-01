@@ -475,6 +475,13 @@ export class Progression {
   const space=runtime.scriptSpace,globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
   const restoreSite=(offset:number,handle:number)=>{
    globals.setInt32(offset,handle,true);
+   // TRUCK creates the Flint pickup (MAIN 2770845) only after the eighth
+   // delivery awards progress at 2784857. Legacy slots kept the site but
+   // lost the route counter. Preserve later deliveries and recorded earnings.
+   if(offset===7732){
+    globals.setInt32(5968,1,true);
+    globals.setInt32(32636,Math.max(8,globals.getInt32(32636,true)),true);
+   }
    // BCOUR +15606, +15960 and +15252 set these one-time award bits just
    // before creating the revenue pickup. Older slots kept only the pickup.
    if(offset===7984)globals.setInt32(7968,1,true);

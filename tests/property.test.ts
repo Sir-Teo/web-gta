@@ -194,9 +194,11 @@ test('the live asset replaces its read-ahead copy and reuses its balance under a
   expect(pickups.snapshot().active).toBe(1);
   sim.player.position={x:51,y:5,z:-21};pickups.step(144);
   expect(takings.get(key)).toBeCloseTo(25.5);
+  expect(pickups.snapshot().scripted).toMatchObject([{id:till.id,balance:25.5}]);
   pickups.patchGenerated(till.id,{revenueLimit:20});
   sim.player.position=at(till);sim.money=0;pickups.step(1/60);
   expect(sim.money).toBe(20);expect(takings.has(key)).toBe(false);
+  expect(pickups.snapshot().scripted).toMatchObject([{id:till.id,balance:0}]);
   sim.player.position={x:51,y:5,z:-21};pickups.step(144);
   expect(takings.get(key)).toBeCloseTo(10);
   pickups.removeGenerated(till.id);

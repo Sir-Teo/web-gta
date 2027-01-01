@@ -21,6 +21,7 @@ export interface ScmGarage {name:string;type:number;doorState:number;inactive:bo
  timeToOpen:number;
  /** m_fDoorPosition, 0 shut to 1 open. */
  doorPosition:number;
+ doorsCollide:boolean;
  /** m_pTargetCar, by script handle. */
  targetCar?:number;
  /** m_nFlags as the row gives them (0x1 the door opens up, 0x2 it goes in). */
@@ -255,6 +256,8 @@ export interface GarageHideoutWorld {
  carsInside(garage:ScmGarage):number;
  /** IsAnyCarBlockingDoor: a vehicle half in and half out. */
  carBlockingDoor(garage:ScmGarage):boolean;
+ /** RemoveCarsBlockingDoorNotInside, when a blocked door is forced shut at a distance. */
+ removeOutsideBlocker?(garage:ScmGarage):void;
  /** Inspect the cars a garage will keep and remove. For a checkpoint, also include the first car blocking the door
   * and reserve removals across all garages before serializing. */
  planCarStorage?(garage:ScmGarage,max:number,reserved?:Set<object>):{kept:StoredCar[];remove():void};
@@ -277,25 +280,35 @@ export class ScmGarages {
   for(const garage of garages){
    let box:ScmGarageBox|undefined;
    if(garage.corner&&garage.front&&garage.far){
-    // CGarages::AddOne's box (unreversed; the fields of CGarage above): the front direction and its length as the
+    // CGarages::AddOne takes the front direction and its length as the
     // width, the far corner's direction and its length as the depth, the far corner's height as the top.
     const [x1,y1,z1]=garage.corner,ax=garage.front[0]-x1,ay=garage.front[1]-y1,width=Math.hypot(ax,ay)||1,bx=garage.far[0]-x1,by=garage.far[1]-y1,depth=Math.hypot(bx,by)||1;
     box={base:[x1,y1,z1],dirA:[ax/width,ay/width],dirB:[bx/depth,by/depth],width,depth,topZ:garage.far[2]};
    }
-   // CGarages::AddOne / InitDoorsAtStart are unreversed: as in re3's AddOne, the bomb shops and the Pay 'n' Sprays
-   // stand open with their doors up, and every other garage starts shut.
+   // CGarage::InitDoorsAtStart opens the bomb shops and Pay 'n' Sprays.
    const open=garage.type>=GARAGE_TYPE.bombshopTimed&&garage.type<=GARAGE_TYPE.paynspray;
    this.garages.push({name:garage.name,type:garage.type,doorState:open?GARAGE_DOOR_OPEN:GARAGE_DOOR_CLOSED,inactive:false,resprayFree:false,usedRespray:false,timeToOpen:0,
-    doorPosition:open?1:0,flags:garage.flags??0,box});
+    doorPosition:open?1:0,doorsCollide:true,flags:garage.flags??0,box});
   }
  }
- /** CGarage::IsPointInsideGarage (unreversed, from the box CGarage keeps): between the floor and the top, and within
-  * the width along the front and the depth towards the far corner. */
- static pointInside(garage:ScmGarage,p:readonly [number,number,number]){
+ /** CGarage::IsPointInsideGarage uses the garage axes and includes each boundary. */
+ static pointInside(garage:ScmGarage,p:readonly [number,number,number],margin=0){
   const b=garage.box;if(!b)return false;
-  if(p[2]<b.base[2]||p[2]>b.topZ)return false;
+  if(p[2]<b.base[2]-margin||p[2]>b.topZ+margin)return false;
   const dx=p[0]-b.base[0],dy=p[1]-b.base[1],a=dx*b.dirA[0]+dy*b.dirA[1],d=dx*b.dirB[0]+dy*b.dirB[1];
-  return a>=0&&a<=b.width&&d>=0&&d<=b.depth;
+  return a>=-margin&&a<=b.width+margin&&d>=-margin&&d<=b.depth+margin;
+ }
+ /** CGarages::FindGarageForObject compares the distance to the centre
+  * at floor height. FindDoorsWithGarage then ranks its doors in 2D. */
+ garageForDoor(p:readonly [number,number,number]){
+  let best=Infinity,match:{garage:ScmGarage;distance:number}|undefined;
+  for(const garage of this.garages){
+   if(!garage.box||!ScmGarages.pointInside(garage,p,GARAGE_DOOR_SEARCH_MARGIN))continue;
+   const centre=garageCentre(garage)!,dx=p[0]-centre.x,dy=p[1]-centre.y,dz=p[2]-garage.box.base[2];
+   const planar=dx*dx+dy*dy,total=planar+dz*dz;
+   if(total<best){best=total;match={garage,distance:Math.sqrt(planar)};}
+  }
+  return match;
  }
  /** A sphere wholly in the garage's box (re3's IsEntityEntirelyInside3D test of each collision sphere, over SA's turned
   * box): within the floor and top, and its radius clear of every side. */
@@ -349,11 +362,14 @@ export class ScmGarages {
   if(garage.doorPosition>0){this.onDoorSound?.(garage,AE_GARAGE_DOOR_CLOSING);return false;}
   garage.doorPosition=0;this.onDoorSound?.(garage,AE_GARAGE_DOOR_CLOSED);return true;
  }
- /** CGarage::Update's door travel (Update itself is unreversed): an opening door slides up to 1 and is then open, a
+ /** CGarage::Update: an opening door slides up to 1 and is then open, a
   * closing one down to 0 and shut. IS_GARAGE_OPEN and IS_GARAGE_CLOSED wait on these. */
  update(timeStepMs:number){
   const step=timeStepMs/20;
   for(const garage of this.garages){
+   // PC CGarage::Update samples the flags before advancing this tick.
+   if(garage.flags&1)garage.doorsCollide=!(garage.doorState===GARAGE_DOOR_OPEN||
+    garage.doorState===GARAGE_DOOR_OPENING&&garage.doorPosition>.4);
    if(garage.type===GARAGE_TYPE.paynspray&&this.respray&&!garage.inactive){this.updateRespray(garage,step,this.respray);continue;}
    // Update leaves an inactive garage alone only while it is shut.
    if(HIDEOUT_UPDATE_TYPES.has(garage.type)&&this.hideouts&&!(garage.inactive&&garage.doorState===GARAGE_DOOR_CLOSED)){this.updateHideout(garage,step,this.hideouts);continue;}
@@ -472,8 +488,7 @@ export class ScmGarages {
     if(pz>=950||!(d2<12.25||d2<100&&vehicle==='vehicle'))break;
     if(garage.type===44){garage.doorState=GARAGE_DOOR_OPENING;break;}
     // A full garage the player drives up to stays shut (iOS 0x1001b3d64), and with his vehicle within 5 units of one of
-    // its doors says so (GA_21), at most once in 18 s. (Not in a helicopter or plane, which the port's hideouts do
-    // not count as his vehicle anyway.)
+    // its doors says so (GA_21), at most once in 18 s. The host suppresses this help in aircraft.
     if(vehicle&&this.storedCount(garage)>=capacity){
      const now=world.nowMs??0;
      if(now-this.lastTimeHelpMessage>18000&&world.playerNearDoor?.(garage,5)){world.help?.('GA_21');this.lastTimeHelpMessage=now;}
@@ -484,7 +499,7 @@ export class ScmGarages {
    case GARAGE_DOOR_OPEN:
     if((d2>225||d2>16&&vehicle!=='vehicle')&&!world.carBlockingDoor(garage)){garage.doorState=GARAGE_DOOR_CLOSING;break;}
     if(vehicle&&world.carsInside(garage)>=capacity&&world.playerOutside(garage,.25)){garage.doorState=GARAGE_DOOR_CLOSING;break;}
-    if(d2>4900)garage.doorState=GARAGE_DOOR_CLOSING;
+    if(d2>4900){garage.doorState=GARAGE_DOOR_CLOSING;world.removeOutsideBlocker?.(garage);}
     break;
    case GARAGE_DOOR_CLOSING:
     this.slideDoorClosed(garage,step);
@@ -748,26 +763,31 @@ export class ScmGarageMessage {
  /** CGarages::MessageIDString[0]: a message tag is set until a draw finds its time over. */
  get showing(){return !!this.id;}
 }
-/** re3's DISTANCE_TO_CONSIDER_DOOR_FOR_GARAGE: a door model within this of a garage's centre, in x and in y, is its. */
-export const GARAGE_DOOR_REACH=20;
-/** The middle of a garage's box (re3's GetGarageCenterX/Y over SA's turned box). */
+const GARAGE_DOOR_SEARCH_MARGIN=7;
+/** Centre of the garage floor in native map coordinates. */
 export function garageCentre(garage:ScmGarage){
  const b=garage.box;if(!b)return undefined;
  return {x:b.base[0]+b.dirA[0]*b.width/2+b.dirB[0]*b.depth/2,y:b.base[1]+b.dirA[1]*b.width/2+b.dirB[1]*b.depth/2};
 }
 /** CGarages::FindDoorHeightForMI (0x449C30): the door model's collision box height less a tenth. */
 export const garageDoorHeight=(bounds:{min:{z:number};max:{z:number}})=>bounds.max.z-bounds.min.z-.1;
-/** A garage door's matrix (native axes) for a door position of 0 (shut) to 1 (open), from where the map has it shut
- * and its heading (radians, forward = (-sin, cos)). The placing is unreversed in SA (CGarage::Update and the slide
- * routines), so this is re3's UpdateDoorsHeight: a door rises by its height as it opens; a garage whose row has the
- * 0x1 flag (the door opens up and turns) rises by half that less a tenth, as re3's SetGarageDoorToRotate sets it,
- * while CGarage::BuildRotatedDoorMatrix (0x4479F0, reversed) turns it a quarter turn about its forward axis. */
-export function garageDoorPose(home:{x:number;y:number;z:number},heading:number,height:number,rotates:boolean,position:number){
+/** CObject::ProcessGarageDoorBehaviour uses the map dummy's original
+ * position, even when the previous frame already moved this door. */
+export function garageDoorPose(home:{x:number;y:number;z:number},heading:number,height:number,
+ {flags,type,doorPosition}:Pick<ScmGarage,'flags'|'type'|'doorPosition'>){
  const forward={x:-Math.sin(heading),y:Math.cos(heading),z:0};
- if(!rotates)return {position:{x:home.x,y:home.y,z:home.z+position*height},right:{x:forward.y,y:-forward.x,z:0},forward,up:{x:0,y:0,z:1}};
- const angle=position*-Math.PI/2,s=Math.sin(angle),c=Math.cos(angle);
+ const travel=doorPosition*height;
+ if(!(flags&1)){
+  const position={...home},right={x:forward.y,y:-forward.x,z:0};
+  if(type===44)position.z-=travel;
+  else if(type===45)position.x-=14*doorPosition*right.x;
+  else position.z+=travel/1.1;
+  return {position,right,forward,up:{x:0,y:0,z:1}};
+ }
+ // CGarage::BuildRotatedDoorMatrix turns about the forward axis.
+ const angle=(flags&2?1:-1)*doorPosition*Math.PI/2,s=Math.sin(angle),c=Math.cos(angle);
  const up={x:-s*forward.y,y:s*forward.x,z:c};
  // CrossProduct(forward, up).
  const right={x:forward.y*up.z-forward.z*up.y,y:forward.z*up.x-forward.x*up.z,z:forward.x*up.y-forward.y*up.x};
- return {position:{x:home.x,y:home.y,z:home.z+position*(height/2-.1)},right,forward,up};
+ return {position:{x:home.x,y:home.y,z:home.z+travel*.48},right,forward,up};
 }

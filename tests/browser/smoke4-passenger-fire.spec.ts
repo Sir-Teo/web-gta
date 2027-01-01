@@ -1,11 +1,10 @@
-import {expect,test} from '@playwright/test';
+import {expect,test,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('Just Business lets CJ fire the mission Micro SMG from Smoke’s moving BF-400',async({page})=>{
- test.setTimeout(90000);
+async function startRide(page:Page,touch=false){
  const errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');
+ await page.goto(touch?'/?touch=1':'/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
  await endStoryMission(page);
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.vehicleRecordings.requestRecordingFile(252));
@@ -52,6 +51,12 @@ test('Just Business lets CJ fire the mission Micro SMG from Smoke’s moving BF-
   return {x,y,vehicle,smoke,driver:w.vehicleDriver(vehicle),passenger:w.pedInPassengerSeat(vehicle,0),
    weapon:g.weapons().inventory.snapshot(),headingPending:!w.isAttachedPlayerHeadingAchieved(0)};
  });
+ return {start,errors};
+}
+
+test('Just Business lets CJ fire the mission Micro SMG from Smoke’s moving BF-400',async({page})=>{
+ test.setTimeout(90000);
+ const {start,errors}=await startRide(page);
  console.log('DRUGS1 chase start',JSON.stringify(start));
  expect(start).toMatchObject({driver:start.smoke,passenger:1,weapon:{id:28,shots:0},headingPending:true});
  await page.keyboard.down('ControlLeft');
@@ -80,4 +85,41 @@ test('Just Business lets CJ fire the mission Micro SMG from Smoke’s moving BF-
  expect(fired.weapon.shots).toBeGreaterThanOrEqual(3);
  expect(fired.weapon.clip).toBe(start.weapon.clip-fired.weapon.shots);
  expect(errors).toEqual([]);
+});
+
+test.describe('Just Business on touch',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
+ test('the two riding prompts teach Fire and a temporary rear view',async({page})=>{
+  test.setTimeout(100000);
+  const {errors}=await startRide(page,true);
+  const help=page.locator('.help-box');
+  const show=(at:number)=>page.evaluate(at=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   r.world.loadMissionText('SMOKE4');
+   // Both PRINT_HELP instructions carry an eight-byte text label.
+   const space=new Uint8Array([...r.scriptArchive.subarray(at,at+11),0x4e,0]);
+   const {thread}=r.start(0,[],{space,mission:true});
+   thread.usesMissionCleanup=false;
+   thread.run(g.gameTimeMs(),100,0);
+  },at);
+  await page.waitForFunction(()=>(window as any).__game.render().passengerAim);
+  await show(935821);
+  await expect(help).toContainText('Hold FIRE');
+  const shots=()=>page.evaluate(()=>(window as any).__game.weapons().inventory.shots);
+  const before=await shots();
+  await page.getByRole('button',{name:'Fire',exact:true}).tap();
+  await expect.poll(shots).toBeGreaterThan(before);
+  await show(935940);
+  await expect(help).toContainText('Hold LOOK BACK');
+  const back=page.getByRole('button',{name:'Look back',exact:true});
+  const glance=()=>page.evaluate(()=>(window as any).__game.render().glance);
+  const yaw=()=>page.evaluate(()=>(window as any).__game.render().yaw);
+  const normal=await yaw();
+  await back.dispatchEvent('pointerdown',{pointerType:'touch',pointerId:7});
+  await expect.poll(glance).toBe('behind');
+  await back.dispatchEvent('pointerup',{pointerType:'touch',pointerId:7});
+  await expect.poll(glance).toBe('none');
+  expect(Math.cos(await yaw()-normal)).toBeCloseTo(1,4);
+  expect(errors).toEqual([]);
+ });
 });

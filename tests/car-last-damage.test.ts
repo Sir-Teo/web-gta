@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {beforeAll,describe,expect,test} from 'vitest';
 import {Quaternion,Vector3} from 'three';
 import {WorldCar} from '../src/simulation/WorldCar';
-import {readVehiclePairs} from '../src/simulation/vehiclePropContacts';
+import {readVehiclePairs,RoadRecoil} from '../src/simulation/vehiclePropContacts';
 import {carDamageHost} from '../src/simulation/carDamageHost';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
 import {ScmGameState} from '../src/engine/ScmGameState';
@@ -37,6 +37,224 @@ describe('automobile collision damage record',()=>{
   };
   return {body,car,collider,wall,tick,impulses};
  }
+
+ function impactPair(world:RAPIER.World){
+  const a=fixture(world,false),b=fixture(world,false);
+  world.removeCollider(a.wall,true);world.removeCollider(b.wall,true);
+  b.body.setTranslation({x:2,y:0,z:0},true);
+  a.body.setLinvel({x:10,y:0,z:0},true);
+  for(const [self,other] of [[a,b],[b,a]]){
+   Object.assign(self.car,{input:{suspension:{makeMassTwiceAsBig:false}},otherCar:()=>other.car,
+    stepVelocity:self.body.linvel(),stepTurn:self.body.angvel()});
+  }
+  return {a,b};
+ }
+
+ test.each(['first','second','detached','heavy'])('both road vehicles record the same impact with the tractor %s',mode=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {a,b}=impactPair(world);
+   world.step();
+   let flipped:boolean|undefined;
+   world.contactPair(a.collider,b.collider,(_,f)=>{flipped=f;});
+   expect(flipped).toBeDefined();
+   const [first,second]=flipped?[b.car,a.car]:[a.car,b.car];
+   const tractor=mode==='second'?second:first;
+   if(mode!=='detached'){
+    const trailer=fixture(world,false);
+    trailer.body.setTranslation({x:20,y:0,z:0},true);
+    Object.assign(trailer.car,{mass:3000});
+    tractor.towedVehicle=trailer.car;
+   }
+   if(mode==='heavy')second['input'].suspension.makeMassTwiceAsBig=true;
+   // MassMultB is replaced even when the struck vehicle is heavy.
+   // Only the tractor in the initiating position changes the result.
+   const factor=mode==='first'||mode==='heavy'?3:1;
+   const expected=10/50*1.05/(1/1500+1/(1500*factor));
+   for(const self of [a,b]){
+    readVehiclePairs(world,self.body,self.car['stepPairs']);
+    const hit=self.car['collisions'](undefined);
+    expect(hit?.intensity).toBeCloseTo(expected,4);
+   }
+  }finally{world.free();}
+ });
+
+ test('a cab and its own trailer retain contact records without a hard chassis hit',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {a,b}=impactPair(world);
+   a.car.towedVehicle=b.car;b.car.towingVehicle=a.car;
+   world.step();
+   for(const [self,other] of [[a,b],[b,a]]){
+    readVehiclePairs(world,self.body,self.car['stepPairs']);
+    expect(self.car['collisions'](undefined)).toBeUndefined();
+    expect(self.car.hasBodyContact(other.car)).toBe(true);
+   }
+  }finally{world.free();}
+ });
+
+ test.each([false,true])('opposing contact impulses cancel before recoil, reversed %s',reverse=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {body}=fixture(world,false),peer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+   const point={x:1,y:0,z:0},down={x:0,y:-1,z:0},up={x:0,y:1,z:0};
+   const solve=(opposing:number)=>{
+    const response=new RoadRecoil();
+    const add=()=>response.add(peer,down,30000,point,1500);
+    if(reverse)add();
+    response.add(peer,up,opposing);
+    if(!reverse)add();
+    body.setLinvel({x:0,y:0,z:0},true);
+    response.apply(body,false);
+    return body.linvel().y;
+   };
+   expect(solve(30000)).toBe(0);
+   expect(solve(31000)).toBe(0);
+   expect(solve(29250)).toBeCloseTo(.35);
+   expect(solve(1000)).toBeCloseTo(.7);
+  }finally{world.free();}
+ });
+
+ test.each([false,true])('pre-existing overlap leaves the whole body pair to the solver, depth read first %s',first=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {body}=fixture(world,false),peer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+   const point={x:1,y:0,z:0},normal={x:0,y:-1,z:0},zero={x:0,y:0,z:0};
+   const a={move:zero,turn:{...zero,z:2},center:zero},b={move:zero,turn:zero,center:zero};
+   const recoil=(depth:number)=>{
+    const response=new RoadRecoil();
+    const read=()=>response.overlap(peer,depth,.02,point,normal,a,b);
+    if(first)read();
+    response.add(peer,normal,1500,point,1500);
+    if(!first)read();
+    body.setLinvel(zero,true);
+    response.apply(body,false);
+    return body.linvel().y;
+   };
+   // Two radians per second at a one-metre arm covers four cm this step.
+   expect(recoil(.04)).toBeCloseTo(.7);
+   expect(recoil(.041)).toBe(0);
+  }finally{world.free();}
+ });
+
+ test.each(['player','script','againstWall','uphill','roof','separating'])('road impact applies the contact force once with the %s lever',mode=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   world.timestep=.001;
+   const a=fixture(world,false),b=fixture(world,false);
+   world.removeCollider(a.wall,true);world.removeCollider(b.wall,true);
+   // A contacted sphere one metre from the origin, half a metre
+   // from the centre of mass. Keep the contact frictionless.
+   a.collider.setMass(0);a.collider.setFriction(0);b.collider.setFriction(0);
+   a.collider.setTranslationWrtParent({x:0,y:0,z:1});
+   a.body.setAdditionalMassProperties(1500,{x:0,y:0,z:.5},{x:2000,y:2000,z:2000},{x:0,y:0,z:0,w:1},true);
+   a.body.recomputeMassPropertiesFromColliders();
+   const y=mode==='uphill'?.6:mode==='roof'?.8:0,x=Math.sqrt(1-y*y);
+   b.body.setTranslation({x:2*x,y:-2*y,z:1},true);
+   a.body.setLinvel({x:10*x,y:-10*y,z:0},true);
+   if(mode==='againstWall')world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,1).setTranslation(0,-1.499,1).setFriction(0));
+   for(const [self,other] of [[a,b],[b,a]])Object.assign(self.car,{
+    occupied:true,scriptDriven:mode==='script',input:{suspension:{}},otherCar:()=>other.car,
+    stepVelocity:self.body.linvel(),stepTurn:self.body.angvel(),
+   });
+   world.step();
+   const v=a.body.linvel(),w=a.body.angvel();
+   expect(w.y).toBeLessThan(-.1);
+   readVehiclePairs(world,a.body,a.car['stepPairs']);
+   if(mode==='separating'){
+    // A cached solver impulse cannot turn a separating pair into a second hit.
+    a.car['stepVelocity']={x:-10,y:0,z:0};
+    expect(a.car['collisions'](undefined)).toBeUndefined();
+    expect(a.body.angvel()).toEqual(w);
+    return;
+   }
+   expect(a.car['collisions'](undefined)?.other).toBe(b.collider);
+   // Full arm is 1 - .5. The player gets .8 * 1 - .5.
+   const lever=mode==='script'||mode==='againstWall'?1:.6;
+   expect(a.body.angvel().y).toBeCloseTo(w.y*lever,2);
+   expect(a.body.linvel().x).toBeCloseTo(v.x,5);
+   expect(a.body.linvel().y).toBeCloseTo(mode==='uphill'?-6+(v.y+6)*.3:v.y,4);
+  }finally{world.free();}
+ });
+
+ test('a pedestrian competes on raw impulse before walking motion is subtracted, once per hit',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {car,collider,wall}=fixture(world,true);
+   const ped=world.createCollider(RAPIER.ColliderDesc.ball(.35));
+   const point={x:0,y:0,z:-1},normal={x:0,y:0,z:1};
+   const record=(vehicleIntensity:number,forward:number)=>car.recordPedestrianImpact(ped,
+    {impact:{vehicleIntensity},collider,point,normal},Math.PI,forward);
+   const solid={collider,other:wall,point,normal,intensity:29};
+   record(30,.1);record(28,0);
+   car['collisionDamage'](solid);
+   // The raw 30 beats 29, then loses 70 * .1 and falls below the threshold of 25.
+   expect([car.collisionIntensity,car.health]).toEqual([30,1000]);
+   car['collisionDamage'](undefined);
+   expect(car.collisionIntensity).toBe(0);
+   record(30,-.1);car['collisionDamage'](undefined);
+   expect(car.health).toBeCloseTo(1000-(30-25)*.6/4,5);
+   expect(car.lastWeaponDamage).toBe(-1);
+   record(27,.1);car['collisionDamage'](solid);
+   expect(car.collisionIntensity).toBe(29);
+   expect(car.health).toBeCloseTo(1000-(30-25+29-25)*.6/4,5);
+  }finally{world.free();}
+ });
+
+ test.each(['car','bike','passenger'])('ramming on duty checks the actual player %s ride and post-impact speeds',kind=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  const previous=WorldCar.onPlayerRammedLaw,ride=carDamageHost.playerVehicleBody;
+  try{
+   const {car,body,collider}=fixture(world,true);
+   const peer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+   const other=world.createCollider(RAPIER.ColliderDesc.ball(1),peer);
+   const driver={modelId:400,car:{body:peer}} as WorldCar;
+   if(kind==='car')car.playerVehicle=()=>driver;
+   if(kind==='bike')car.playerBikeBody=()=>peer.handle;
+   carDamageHost.playerVehicleBody=()=>peer.handle;
+   let reports=0;
+   WorldCar.onPlayerRammedLaw=()=>{reports++;};
+   const hit=(speed:number,policeSpeed:number,intensity=100)=>{
+    body.setLinvel({x:policeSpeed,y:0,z:0},true);
+    peer.setLinvel({x:0,y:0,z:speed},true);
+    car['collisionDamage']({collider,other,point:{x:0,y:0,z:0},normal:{x:0,y:0,z:1},intensity});
+   };
+   Object.assign(car,{modelId:596,lawEnforcer:false});
+   hit(10,0);
+   car.lawEnforcer=true;
+   hit(5,0);hit(6,7);hit(8,0,25);
+   expect(reports).toBe(0);
+   hit(6,6);
+   expect(reports).toBe(1);
+   hit(5.01,0);
+   expect(reports).toBe(2);
+  }finally{
+   WorldCar.onPlayerRammedLaw=previous;
+   carDamageHost.playerVehicleBody=ride;
+   world.free();
+  }
+ });
+
+ test('interiors reduce front and rear vehicle impacts above the forward dot limit',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});
+  try{
+   const {car,collider,wall}=fixture(world,true);
+   const peer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+   const other=world.createCollider(RAPIER.ColliderDesc.ball(1),peer);
+   car.otherCar=handle=>handle===peer.handle?({modelId:400} as WorldCar):undefined;
+   const hit=(z:number,indoors=true,target=other)=>{
+    car['sim'].indoors=()=>indoors;
+    car.health=1000;
+    car['collisionDamage']({collider,other:target,point:{x:0,y:0,z:0},
+     normal:{x:Math.sqrt(1-z*z),y:0,z},intensity:100});
+    expect(car.collisionIntensity).toBe(100);
+    return 1000-car.health;
+   };
+   for(const z of [-1,1,.401])expect(hit(z)).toBeCloseTo((100*.333-25)*.6/4,5);
+   for(const loss of [hit(.4),hit(-.4),hit(0),hit(1,false),hit(1,true,wall)])
+    expect(loss).toBeCloseTo((100-25)*.6/4,5);
+  }finally{world.free();}
+ });
 
  test('only-player damage records a wall impact without deducting health',()=>{
   const world=new RAPIER.World({x:0,y:0,z:0});
@@ -154,33 +372,37 @@ describe('who last damaged a car, and with what',()=>{
   expect(waiting.wrecked).toBe(false);expect(waiting.bombTimerMs).toBe(1500);
  });
 
- test('the player car takes 0.95 of the damage, and a quarter of that while strap3 heads the script list',()=>{
-  const was=carDamageHost.headScriptName;
+ test('PC halves weapon damage only for the player vehicle at full completion',()=>{
+  const previous=carDamageHost.fullCompletion;
   try{
-   const mine=car({occupied:true});damage(mine,100,false,{weapon:22});expect(mine.health).toBeCloseTo(905,6);
-   // SCRIPT_NAME lowercases on iOS; the port keeps the label as written and compares case-blind.
-   carDamageHost.headScriptName=()=>'STRAP3';
-   const strap=car({occupied:true});damage(strap,100,false,{weapon:22});expect(strap.health).toBeCloseTo(1000-23.75,6);
-   // Only the player's own car, and only while strap3 is the head.
-   const other=car();damage(other,100,false,{weapon:22});expect(other.health).toBe(900);
-   carDamageHost.headScriptName=()=>'strap3x';
-   const notStrap=car({occupied:true});damage(notStrap,100,false,{weapon:22});expect(notStrap.health).toBeCloseTo(905,6);
-  }finally{carDamageHost.headScriptName=was;}
+   const mine=car({occupied:true});
+   damage(mine,20,false,{weapon:28,by:null,byPlayer:false});
+   expect(mine.health).toBe(980);
+   carDamageHost.fullCompletion=()=>true;
+   damage(mine,20,false,{weapon:28,by:null,byPlayer:false});
+   expect(mine.health).toBe(970);
+   const other=car();damage(other,20,false,{weapon:28});expect(other.health).toBe(980);
+  }finally{carDamageHost.fullCompletion=previous;}
  });
 
- test('the player harming a law enforcer gives him a star, his own stolen cop car aside',()=>{
-  const was=WorldCar.onPlayerDamagedLaw;let stars=0;WorldCar.onPlayerDamagedLaw=()=>{stars++;};
+ test('a weapon hit checks the actual law flag and the inflictor after destruction',()=>{
+  const was=carDamageHost.onPlayerDamagedLaw;let stars=0;carDamageHost.onPlayerDamagedLaw=()=>{stars++;};
+  const patrol=(extra={})=>car({modelId:596,lawEnforcer:true,abandoned:false,...extra});
   try{
-   damage(car({modelId:596,abandoned:false}),20,false,{weapon:22,byPlayer:true});expect(stars).toBe(1);
-   // Even with no health left to take, and from a blast.
-   damage(car({modelId:596,abandoned:false,health:0}),20,true,{byPlayer:true});expect(stars).toBe(2);
-   // Not another shooter's round, not a civilian car, not an empty or player-driven cop car.
-   damage(car({modelId:596,abandoned:false}),20,false,{weapon:22,by:{ped:{}}});
-   damage(car({modelId:400,abandoned:false}),20,false,{weapon:22,byPlayer:true});
-   damage(car({modelId:596,abandoned:true}),20,false,{weapon:22,byPlayer:true});
-   damage(car({modelId:596,abandoned:false,occupied:true}),20,false,{weapon:22,byPlayer:true});
+   damage(patrol(),20,false,{weapon:22,byPlayer:true});
+   // A flagged vehicle can lack a driver or use a civilian model.
+   damage(patrol({abandoned:true,modelId:400,health:0}),20,true,{byPlayer:true});
    expect(stars).toBe(2);
-  }finally{WorldCar.onPlayerDamagedLaw=was;}
+   damage(patrol(),20,false,{weapon:22,by:{ped:{}}});
+   damage(patrol({lawEnforcer:false}),20,false,{weapon:22,byPlayer:true});
+   damage(patrol(),20,false,{weapon:22,byPlayer:true,by:{car:{}}});
+   damage(patrol({proofs:{bullet:true}}),20,false,{weapon:22,byPlayer:true});
+   // BlowUpCar clears the flag immediately. A delayed blast retains it until detonation.
+   damage(patrol(),1000,false,{weapon:22,byPlayer:true});
+   expect(stars).toBe(2);
+   damage(patrol(),1000,true,{byPlayer:true,by:{player:true}});
+   expect(stars).toBe(3);
+  }finally{carDamageHost.onPlayerDamagedLaw=was;}
  });
 
  test('more than 10 of the player\'s harm adds 5 to 24 dollars of property damage',()=>{
@@ -188,10 +410,19 @@ describe('who last damaged a car, and with what',()=>{
   try{
    for(let i=0;i<40;i++)damage(car(),11,false,{weapon:22,byPlayer:true});
    expect(added.length).toBe(40);expect(Math.min(...added)).toBeGreaterThanOrEqual(5);expect(Math.max(...added)).toBeLessThanOrEqual(24);
-   // 10 or less, another shooter's, or 0.95 of 10.5 in the player's own car: nothing.
+   // The strict property threshold applies after the PC completion reward.
    damage(car(),10,false,{weapon:22,byPlayer:true});damage(car(),50,false,{weapon:22,by:{ped:{}}});
-   damage(car({occupied:true}),10.5,false,{weapon:22,byPlayer:true});
    expect(added.length).toBe(40);
+   damage(car({occupied:true}),10.5,false,{weapon:22,byPlayer:true});
+   expect(added.length).toBe(41);
+   const previous=carDamageHost.fullCompletion;
+   try{
+    carDamageHost.fullCompletion=()=>true;
+    damage(car({occupied:true}),20,false,{weapon:22,byPlayer:true});
+    expect(added.length).toBe(41);
+    damage(car({occupied:true}),21,false,{weapon:22,byPlayer:true});
+    expect(added.length).toBe(42);
+   }finally{carDamageHost.fullCompletion=previous;}
   }finally{carDamageHost.addPropertyDamage=was;}
  });
 

@@ -132,10 +132,19 @@ test.describe('touch checkpoint',()=>{
    for(const [stat,value] of [[STAT_MISSIONS_PASSED,11],[STAT_PROGRESS_MADE,11],[STAT_RESPECT_MISSION,41]])r.game.stats.set(stat,value);
    r.world.setPedCoordinatesNoOffset(1,x,y,floor);
   },point.pickup);
+  // This abbreviated opening leaves a non-default road table. Check both
+  // world tables against the running game before and after the reload.
+  const worldTables=()=>page.evaluate(()=>{
+   const {game}=(window as any).__game.missionForProfiling().runtime;
+   return {nodeSwitches:game.nodeSwitches.switches,pedRelationships:[...game.pedRelationships.values()]};
+  });
+  const tables=await worldTables();
+  expect(tables.nodeSwitches.length).toBeGreaterThan(0);
+  expect(tables.pedRelationships.length).toBeGreaterThan(0);
   await saveMenu(page).getByRole('button',{name:'Save checkpoint'}).tap({timeout:15000});
   await expect(saveMenu(page)).toBeHidden();
   const {parked,...story}=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
-  expect(story).toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41});
+  expect(story).toEqual({stage:7,ryder:1,smoke:2,loc:1,tutorial:3,passes:11,progress:11,respect:41,...tables});
   expect(readParkedSwitches(parked)?.length).toBeGreaterThan(0);
   await page.evaluate(()=>{
    Object.defineProperty(document,'hidden',{configurable:true,value:true});
@@ -149,6 +158,7 @@ test.describe('touch checkpoint',()=>{
     r&&r.globals.getInt32(452*4,true)===5&&r.globals.getInt32(453*4,true)===1&&r.globals.getInt32(454*4,true)===2&&r.globals.getInt32(455*4,true)===1&&
     !r.active.some(({thread}:any)=>thread.name==='INTRO');
   },undefined,{timeout:90000});
+  expect(await worldTables()).toEqual(tables);
   // Leave through CARLS before approaching the outdoor contact. Teleporting from
   // the bedroom to street coordinates leaves the player falling in the interior.
   await page.evaluate(()=>{

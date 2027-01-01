@@ -95,3 +95,10 @@ test('SET_CHAR_KEEP_TASK preserves the active guard attack on release',()=>{
  expect(p.foe).toBe(target);
  expect(p.retaliate).toBe(1);
 });
+
+test.each([true,false])('mission release retains stay-in-place only with keep task (%s)',keep=>{
+ const {world,p}=guard();
+ const flags={stayInSamePlace:true};
+ world.releaseScripted(Object.assign(p,{flags}),keep);
+ expect(flags.stayInSamePlace).toBe(keep);
+});

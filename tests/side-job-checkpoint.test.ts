@@ -1,3 +1,4 @@
+import {WindowsCrtRandom} from '../src/core/WindowsCrtRandom';
 import {NativeWanted} from '../src/simulation/nativeWanted';
 import {readImgEntry,readImgIndex} from '../src/assets/img';
 import {captureIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
@@ -24,9 +25,10 @@ function fixture(){
    giveScriptMeleeAttack(inventory,style,move);p.save();
   }} as ScmWorldCommands;
   r.game.zones.load(['GAN1','GAN2']);r.start(header.entry).thread.name='MAIN';
+  const random=new WindowsCrtRandom(1);
   const run=(id:number,offset:number,count:number,locals=new DataView(new ArrayBuffer(4096)))=>{
    const base=header.missions[id].start;
-   const thread=new ScmThread(file,base+offset,base,locals,{game:r.game,world,startScript(){}},r.scriptSpace);
+   const thread=new ScmThread(file,base+offset,base,locals,{game:r.game,world,nextRandom:()=>random.next(),startScript(){}},r.scriptSpace);
    expect(()=>thread.run(0,count)).toThrow(/watchdog/);
    return thread.ip-base;
   };
@@ -38,7 +40,7 @@ function fixture(){
   }
   p.bindScriptProgress(r);
   const globals=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength);
-  return {p,r,run,inventory,stats:r.game.stats,globals,at:(offset:number)=>globals.getInt32(offset,true)};
+  return {p,r,run,world,inventory,stats:r.game.stats,globals,at:(offset:number)=>globals.getInt32(offset,true)};
  };
  return {sim,load,progress,edit:(data:object)=>{raw=JSON.stringify({...JSON.parse(raw!),...data});}};
 }
@@ -82,6 +84,276 @@ test('PIMP keeps earnings and level, TRUCK resumes the eighth delivery and each 
   const c=f.load();
   expect([c.at(32636),c.stats.get(161),c.stats.get(162)]).toEqual([8,8,8000]);
   expect(c.run(117,16645,3)).toBe(16687);
+ }finally{f.sim.dispose();}
+});
+
+test('the Flint revenue pickup preserves the completed TRUCK route and prevents another progress award',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  a.p.bindScriptAssetRevenue(a.r);
+  a.run(0,6407,1); // INITIAL 200532 sets both the daily rate and the cap.
+  expect(a.at(7736)).toBe(2000);
+  for(let i=0;i<8;i++)a.run(117,16579,1);
+  // MAIN 2784821–4881 awards the eighth job and selects the depot cutscene.
+  expect(a.run(117,16627,11,locals)).toBe(16687);
+  expect([a.at(5968),locals.getInt32(114*4,true),a.stats.get(147),a.stats.get(0)]).toEqual([1,1,1,1]);
+  a.run(117,2651,1); // CREATE_PROTECTION_PICKUP at 2770845.
+  a.run(117,16579,1); // A later delivery must survive rebinding.
+  expect(a.p.save()).toBe(true);
+  for(const legacy of [false,true]){
+   if(legacy)f.edit({sideJobs:undefined});
+   const b=f.load();
+   if(legacy)b.run(117,2651,1);
+   expect(b.p.bindScriptAssetRevenue(b.r)).toBe(true);
+   const assets=[...b.r.game.pickups.protectionPickups()];
+   expect(assets).toHaveLength(1);
+   expect(assets[0]).toMatchObject({handle:b.at(7732),price:2000,moneyPerDay:2000});
+   expect([b.at(5968),b.at(32636)]).toEqual([1,legacy?8:9]);
+   expect(b.run(117,47,3)).toBe(67);
+   expect(b.run(117,16645,3)).toBe(16687);
+   expect([b.stats.get(161),b.stats.get(162)]).toEqual([0,0]);
+  }
+ }finally{f.sim.dispose();}
+});
+
+test('the second TRUCK delivery pays the integer cargo percentage and preserves it across a save',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  const set=(i:number,value:number)=>locals.setInt32(4*i,value,true);
+  // Start with one completed delivery. The second job uses a $1500
+  // base fee and 500 points of cargo condition above the fire threshold.
+  set(83,1000);a.run(117,16579,1);a.run(117,16729,2,locals);
+  set(74,1);set(75,2);set(90,500);set(91,1500);set(108,1);
+  const health=[0,748.25,732.75];
+  a.world.vehicleExists=h=>h===1||h===2;
+  a.world.vehicleIsDeadForScript=h=>health[h]<=0;
+  a.world.vehicleHealth=h=>health[h];
+  a.world.setVehicleHealth=(h,hp)=>{health[h]=hp;};
+  // MAIN 2775310. Damage to either half propagates to the other.
+  expect(a.run(117,7116,20,locals)).toBe(7269);
+  expect(health.slice(1)).toEqual([732,732]);
+  expect(a.at(32644)).toBe(96);
+  health[1]=649.99;
+  expect(a.run(117,7116,21,locals)).toBe(7269);
+  expect(health.slice(1)).toEqual([649,649]);
+  expect(a.at(32644)).toBe(79);
+  // MAIN 2784734 calls the fee subroutine before ADD_SCORE.
+  const money=a.r.game.money;
+  expect(a.run(117,16540,36,locals)).toBe(16744);
+  expect(a.r.game.money-money).toBe(1185);
+  expect(a.at(32640)).toBe(1185);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([b.at(32636),b.at(5968),b.stats.get(161),b.stats.get(162)]).toEqual([2,0,2,2185]);
+ }finally{f.sim.dispose();}
+});
+
+test('the third TRUCK job starts the pursuit at the trailer, restores its floor and clears it after payment',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096)),wanted=a.r.game.wanted;
+  const set=(i:number,value:number)=>locals.setInt32(i*4,value,true);
+  for(const fee of [1000,1485]){
+   set(83,fee);a.run(117,16579,1);a.run(117,16729,2,locals);
+  }
+  set(74,1);set(75,2);set(88,4);set(91,2000);set(109,1);
+  a.world.vehicleExists=h=>h===1||h===2;
+  a.world.vehicleIsDeadForScript=()=>false;
+  // MAIN 2770311 tests the trailer inside a 40-unit box and outside a 20-unit box.
+  let offset=19;
+  a.world.vehiclePosition=h=>({x:-76.1692-(h===2?offset:30),y:-1128.963,z:2});
+  for(offset of [19,41]){
+   expect(a.run(117,2117,7,locals)).toBe(2284);
+   expect(wanted.level).toBe(0);
+   expect(locals.getInt32(106*4,true)).toBe(0);
+  }
+  offset=21;
+  expect(a.run(117,2117,16,locals)).toBe(2284);
+  expect([wanted.level,locals.getInt32(106*4,true)]).toEqual([3,1]);
+  // The active pursuit can raise a lower level without erasing a higher one.
+  wanted.setWantedLevel(1);a.run(117,7694,10,locals);
+  expect(wanted.level).toBe(3);
+  wanted.setWantedLevel(4);a.run(117,7694,9,locals);
+  expect(wanted.level).toBe(4);
+  const money=a.r.game.money;
+  expect(a.run(117,16540,26,locals)).toBe(16744);
+  expect(a.r.game.money-money).toBe(2000);
+  expect(wanted.level).toBe(4);
+  a.run(117,16746,1,locals);
+  expect(wanted.level).toBe(0);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([b.at(32636),b.at(5968),b.stats.get(161),b.stats.get(162)]).toEqual([3,0,3,4485]);
+ }finally{f.sim.dispose();}
+});
+
+test('TRUCK gives the driver and trailer a single countdown and requires both to restore the route',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  const set=(i:number,value:number)=>locals.setInt32(4*i,value,true),get=(i:number)=>locals.getInt32(4*i,true);
+  const run=(at:number,count:number)=>a.run(117,at-2768194,count,locals)+2768194;
+  set(74,1);set(75,2);set(47,57833);
+  a.world.vehicleExists=h=>h===1||h===2;
+  a.world.vehicleIsDeadForScript=()=>false;
+  a.world.vehicleHealth=()=>986;
+  let driving=true,linked=false;
+  a.world.trailerIsAttachedToCab=(load,cab)=>load===2&&cab===1&&linked;
+  a.world.pedVehicle=()=>driving?1:undefined;
+  expect(run(2773937,8)).toBe(2773994);
+  expect([get(105),get(84),get(80)]).toEqual([1,60,58833]);
+  // A new second begins strictly after the deadline. A late check
+  // subtracts one, then schedules the next tick from the current time.
+  set(47,58833);expect(run(2773514,3)).toBe(2773556);
+  expect(get(84)).toBe(60);
+  set(47,60100);expect(run(2773514,6)).toBe(2773556);
+  expect([get(84),get(80)]).toEqual([59,61100]);
+  expect(run(2773381,7)).toBe(2773475);
+  linked=true;driving=false;
+  expect(run(2773381,7)).toBe(2773475);
+  driving=true;
+  expect(run(2773381,9)).toBe(2773440);
+  expect([get(105),get(84)]).toEqual([0,0]);
+  // There is still a chance to hitch at zero. Failure starts below zero.
+  expect(run(2773556,3)).toBe(2773668);
+  set(84,-1);expect(run(2773556,4)).toBe(2773581);
+  expect(get(39)).toBe(1);
+ }finally{f.sim.dispose();}
+});
+
+test('the fourth TRUCK deadline advances only after expiry, halves the fee three times and then fails the job',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  const set=(i:number,value:number)=>locals.setInt32(i*4,value,true),get=(i:number)=>locals.getInt32(i*4,true);
+  set(47,500);set(91,3000);set(93,2400);set(107,1);
+  // MAIN 2774349. The HUD shows a clock time but the script tests elapsed milliseconds.
+  expect(a.run(117,6155,6,locals)).toBe(6365);
+  expect([get(92),get(81)]).toEqual([1,336500]);
+  for(const [stage,fee] of [[2,1500],[3,750]]){
+   const deadline=get(81);
+   set(47,deadline);
+   expect(a.run(117,7271,3,locals)).toBe(7498);
+   expect([get(92),get(91)]).toEqual([stage-1,2*fee]);
+   set(47,deadline+1);
+   expect(a.run(117,7271,stage===2?36:35,locals)).toBe(7498);
+   expect([get(92),get(81),get(91),get(stage+108)]).toEqual([stage,deadline+1+2400*84,fee,1]);
+  }
+  set(47,get(81)+1);
+  expect(a.run(117,7271,56,locals)).toBe(7498);
+  expect([get(92),get(81),get(91)]).toEqual([4,get(47)+120000,375]);
+  set(47,get(81)+1);
+  expect(a.run(117,7271,15,locals)).toBe(7343);
+  expect([get(92),get(39),get(81),get(83),get(89)]).toEqual([5,1,0,0,2]);
+ }finally{f.sim.dispose();}
+});
+
+test('TRUCK switches from the fifth fragile load to an illegal load worth an extra thousand after a reload',()=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  const set=(n:number,value:number)=>locals.setInt32(4*n,value,true),get=(n:number)=>locals.getInt32(4*n,true);
+  for(const fee of [1000,1485,2000,3000]){
+   set(83,fee);a.run(117,16579,1);a.run(117,16729,2,locals);
+  }
+  // MAIN 2776517 chooses the region, 2777180 the cargo, 2777625 the fee.
+  expect(a.run(117,8323,4,locals)).toBe(8628);
+  expect(a.run(117,8986,4,locals)).toBe(9221);
+  expect(a.run(117,9431,10,locals)).toBe(9839);
+  expect([get(86),get(88),get(91)]).toEqual([5,3,4000]);
+  const health=[0,1000,1000];
+  a.world.vehicleExists=h=>h===1||h===2;
+  a.world.vehicleIsDeadForScript=h=>health[h]<=0;
+  a.world.vehicleHealth=h=>health[h];
+  a.world.setVehicleHealth=(h,hp)=>{health[h]=hp;};
+  set(74,1);set(75,2);set(108,1);
+  expect(a.run(117,5875,13,locals)).toBe(5974);
+  expect([get(90),health[1],health[2]]).toEqual([250,500,500]);
+  health[2]=498.9;
+  a.run(117,7116,20,locals);
+  expect(a.at(32644)).toBe(99);
+  expect(a.run(117,16540,36,locals)).toBe(16744);
+  expect(a.at(32640)).toBe(3960);
+  expect(a.p.save()).toBe(true);
+  const b=f.load();
+  expect([b.at(32636),b.stats.get(161),b.stats.get(162)]).toEqual([5,5,11445]);
+  set(108,0);
+  expect(b.run(117,8323,6,locals)).toBe(8628);
+  expect([4,5]).toContain(get(86));
+  expect(b.run(117,8986,4,locals)).toBe(9221);
+  expect(get(88)).toBe(4);
+  for(const region of [4,5]){
+   set(86,region);
+   expect(b.run(117,9431,11,locals)).toBe(9839);
+   expect(get(91)).toBe(5000);
+  }
+ }finally{f.sim.dispose();}
+});
+
+test.each([6,7])('TRUCK after %i jobs combines cargo rules before computing the northern fee',jobs=>{
+ const f=fixture();
+ try{
+  const a=f.load(),locals=new DataView(new ArrayBuffer(4096));
+  const get=(n:number)=>locals.getInt32(n*4,true),set=(n:number,value:number)=>locals.setInt32(n*4,value,true);
+  a.globals.setInt32(32636,jobs,true);
+  const last=jobs===7;
+  expect(a.run(117,8323,last?4:6,locals)).toBe(8628);
+  expect(last?[8]:[6,7]).toContain(get(86));
+  expect(a.run(117,8986,4,locals)).toBe(9221);
+  expect(a.run(117,9221,last?14:15,locals)).toBe(9324);
+  expect([get(88),get(107),get(108),get(109)]).toEqual(last?[6,0,0,1]:[5,1,1,0]);
+  expect(a.run(117,9431,10,locals)).toBe(9839);
+  expect(get(91)).toBe(last?10000:7000);
+  set(74,1);set(75,2);
+  a.world.vehicleIsDeadForScript=()=>false;
+  a.world.vehicleExists=h=>h===1||h===2;
+  a.world.vehicleHealth=()=>625;
+  if(last){
+   const wanted=a.r.game.wanted;
+   // MAIN 2770345–2770471. Skipping over the departure band leaves
+   // the flag clear even when the cab has travelled through the box.
+   let offset=42;
+   a.world.vehiclePosition=h=>({x:-76.1692-(h===2?offset:30),y:-1128.963,z:2});
+   expect(a.run(117,2117,7,locals)).toBe(2284);
+   expect([wanted.level,get(106)]).toEqual([0,0]);
+   offset=25;
+   expect(a.run(117,2117,16,locals)).toBe(2284);
+   expect([wanted.level,get(106)]).toEqual([4,1]);
+   // MAIN 2775953 maintains four stars without reducing five.
+   wanted.setWantedLevel(1);a.run(117,7694,13,locals);
+   expect(wanted.level).toBe(4);
+   wanted.setWantedLevel(5);a.run(117,7694,12,locals);
+   expect(wanted.level).toBe(5);
+  }else{
+   // The first late window halves the base. A 75% load then pays $2,625.
+   set(90,500);set(92,1);set(93,2400);set(47,1001);set(81,1000);
+   a.run(117,7271,36,locals);
+   expect(get(91)).toBe(3500);
+   a.run(117,7500,17,locals);
+   expect(get(83)).toBe(2625);
+  }
+ }finally{f.sim.dispose();}
+});
+
+test.each([
+ [3,0,601], // Fourth job in the countryside.
+ [4,0,512], // TRK_H18 requires San Fierro.
+ [4,1,601],
+ [5,1,601],
+ [6,1,379], // TRK_H17 requires Las Venturas.
+ [6,2,601],
+ [7,2,601],
+])('TRUCK after %i deliveries with city access %i branches to %i', (jobs,cities,expected)=>{
+ const f=fixture();
+ try{
+  const a=f.load();
+  a.globals.setInt32(32636,jobs,true);
+  a.stats.set(181,cities);
+  const first=a.run(117,335,jobs>=6?7:3);
+  const next=first===468?a.run(117,468,jobs>=4?7:3):first;
+  expect(next).toBe(expected);
  }finally{f.sim.dispose();}
 });
 

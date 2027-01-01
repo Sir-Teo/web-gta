@@ -33,6 +33,8 @@ test('CESAR requires a lowrider and hands off to the race at the original stagin
   await page.evaluate(({handle,marker})=>{
    const r=(window as any).__game.missionForProfiling().runtime;
    if(r.world.pedVehicle(1))r.world.warpPedFromCarToCoord(1,marker.x,marker.y,marker.z);
+   // Both cars belong to the street when the contact sees them.
+   r.world.markVehicleNoLongerNeeded(handle);
    r.game.messages.clearMessages(false);
    r.world.warpPedIntoCar(1,handle);
   },{handle,marker});
@@ -44,6 +46,11 @@ test('CESAR requires a lowrider and hands off to the race at the original stagin
   const r=(window as any).__game.missionForProfiling().runtime;
   return r.globals.getInt32(2197*4,true)===h&&r.active.some(({thread}:any)=>thread.name==='CESAR1'&&thread.base>0);
  },lowrider,{timeout:20000});
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.cutscene.running,undefined,{timeout:25000});
+ expect(await page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  return {held:m.vehicles.scriptOwned(h),mission:m.vehicles.entity(h)?.missionCar};
+ },lowrider)).toEqual({held:true,mission:true});
  await page.waitForFunction(h=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
   if(r.game.cutscene.running){g.skipCutscene();return false;}

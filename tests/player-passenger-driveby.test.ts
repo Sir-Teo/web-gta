@@ -1,10 +1,19 @@
 import {expect,test} from 'vitest';
 import {Quaternion,Vector3} from 'three';
-import {PlayerPassengerDriveBy,passengerAimClip,passengerCameraPoint,canLeanOut,stepPassengerTorso} from '../src/simulation/passengerDriveBy';
+import {PlayerPassengerDriveBy,driveByRightSeat,scriptDriveByCarClip,passengerAimClip,passengerCameraPoint,canLeanOut,stepPassengerTorso} from '../src/simulation/passengerDriveBy';
 
 const q=new Quaternion(),forward={x:0,y:0,z:-1};
 const front=passengerAimClip('bike_dbz',false,q,forward)!;
 const side=passengerAimClip('bike_dbz',false,q,{x:1,y:0,z:0})!;
+
+test('ordinary passenger windows stay with the seat while the target moves across the roof',()=>{
+ for(const fallback of [false,true]){
+  expect([0,1,2,3].map(seat=>driveByRightSeat(seat,fallback))).toEqual([true,false,true,fallback]);
+ }
+ const clips=(seat:number)=> (['left','right'] as const).map(aimSide=>scriptDriveByCarClip({side:driveByRightSeat(seat)?'right':'left',aimSide}));
+ expect(clips(1)).toEqual(['gang_drivebylhs','gang_drivebytop_lhs']);
+ expect(clips(2)).toEqual(['gang_drivebytop_rhs','gang_drivebyrhs']);
+});
 
 test('passenger camera projection uses the depth of each input point and the normalized sight line',()=>{
  const camera={origin:{x:-1,y:7,z:10},direction:{x:6,y:-8,z:0}};

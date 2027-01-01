@@ -253,6 +253,23 @@ test.each([
  expect(blend.step(c,543,shot(30)).source.x).toBeCloseTo(expectedX,5);
 });
 
+test.each([false,true])('mission cleanup cannot undo a pending restore cut (vehicle %s)',inVehicle=>{
+ const c=new ScmCamera(),blend=new ScriptCameraTransition();
+ c.takeControlNoEntity(point,SWITCH_JUMPCUT,1);
+ blend.step(c,0,shot(-30));
+ const player={...foot,inVehicle};
+ c.restoreWithJumpCut(player);
+ c.restore(player);
+ expect(c.typeOfSwitch).toBe(SWITCH_INTERPOLATION);
+ const live=shot(10);
+ expect(blend.step(c,40,live,inVehicle)).toBe(live);
+ expect(blend.running).toBe(false);
+ expect(c.restoreByJumpCut).toBe(false);
+ c.takeControlNoEntity(point,SWITCH_INTERPOLATION,1);
+ expect(blend.step(c,80,shot(35),inVehicle).source.x).toBeCloseTo(10,5);
+ expect(blend.running).toBe(true);
+});
+
 test('jump cuts, a changed camera owner and release discard the previous flight',()=>{
  const c=new ScmCamera(),blend=new ScriptCameraTransition();
  blend.step(c,0,shot(0));

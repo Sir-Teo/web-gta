@@ -469,3 +469,20 @@ test.each([
  expect(m.peds.stowedForType(h,next.type)).toBeUndefined();
  expect(m.peds.stowedForType(h,WEAPON.nightstick)).toMatchObject({type:WEAPON.nightstick,ammo:1});
 });
+
+test.each([
+ {longGun:shotgun,handgun:desertEagle,type:shotgun,ammo:8},
+ {longGun:spas12,handgun:pistol,type:pistol,ammo:16},
+ {longGun:spas12,handgun:desertEagle,type:pistol,ammo:10},
+ {longGun:spas12,handgun:undefined,type:pistol,ammo:10},
+])('starting a boat arrest with $longGun and $handgun selects $type with $ammo rounds',async({longGun,handgun,type,ammo})=>{
+ const {m,h,body,ready,give}=await passenger();
+ m.peds.detachFromCar(h,position);await ready();
+ if(handgun)give(handgun,16);
+ give(longGun,8);
+ give(WEAPON.nightstick,1);
+ const next=m.peds.selectArrestWeapon(body(),body().held,true);
+ expect(next).toMatchObject({type,ammo});
+ expect(m.peds.weaponOf(h)).toMatchObject({type,ammo});
+ expect(m.peds.stowedForType(h,WEAPON.nightstick)?.type).toBe(WEAPON.nightstick);
+});

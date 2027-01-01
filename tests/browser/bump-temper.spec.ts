@@ -89,6 +89,18 @@ test('pedestrians react to incoming contact and discard separated or interrupted
      crowd.beforeStep(1/60,[]);
      return {movingAway,sweepHit,touch,cooldown:ped.bumpCooldown,retaliation:ped.retaliate};
     })(),
+    anger:(()=>{
+     ped.anger=undefined;
+     const previous=crowd.gameTimeMs,levels:number[]=[];
+     for(const ms of [1000,3999,4000,7000,10000]){
+      crowd.gameTimeMs=()=>ms;
+      stage(sweep);
+      crowd.beforeStep(1/60,[]);
+      levels.push(ped.anger?.level);
+     }
+     crowd.gameTimeMs=previous;
+     return levels;
+    })(),
     pedestrianCatchesUp:(()=>{
      stage({follow:false,pedSpeed:4,playerSpeed:3.2,separation:.55,sweep:true,away:true,pedHeading:0});
      crowd.beforeStep(1/60,[]);
@@ -116,5 +128,6 @@ test('pedestrians react to incoming contact and discard separated or interrupted
  expect(result.frozen).toEqual({hit:true,cooldown:0,retaliation:0});
  expect(result.held).toEqual({hit:true,cooldown:0,retaliation:0});
  expect(result.separating).toEqual({movingAway:true,sweepHit:false,touch:true,cooldown:0,retaliation:0});
+ expect(result.anger).toEqual([1,1,2,3,4]);
  expect(result.pedestrianCatchesUp).toEqual({cooldown:2,retaliation:0,shoved:false});
 });

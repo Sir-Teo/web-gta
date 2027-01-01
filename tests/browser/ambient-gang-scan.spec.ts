@@ -36,7 +36,7 @@ for(const [armoured,scripted,name] of [
   const before={count:seats.length,unqueried:seats.every((r:any)=>m.peds.handleOf(r.body)===undefined),
    health:[driver.body.health,shooter.body.health]};
   // Observe the source carried by the actual gun trace into damage handling.
-  const shot=gang.seatedShot,hp=g.sim.player.health;
+  const shot=gang.seatedShot,random=gang.random,hp=g.sim.player.health;
   let source:any;
   gang.seatedShot=(...args:any[])=>{
    if(args[3]===car)source=args[5]?.shooter;
@@ -45,9 +45,12 @@ for(const [armoured,scripted,name] of [
   const armour=g.sim.player.armour=armoured?100:0;
   g.sim.playerCanBeDamaged=true;
   try{
+   // Test damage attribution with a centred shot. An entire random
+   // burst can miss CJ before the next burst timer expires.
+   gang.random=()=>.5;
    const time=g.gameTimeMs();
    while(g.sim.player.health===hp&&g.sim.player.armour===armour&&g.gameTimeMs()-time<6000)await frame();
-  }finally{gang.seatedShot=shot;g.sim.playerCanBeDamaged=false;}
+  }finally{gang.random=random;gang.seatedShot=shot;g.sim.playerCanBeDamaged=false;}
   const near=(a:any,b:any)=>!!a&&Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.001;
   const hit={hurt:g.sim.player.health<hp,absorbed:g.sim.player.armour<armour,weapon:g.sim.lastWeaponDamage,shooter:source?.damageSource===unit.shooter,
    credited:g.sim.lastDamageSource?.ped===unit.shooter,mounted:near(source?.mountedPosition(),car.worldPoint(car.seat('right')))};

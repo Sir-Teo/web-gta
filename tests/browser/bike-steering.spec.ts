@@ -252,3 +252,72 @@ test('a mission rider changes wheel direction immediately without leaving a held
   expect(turn.player).toBeCloseTo(0,6);
  }
 });
+
+test('a Sanchez steers on its rear wheel and reacts to sideways slip on the front wheel',async({page})=>{
+ await page.goto('/models.html');
+ const rows=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{loadWorldRoadMaterials},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href;
+  const [catalog,road]=await Promise.all([openStaticWorldVehicles(await openStaticWorld(base)),loadWorldRoadMaterials(base)]);
+  const assets=await loadFixedWorldBike(catalog,{modelId:468,primaryColor:-1,secondaryColor:-1});
+  const out=[];
+  for(const frontOnly of [false,true])for(const lifted of [false,true])for(const input of [-1,0,1,null]){
+   // Zero just the two handling multipliers on a second neutral run
+   // to isolate the pitch correction from the suspension.
+   const handling=input===null?{...assets,bike:{...assets.bike,wheelieStabMult:0,stoppieStabMult:0}}:assets;
+   const steer=frontOnly?0:input??0;
+   const sim=new Simulation(),scene=new THREE.Scene();
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(30,.25,30).setTranslation(0,-.25,0));
+   const bike=new WorldBike(sim,scene,handling,{x:0,y:3,z:0},0,road);
+   try{
+    sim.world.step();
+    bike.finishEnter();
+    const pitch=frontOnly?-.45:.45,cos=Math.cos(pitch),sin=Math.sin(pitch),dt=1/60;
+    const line=bike.suspensionLines[frontOnly?0:3];
+    const height=cos*(line.length-.5*bike.suspensionTravel-line.z)-sin*line.y;
+    bike.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),pitch),true);
+    bike.body.setTranslation({x:0,y:height+Number(lifted),z:0},true);
+    bike.body.setLinvel({x:frontOnly?(input??0)*3:0,y:0,z:-14},true);
+    bike.body.setAngvel({x:0,y:0,z:0},true);
+    bike.beforeStep(dt,{throttle:0,steer,brake:false});
+    const {front,rear}=bike.bikeContactFrame,w=bike.body.angvel(),v=bike.body.linvel();
+    const bar=-bike.steer*assets.handling.values.steeringLock*Math.PI/180;
+    const gain=assets.bike.wheelieSteer;
+    // With the fork pointing north, the rudder force acts one unit south
+    // of the origin. The moment arm includes the rotated centre of mass.
+    const com=bike.body.localCom(),arm=1-com.z*cos-com.y*sin;
+    out.push({pitchRate:w.x,input,frontOnly,steer,lifted,front,rear,bar,gain,yaw:w.y*cos+w.z*sin,side:v.x,
+     spin:w.y,expectedSpin:lifted?0:-v.x*dt*50*.05*arm,
+     expectedYaw:lifted?0:-bar*gain*.5*dt*2500,expectedSide:lifted?0:(v.y*v.y+v.z*v.z)*.01*dt*bar*gain});
+   }finally{bike.dispose();sim.dispose();}
+  }
+  return out;
+ });
+ console.log('Sanchez single axle',JSON.stringify(rows));
+ for(const row of rows){
+  expect(row.front>0).toBe(row.frontOnly&&!row.lifted);
+  expect(row.rear>0).toBe(!row.frontOnly&&!row.lifted);
+  const neutral=rows.find(r=>r.frontOnly===row.frontOnly&&r.lifted===row.lifted&&r.input===0)!;
+  if(row.input===null){
+   // Bike.cpp:2045-2087 at +/-0.45 radians, zero skill and the
+   // stock Sanchez balance points and multipliers.
+   const pitchDelta=row.lifted?0:row.frontOnly?-.14438637:.02901955;
+   expect(neutral.pitchRate-row.pitchRate).toBeCloseTo(pitchDelta,5);
+   continue;
+  }
+  if(row.frontOnly){
+   if(row.input)expect(Math.abs(row.side)).toBeGreaterThan(1);
+   expect(row.spin-neutral.spin).toBeCloseTo(row.expectedSpin-neutral.expectedSpin,6);
+   continue;
+  }
+  if(row.steer)expect(Math.sign(row.bar)).toBe(-row.steer);
+  else expect(Math.abs(row.bar)).toBe(0);
+  // Subtract the small steady reaction from the asymmetric tyre contacts.
+  expect(row.yaw-neutral.yaw).toBeCloseTo(row.expectedYaw,6);
+  expect(row.side-neutral.side).toBeCloseTo(row.expectedSide,8);
+ }
+});

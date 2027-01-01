@@ -24,6 +24,7 @@ export class ScmOnscreenTimer {
   private readonly counterOwners = new Map<OnscreenCounter, object>();
   /** Presentation snapshot for the two gym rows, valid only for the lifetime of the pair. */
   gymWeight?: number;
+  get gymOwner() { return this.gymWeight === undefined ? undefined : this.counterOwners.get(this.counters[1]); }
   clock = clockInit();
   readonly counters = [counterInit(), counterInit(), counterInit(), counterInit()];
   /** m_bDisplay, set by ProcessForDisplay when anything is to be drawn. */

@@ -22,6 +22,7 @@ for(const [name,Vehicle]of [['bike',WorldBike],['boat',WorldBoat],['aircraft',Wo
  });
  for(const byPlayer of[false,true])test(`${name} hands its expired timer's creator to the pending explosion: ${byPlayer}`,()=>{
   const target={health:0,occupied:false,wrecked:false,modelId:487,motorbike:true,throttle:1,bombTimerMs:16,bombDetonatedByPlayer:byPlayer,explosionByPlayer:!byPlayer,stepDt:1/50,frozen:false,sim:{worldFocus:{x:0,y:0,z:0}},root:{visible:true},body:{translation:()=>({x:400,y:0,z:0}),setEnabled(){},isEnabled:()=>false,linvel:()=>({x:0,y:0,z:0}),setLinvel(){}},clumpAlpha:new NativeClumpAlpha(()=>{}),scorch(){},collisionDamage(){},collisionKnockOff(){},impactVelocity:new Vector3(),burn:()=>false}as any;
+  if(Vehicle===WorldBoat)Object.assign(target,{water:{buoyancy:8},handling:{values:{mass:1000}}});
   if(Vehicle===WorldPlane){
    // The timed blast is the second BlowUpCar on a descending Maverick.
    Object.assign(target,{helicopter:true,heliPilot:{mission:58},destroyed:(WorldPlane.prototype as any).destroyed});

@@ -58,7 +58,10 @@ test('provoking a war in Ballas turf starts the waves: attackers arrive, and cle
  // Three kills' worth of provocation: the war starts in the zone the player stands in.
  await page.evaluate(()=>{(window as any).__game.gangWars().provocation=3;});
  await expect.poll(async()=>(await state()).gangWars.state,{timeout:5000}).toBe(1);
+ const history=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.messages.previousBriefs
+  .flatMap((entry:any)=>entry?.key.startsWith('GW_')?[entry.key]:[]));
  const started=(await state()).gangWars;
+ expect(await history()).toEqual(['GW_PROV']);
  expect(started.gang1).toBe(0);expect(started.zone).toBeTruthy();
  // The first wave stands within the 10 s wait plus loading; its attackers are armed gang peds on the kill task.
  await expect.poll(async()=>(await state()).gangWars.state,{timeout:60000}).toBe(2);
@@ -83,6 +86,7 @@ test('provoking a war in Ballas turf starts the waves: attackers arrive, and cle
  // Clearing the wave moves 30 % of the Ballas strength to the Families and readies the second wave.
  for(const p of wave)await page.evaluate(id=>(window as any).__game.killPed(id),p.id);
  await expect.poll(async()=>(await state()).gangWars.state,{timeout:20000}).toBe(3);
+ expect(await history()).toEqual(['GW_CLR1','GW_PROV']);
  const after=await strengths();
  expect(after.ballas).toBe(Math.trunc(before.ballas*.7));expect(after.grove).toBe(before.grove+before.ballas-after.ballas);
  expect((await state()).player.health).toBeGreaterThan(0);

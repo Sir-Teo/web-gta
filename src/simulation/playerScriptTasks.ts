@@ -81,6 +81,7 @@ export interface PlayerTaskBody{
 }
 export interface PlayerTaskWorld extends PlayerTripWorld{
  /** A clip from the script's animation block (PED is ped.ifp). */
+ loadedAnimation?(file:string,name:string):NativeAnimation|undefined;
  animation(file:string,name:string):Promise<NativeAnimation|undefined>;
  /** CTaskComplexEnterCarAsDriver on the player: his own walk to the door and get-in (CarEntry) for the car a script
   * handle names; false when it cannot begin. */
@@ -177,7 +178,7 @@ export class PlayerScriptTasks{
  private sequence?:{orders:ScriptedPedOrder[];at:number;repeat:boolean;sequence:boolean};
  private running?:Running;
  private trip?:PlayerAnyMeans;
- /** A clip left on its last frame, which the next task lets go. */
+ /** A clip left on its last frame until the next task takes over. */
  private held?:string;
  /** A clip ending during physics stays visible through the next SCM step. */
  private finishedAnimation?:string;
@@ -215,6 +216,10 @@ export class PlayerScriptTasks{
   this.finishedAnimation=undefined;
   if(view?.reactionName===clip)view.clearReaction();
  }
+ private releaseHeld(view:PlayerTaskBody['view']){
+  if(this.held!==undefined&&view?.reactionName===this.held)view.clearReaction();
+  this.held=undefined;
+ }
  /** A TASK_PLAY_ANIM_NON_INTERRUPTABLE clip runs on him: the in-air event's fall and landing do not take over. */
  get uninterruptable(){return this.running?.kind==='playAnim'&&this.running.uninterruptable;}
  give(order:ScriptedPedOrder,body:PlayerTaskBody){return this.giveSequence([order],false,body,false);}
@@ -226,8 +231,17 @@ export class PlayerScriptTasks{
   const first=orders[start],highPriority=!sequence&&(first?.kind==='die'||first?.kind==='mobilePhone'||first?.kind==='playAnim'&&first.loop);
   if(this.world.jetpackRunning?.()&&!highPriority)return false;
   this.releaseFinishedAnimation(body.view);
-  // CTaskSimpleAnim::MakeAbortable on the command event: the clip the old task plays blends out, a looped one too.
-  if(this.running?.kind==='playAnim'&&body.view?.reactionName===this.running.clip)body.view.clearReaction();
+  // Consecutive TASK_PLAY_ANIM commands can arrive while the current
+  // hold-last clip is still playing. Keep it through the loading tick,
+  // just like two steps in a sequence. A dropped grip here makes CJ
+  // stand up for a frame at each reversal of the bench press.
+  const incoming=first?.kind==='playAnim';
+  if(!incoming)this.releaseHeld(body.view);
+  const old=this.running;
+  if(old?.kind==='playAnim'&&body.view?.reactionName===old.clip){
+   if(incoming&&old.hold&&!old.release)this.held=old.clip;
+   else body.view.clearReaction();
+  }
   this.trip=undefined;
   this.sequence={orders:[...orders],at:Math.min(Math.max(0,start),orders.length),repeat,sequence};
   // A replacement waits behind a held fall, a reserved door (810),
@@ -274,12 +288,13 @@ export class PlayerScriptTasks{
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
   this.releaseFinishedAnimation(body.view);
+  this.releaseHeld(body.view);
   const clip=this.animation;
   if(clip!==undefined&&body.view?.reactionName===clip)body.view.clearReaction();
   this.endCarTask();
   this.endJetpackTask(true);
   if(this.running?.kind==='jump'&&this.running.started)this.world.cancelJump?.();
-  this.running=undefined;this.sequence=undefined;this.held=undefined;this.generation++;
+  this.running=undefined;this.sequence=undefined;this.generation++;
  }
  private next(body:PlayerTaskBody){
   // The parent keeps the sequence cursor until its last subtask finishes.
@@ -330,7 +345,10 @@ export class PlayerScriptTasks{
   if(this.running?.kind==='jump'&&this.running.started)this.world.cancelJump?.();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
   this.running=undefined;this.generation++;
-  if(this.held!==undefined){if(body.view?.reactionName===this.held)body.view.clearReaction();this.held=undefined;}
+  // Keep the last frame across the load and first tick of consecutive
+  // clips. BASKETB +10498 takes the landing branch if it sees neither
+  // the launch nor the glide during this handoff.
+  if(order.kind!=='playAnim')this.releaseHeld(body.view);
   if(order.kind==='goToCoordAnyMeans'){
    this.trip=new PlayerAnyMeans(order,this.world);
    order=this.trip.start();
@@ -359,6 +377,9 @@ export class PlayerScriptTasks{
     this.running=own;
     const generation=this.generation;
     if(order.file.toLowerCase()==='ped'&&body.view?.hasReaction(clip)){own.phase='ready';break;}
+    // A second SCM pass can inspect this task before the next microtask.
+    const ready=this.world.loadedAnimation?.(order.file,order.name);
+    if(ready&&body.view){body.view.installReactions({[clip]:ready});own.phase='ready';break;}
     void this.world.animation(order.file,order.name).then(animation=>{
      if(this.generation!==generation||this.running!==own)return;
      if(!animation||!body.view){own.phase='playing';own.remaining=0;return;}
@@ -771,11 +792,13 @@ export class PlayerScriptTasks{
     // player outside without sending another task to replace the loop.
     const view=body.view;
     if(body.onFoot&&!o.startedOnFoot&&o.loop&&!o.uninterruptable){
+     this.releaseHeld(view);
      if(o.phase==='playing'&&view?.reactionName===o.clip)view.clearReaction();
      this.next(body);
      return undefined;
     }
     if(o.phase==='loading')return {kind:'hold'};
+    this.releaseHeld(view);
     const starting=o.phase==='ready'&&view;
     if(starting){
      this.releaseFinishedAnimation(view);

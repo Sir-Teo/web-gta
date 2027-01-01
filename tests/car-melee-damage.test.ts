@@ -61,11 +61,11 @@ test('a strong car divides by twelve, invisible dents do not suppress NPC damage
  expect(weaponEvent.mock.calls).toEqual([['ped',{weapon:0,source:{ped}}]]);
 });
 
-test('the player driver takes scaled intensity and the player share of an NPC hit',async()=>{
+test('the player driver takes full intensity before the player share of an NPC hit',async()=>{
  const {car,hitDoor}=await greenwood();
  car.occupied=true;
  hitDoor(6,0,{});
- expect(car.health).toBe(995.5359497070312);
+ expect(car.health).toBe(995.2122802734375);
 });
 
 test('a front strike uses the struck side and checks bonnet and glass separately',()=>{

@@ -19,17 +19,20 @@ export interface AircraftImpactMotion extends PropMotion {
 
 const perFrame=(v:Vec3)=>({x:v.x/50,y:v.y/50,z:v.z/50});
 
+/** PC Physical.cpp:2472 and Android 0x4a6194. Only an initiating
+ * tractor replaces the other vehicle's heavy multiplier. */
+export function vehicleImpactMassFactor(motion:AircraftImpactMotion,initiator?:AircraftImpactMotion){
+ return initiator?.towedMass!==undefined?
+  Math.fround(Math.fround(initiator.mass+initiator.towedMass)/initiator.mass):motion.heavy?2:1;
+}
+
 /** Android CPhysical::ApplyCollision (0x4a6168, 0x4a6224, 0x4a645c–0x4a64bc,
  * 0x4a68d8–0x4a6934). SET_CAR_HEAVY normally doubles both mass terms.
  * The division by this factor at 0x4a6cfc is for ApplyForce,
  * after the two damage intensities have already been written. */
 export function vehicleImpactBody(motion:AircraftImpactMotion,point:Vec3,initiator?:AircraftImpactMotion,extra?:Vec3):CollisionBody{
- const {center,move,turn,mass,turnMass,heavy,hitWall,elasticity}=motion;
- // Only a tractor initiating the collision replaces the other vehicle's
- // multiplier (0x4a6194–0x4a61ac, 0x4a63d8). The trailer's +0x638
- // backlink is never consulted (CTrailer::SetTowLink 0x6d2d68–0x6d2d8c).
- const factor=initiator?.towedMass!==undefined
-  ?Math.fround(Math.fround(initiator.mass+initiator.towedMass)/initiator.mass):heavy?2:1;
+ const {center,move,turn,mass,turnMass,hitWall,elasticity}=motion;
+ const factor=vehicleImpactMassFactor(motion,initiator);
  return {mass:mass*factor,turnMass:turnMass*factor,elasticity:elasticity??VEHICLE_ELASTICITY,hitWall,
   offset:{x:point.x-center.x,y:point.y-center.y,z:point.z-center.z},
   moveSpeed:extra?{x:(move.x+extra.x)/50,y:(move.y+extra.y)/50,z:(move.z+extra.z)/50}:perFrame(move),turnSpeed:perFrame(turn)};

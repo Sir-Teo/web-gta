@@ -75,6 +75,49 @@ test('a moving combine cuts a marked TRUTH2 plant and turns its reel while the s
   const w=(window as any).__game.missionForProfiling().runtime.world;
   for(const h of peds)w.freezePedPosition(h,true);
  },peds);
+ // The combine shares the engine slot. Observe the voice on the
+ // actual vehicle after service, including its bank and sample choice.
+ await page.waitForFunction(()=>{
+  const views=(window as any).__game.scriptObjectViews();
+  return [2905,2906,2907,2908].every(id=>views.scriptObjectModel(id)?.resident());
+ },undefined,{timeout:20000});
+ await page.waitForFunction(()=>(window as any).__game.state().audio.native?.banks?.slots
+  ?.some(([slot,id]:number[])=>slot===40&&id===69),undefined,{timeout:30000});
+ await page.evaluate(async()=>{
+  const module='/src/audio/native/NativeVehicleAudio.ts';
+  const proto=(await import(/* @vite-ignore */ module)).NativeVehicleAudio.prototype,service=proto.service;
+  const g=(window as any).__game,pool=g.missionForProfiling().runtime.game.objects;
+  const create=pool.createDebris,remove=pool.remove;
+  const parts=new Map<number,{model:number;released:boolean;physical:boolean}>();
+  (window as any).__harvestParts=parts;
+  const fx=g.worldFx(),emit=fx.combineSmoke;
+  (window as any).__harvestPuffs=0;
+  fx.combineSmoke=function(...args:any[]){
+   (window as any).__harvestPuffs++;
+   return emit.apply(this,args);
+  };
+  pool.createDebris=function(model:number,pos:any){
+   const o=create.call(this,model,pos);
+   if(o)parts.set(o.handle,{model,released:false,physical:false});
+   return o;
+  };
+  pool.remove=function(h:number){
+   const part=parts.get(h);
+   if(part){
+    part.released=true;
+    const views=g.scriptObjectViews();
+    part.physical=!!views.groupFor(h)&&!!views.bodyOf(h)?.isDynamic();
+   }
+   return remove.call(this,h);
+  };
+  (window as any).__harvestAudio=[];
+  proto.service=function(input:any){
+   service.call(this,input);
+   if(!input.harvestSound)return;
+   const sound=this.manager.sounds.find((s:any)=>s.inUse&&s.entity===this&&s.event===115);
+   (window as any).__harvestAudio.push({model:this.modelId,slot:sound?.slot,sample:sound?.sound,registered:!!sound?.physical});
+  };
+ });
  const sample=()=>page.evaluate(({h,crop,peds})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),v=m.vehicles.entity(h),w=m.runtime.world;
   const t=m.runtime.active.find((slot:any)=>slot.thread.name==='TRUTH2')?.thread;
@@ -83,7 +126,7 @@ test('a moving combine cuts a marked TRUTH2 plant and turns its reel while the s
   const local=v.car.nativeFrameMatrix('misc_a').invert().multiply(v.car.nativeFrameMatrix('misc_b')).elements;
   const velocity=v.car.body.linvel();
   return {time:g.gameTimeMs(),angle:Math.atan2(local[6],local[5]),speed:Math.hypot(velocity.x,velocity.z),position:w.vehiclePosition(h),seated:w.pedVehicle(1)===h,
-   actors:peds.map(id=>m.peds.exists(id)),header:frame('misc_a'),reel:frame('misc_b'),chassis:frame('chassis'),
+   puffs:(window as any).__harvestPuffs,parts:[...(window as any).__harvestParts.values()],audio:(window as any).__harvestAudio,actors:peds.map(id=>m.peds.exists(id)),header:frame('misc_a'),reel:frame('misc_b'),chassis:frame('chassis'),
    plant:m.world.closestWorldObjectOfType(crop,1,'grassplant'),remaining:m.runtime.globals.getInt32(28044,true),
    damaged:t?.locals.getInt32(91*4,true),marker:m.runtime.game.radar.index(t?.locals.getInt32(43*4,true))>=0,
    faults:g.state().subsystemFaults};
@@ -92,7 +135,7 @@ test('a moving combine cuts a marked TRUTH2 plant and turns its reel while the s
  await expect.poll(async()=>(await sample()).time-start.time).toBeGreaterThan(900);
  const before=await sample();
  console.log('parked',JSON.stringify(before));
- expect(before).toMatchObject({seated:true,actors:[true,true],plant:{damaged:false},damaged:0,remaining:44,marker:true,faults:[]});
+ expect(before).toMatchObject({parts:[],audio:[],seated:true,actors:[true,true],plant:{damaged:false},damaged:0,remaining:44,marker:true,faults:[]});
  expect(before.speed).toBeLessThan(.5);
  await page.evaluate(h=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
@@ -102,10 +145,19 @@ test('a moving combine cuts a marked TRUTH2 plant and turns its reel while the s
  await page.keyboard.down('KeyW');
  try{
   await expect.poll(sample,{timeout:6500,intervals:[90]}).toMatchObject({seated:true,actors:[false,true],plant:{damaged:true},damaged:1,remaining:43,marker:false,faults:[]});
+  await expect.poll(async()=>(await sample()).audio).toEqual([{model:532,slot:40,sample:4,registered:true}]);
   const cut=await sample();
   console.log('cut',JSON.stringify(cut));
   const delta=cut.angle-before.angle;
   expect(Math.atan2(Math.sin(delta),Math.cos(delta))).toBeLessThan(-.01);
+  // A batch can reclaim a slot before the next render. At least one
+  // object must have reached the live scene with dynamic collision.
+  await expect.poll(async()=>(await sample()).parts).toMatchObject(
+   [2906,2907,2905,2908,2905,2906].map(model=>({model,released:true})));
+  const end=await sample();
+  expect(end.parts.some(part=>part.physical)).toBe(true);
+  expect(end.puffs).toBe(7);
+  expect(end.faults).toEqual([]);
   await page.screenshot({path:info.outputPath('harvest.png')});
  }finally{await page.keyboard.up('KeyW');}
 });

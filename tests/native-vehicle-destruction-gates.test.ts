@@ -34,8 +34,10 @@ for(const [index,row]of fixture.stores.entries())test(`captured destruction stor
 });
 for(const [name,Vehicle]of [['bike',WorldBike],['boat',WorldBoat],['plane',WorldPlane]]as const)for(const protectedNow of[false,true])test(`${name}: a healed armed vehicle ${protectedNow?'refuses':'completes'} destruction at timer expiry`,()=>{
  const target=vehicle(name,{health:300,bombTimerMs:16,canBeDamaged:!protectedNow,bombDetonatedByPlayer:true,stepDt:1/50,frozen:false,root:{visible:true},clumpAlpha:new NativeClumpAlpha(()=>{}),collisionDamage(){},collisionKnockOff(){},impactVelocity:new Vector3(),burn:()=>false});
+ if(Vehicle===WorldBoat)Object.assign(target,{water:{buoyancy:8},handling:{values:{mass:1000}}});
  // The blast timer completes an existing crash mission.
  if(Vehicle===WorldPlane)target.planePilot.mission=57;
  let exploded:boolean;if(Vehicle===WorldPlane)exploded=WorldPlane.prototype.afterStep.call(target);else{(Vehicle.prototype.beforeStep as any).call(target,1/50);exploded=(Vehicle.prototype.afterStep as any).call(target);}
  expect(target.bombTimerMs).toBe(0);expect(exploded).toBe(!protectedNow);expect(target.health).toBe(protectedNow?300:0);expect(target.explosionByPlayer).toBe(!protectedNow);
+ if(Vehicle===WorldBoat)expect(target.water.buoyancy).toBe(protectedNow?8:Math.fround(7.992));
 });

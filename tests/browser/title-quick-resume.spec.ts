@@ -35,7 +35,15 @@ test('touch Resume prefers the casino checkpoint, manual Load and New Game stay 
  expect(quick).toMatchObject({money:5000,script:'BLACKJ',kind:2,checksum:expect.any(Number)});
  expect(quick.area).toBeGreaterThan(0);
  const resume=button(page,'Resume'),start=button(page,'Start Game');
+ const drivers=()=>page.evaluate(()=>(window as any).__game.state().occupants);
+ const loads=new Set<string>();
+ page.on('request',request=>{
+  const path=new URL(request.url()).pathname;
+  if(path.endsWith('/play/audio/banks.json'))loads.add('audio');
+  if(path.endsWith('/play/vehicles/greenwood/manifest.json'))loads.add('car');
+ });
  const title=async()=>{
+  loads.clear();
   await page.reload();
   await expect(start).toBeEnabled({timeout:45000});
   await expect(resume).toBeVisible();
@@ -46,6 +54,7 @@ test('touch Resume prefers the casino checkpoint, manual Load and New Game stay 
    return g?.sim.money===money&&s.lighting.area===area&&g.sim.player.grounded&&!s.fadeAlpha&&!s.terrainHold&&g.missionForProfiling()?.playerControl;
   },{money,area},{timeout:45000});
   await expect(page.locator('#title-resume')).toHaveJSProperty('hidden',true);
+  await expect.poll(drivers,{timeout:15000}).toMatchObject({ready:true,error:null});
  };
  await title();
  await start.tap();
@@ -55,6 +64,10 @@ test('touch Resume prefers the casino checkpoint, manual Load and New Game stay 
  await button(page,'Load Game').tap();
  await slots(page,'Load Game');
  await button(page,'Slot 8 Saved game').tap();
+ // Load replaces the document. Even after browsing both lists, the title
+ // should not have started a second set of gameplay downloads.
+ expect([...loads]).toEqual([]);
+ expect(await drivers()).toMatchObject({ready:false,error:null});
  await button(page,'Load selected game').tap();
  await playing(1088,0);
  await title();
@@ -63,6 +76,8 @@ test('touch Resume prefers the casino checkpoint, manual Load and New Game stay 
   const g=(window as any).__game;
   return g?.missionForProfiling()?.runtime.active.some((a:any)=>a.thread.name==='INTRO');
  },undefined,{timeout:45000});
+ await expect.poll(()=>[...loads].sort()).toEqual(['audio','car']);
+ await expect.poll(drivers,{timeout:15000}).toMatchObject({ready:true,error:null});
  expect([1011,1088,5000]).not.toContain(await page.evaluate(()=>(window as any).__game.sim.money));
  await expect(page.locator('#title-resume')).toHaveJSProperty('hidden',true);
  await title();

@@ -21,12 +21,36 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
   return g.weapons().seatedPeds(true).find((t:any)=>t.rider===r)?.hitSpheres?.()?.length??0;
  },rider);
  expect(await exposed()).toBe(0);
+ const windows=()=>page.evaluate(c=>{
+  const car=(window as any).__game.missionForProfiling().vehicles.entity(c).car;
+  return ['rf','lf','rr','lr'].map(slot=>{
+   let visible=0,hidden=0;
+   car.root.getObjectByName('door_'+slot+'_dummy')?.traverse((node:any)=>{
+    if(node.isMesh)for(const material of [node.material].flat())material.visible?visible++:hidden++;
+   });
+   return {visible,hidden};
+  });
+ },made.car);
+ const closed=await windows();
+ expect(closed[0].visible).toBeGreaterThan(0);
  const arm=await page.evaluate(({h,c,t,op})=>{
   const m=(window as any).__game.missionForProfiling(),{world:w}=m.runtime;
   w.freezeVehiclePosition(c,true);w.freezeVehiclePosition(t,true);
   const body=m.vehicles.entity(t).car.body,turn={x:0,y:Math.SQRT1_2,z:0,w:Math.SQRT1_2};
   body.setRotation(turn,true);body.setNextKinematicRotation(turn);
   const at=body.translation();
+  // Fix just the first body-hit tyre draw. Keep the actual ray, damage
+  // guards, hit point, wheel selection and crew event path live.
+  const vehicle=m.vehicles.entity(t),damage=vehicle.damage;
+  vehicle.damage=function(...args:any[]){
+   if(args[4]?.weapon!==32)return damage.apply(this,args);
+   delete vehicle.damage;
+   const random=Math.random;
+   try{
+    Math.random=()=>0;
+    return damage.apply(this,args);
+   }finally{Math.random=random;}
+  };
   w.givePedWeapon(h,32,3);w.setPedAccuracy(h,100);
   w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:.25,y:0,z:0,radius:25,type:4,rightHandCarSeat:true,fireRate:100},op);
   return {status:w.scriptTaskStatus(h,op),type:w.pedActiveWeapon(h).type,ammo:w.pedWeaponAmmo(h,32),aim:{x:at.x,y:at.y,z:at.z-.25}};
@@ -35,12 +59,16 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
  const taskStatus=()=>page.evaluate(([h,op])=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(h,op),[rider,DRIVE_BY]);
  await expect.poll(taskStatus).toBe(1);
  await expect.poll(exposed).toBe(12);
+ const opened=await windows();
+ expect(opened.slice(1)).toEqual(closed.slice(1));
+ expect(opened[0].hidden).toBeGreaterThan(closed[0].hidden);
+ expect(opened[0].visible).toBeGreaterThan(0);
  const armedAt=await page.evaluate(()=>(window as any).__game.gameTimeMs() as number);
  await page.waitForFunction(start=>(window as any).__game.gameTimeMs()-start>1000,armedAt);
  expect(await page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).driveBy.shots,rider)).toBe(0);
  await page.evaluate(({h,t,op})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
-  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:.25,y:0,z:0,radius:25,type:8,rightHandCarSeat:true,fireRate:100},op);
+  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:.25,y:0,z:0,radius:25,type:8,rightHandCarSeat:false,fireRate:100},op);
  },{h:rider,t:made.target,op:DRIVE_BY});
  // The shooting flag pulses for one simulation step and can clear before a browser frame observes it.
  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h)?.driveBy?.shots>0,rider,{timeout:60000});
@@ -55,13 +83,36 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
  },{h:rider,t:made.target});
  const spent={shots:3,ammo:0,damageWeapon:32,modelReady:true,byRider:true,byAnyPed:true,byAnyVehicle:false};
  await expect.poll(firing,{timeout:20000}).toEqual(spent);
+ const wheels=await page.evaluate(t=>Array.from((window as any).__game.missionForProfiling().vehicles.entity(t).damageState.wheels),made.target);
+ expect(wheels).toContain(1);
  await page.waitForTimeout(1000);
  expect(await firing()).toEqual(spent);
- await page.evaluate(t=>{
-  const body=(window as any).__game.missionForProfiling().vehicles.entity(t).car.body,at=body.translation(),away={...at,z:at.z-50};
-  body.setTranslation(away,true);body.setNextKinematicTranslation(away);
- },made.target);
- await expect.poll(()=>page.evaluate(h=>!!(window as any).__game.missionForProfiling().peds.entity(h).driveBy,rider)).toBe(false);
+ const tail=await page.evaluate(async({t,h})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),passenger=m.peds.entity(h),task=passenger.driveBy;
+  const body=m.vehicles.entity(t).car.body,at=body.translation(),away={...at,z:at.z-50};
+  const deadline=g.gameTimeMs()+3000,start=task.seconds,hold=task.poseSeconds;
+  const key=`script:${passenger.car.car.body.handle}:${passenger.seat}`;
+  const view=g.occupants().views.get(key).view,update=view.updateVehicle;
+  const fades:number[]=[];
+  view.updateVehicle=function(frame:unknown,pose:any){
+   if(pose.overlay?.clip==='car_sitp'&&pose.overlay.amount>0&&!pose.passengerTorso)fades.push(pose.overlay.amount);
+   return update.call(this,frame,pose);
+  };
+  try{
+   body.setTranslation(away,true);body.setNextKinematicTranslation(away);
+   while(passenger.driveBy===task&&g.gameTimeMs()<deadline)
+    await new Promise(requestAnimationFrame);
+  }finally{delete view.updateVehicle;}
+  return {hold,elapsed:task.seconds-start,returned:!passenger.driveBy,duration:task.returnDuration,fades,
+   pose:task.poseSeconds,blend:task.poseBlend,shots:task.shots,side:task.side};
+ },{t:made.target,h:rider});
+ expect(tail).toMatchObject({returned:true,blend:0,shots:3,side:'right'});
+ expect(await windows()).toEqual(opened);
+ expect(tail.duration).toBeGreaterThan(tail.hold);
+ expect(tail.pose).toBe(tail.duration);
+ expect(tail.fades.length).toBeGreaterThan(0);
+ expect(tail.fades).toEqual([...tail.fades].sort((a,b)=>a-b));
+ expect(tail.elapsed).toBeCloseTo(tail.duration-tail.hold+.25,1);
  await expect.poll(taskStatus).toBe(7);
  expect(await shooting()).toBe(false);
  const faults:string[]=[];page.on('console',m=>{if(m.type()==='error'&&m.text().includes('scriptDriveBys'))faults.push(m.text());});
@@ -69,8 +120,8 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),victim,{timeout:60000});
  const retasked=await page.evaluate(({h,t,car,op})=>{
   const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,r=m.peds.entity(h);
-  const order=(targetPed:number,targetVehicle:number,radius:number)=>w.givePedScriptedTask(h,{
-   kind:'driveBy',targetPed,targetVehicle,x:0,y:0,z:0,radius,type:0,rightHandCarSeat:true,fireRate:100,
+  const order=(targetPed:number,targetVehicle:number,radius:number,type=0)=>w.givePedScriptedTask(h,{
+   kind:'driveBy',targetPed,targetVehicle,x:0,y:0,z:0,radius,type,rightHandCarSeat:true,fireRate:100,
   },op);
   w.setPedAmmo(h,32,3);
   order(-1,-1,50);const pointTask=r.driveBy;
@@ -81,9 +132,21 @@ test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, a
   order(-1,car,100);const replacedCar=r.driveBy!==carTask&&r.driveBy.radius===100;
   order(t,-1,60);const pedTask=r.driveBy;
   order(t,car,100);const keptPed=r.driveBy===pedTask&&r.driveBy.target.handle===t&&r.driveBy.radius===60;
-  return {keptPoint,keptPointAgainstVehicle,cleared,replacedCar,keptPed};
+  // CAT3's stopped-cab order (1291175) can still be running when
+  // 1288035 requests a lower frequency and an offset behind the same ped.
+  w.clearPedTasks(h);
+  w.setPedAccuracy(h,40);
+  order(t,-1,150,8);
+  const initial=r.driveBy;
+  w.setPedAccuracy(h,20);
+  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:t,targetVehicle:-1,x:0,y:-5,z:0,
+   radius:30,type:8,rightHandCarSeat:true,fireRate:50},op);
+  const repeated={same:r.driveBy===initial,accuracy:r.accuracy,rate:r.driveBy.fireRate,
+   radius:r.driveBy.radius,offset:r.driveBy.target.offset};
+  return {keptPoint,keptPointAgainstVehicle,cleared,replacedCar,keptPed,repeated};
  },{h:rider,t:victim,car:made.target,op:DRIVE_BY});
- expect(retasked).toEqual({keptPoint:true,keptPointAgainstVehicle:true,cleared:true,replacedCar:true,keptPed:true});
+ expect(retasked).toEqual({keptPoint:true,keptPointAgainstVehicle:true,cleared:true,replacedCar:true,keptPed:true,
+  repeated:{same:true,accuracy:20,rate:100,radius:150,offset:{x:0,y:0,z:0}}});
  await page.evaluate(t=>(window as any).__game.missionForProfiling().runtime.world.deletePed(t),victim);
  await page.evaluate(({rider,car})=>{
   const m=(window as any).__game.missionForProfiling(),{x,y,z}=m.vehicles.positionOf(car);
@@ -112,9 +175,10 @@ test('a zero-offset drive-by traces through the live target spine, not its scrip
  });
  await page.waitForFunction(({car,target})=>{
   const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(target);
-  // The skeleton can load during the landing animation. Wait for a
-  // standing pose so the spine and the script origin are distinct targets.
+  // The spine can cross the height threshold on the way down, before
+  // FALL_land crouches. Freeze only after the target has finished landing.
   return m.vehicles.entity(car)?.car.body.isEnabled()&&p?.view.hasHitSpheres&&!p.collisionWait
+   &&p.actor.player.grounded&&!p.air&&p.landing===undefined
    &&p.view.bonePosition(3)?.y>m.runtime.world.pedPosition(target).z+.2;
  },made,{timeout:30000});
  const rider=await page.evaluate(car=>(window as any).__game.missionForProfiling().peds.createInCar(8,'MALE01',car,0),made.car);
@@ -285,4 +349,52 @@ for(const [model,expected] of [[481,1],[461,1],[471,3],[400,3]])test('incoming m
  expect(actual).toBeCloseTo(expected,4);
  const bike=await page.evaluate(()=>!!(window as any).__game.pedestrians().playerRide()?.bike);
  expect(bike).toBe(expected===1);
+});
+
+test('a passenger spends one shotgun shell and multiple pellets strike the same car',async({page})=>{
+ test.setTimeout(180000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ const cars=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.state().player.position;
+  const create=(x:number)=>m.vehicles.create(400,{x:p.x+x,y:-p.z+8,z:-100},0);
+  return {car:create(8),target:create(15)};
+ });
+ await page.waitForFunction(({car,target})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return [car,target].every(h=>m.vehicles.entity(h)?.car.body.isEnabled());
+ },cars,{timeout:60000});
+ const rider=await page.evaluate(({car,target})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.freezeVehiclePosition(car,true);w.freezeVehiclePosition(target,true);
+  return m.peds.createInCar(7,'MALE01',car,0);
+ },cars);
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),rider,{timeout:60000});
+ const before=await page.evaluate(({h,t})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  const vehicle=m.vehicles.entity(t),damage=vehicle.damage;
+  // Observe dispatch without changing spread, proofs or the damage response.
+  vehicle.shellHits=[];
+  vehicle.damage=function(...args:any[]){
+   const hit=args[4];
+   if(hit?.weapon===25)this.shellHits.push({damage:args[0],point:{...hit.point}});
+   return damage.apply(this,args);
+  };
+  w.givePedWeapon(h,25,1);
+  w.givePedScriptedTask(h,{kind:'driveBy',targetPed:-1,targetVehicle:t,x:0,y:0,z:0,radius:30,type:1,rightHandCarSeat:true,fireRate:90},0x0713);
+  return m.vehicles.entity(t).health;
+ },{h:rider,t:cars.target});
+ const read=()=>page.evaluate(({h,t})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,target=m.vehicles.entity(t);
+  return {shots:m.peds.entity(h)?.driveBy?.shots,ammo:w.pedWeaponAmmo(h,25),weapon:target.lastWeaponDamage,
+   shooter:w.vehicleWasDamagedByPed(t,h),health:target.health,hits:target.shellHits as {damage:number;point:unknown}[]};
+ },{h:rider,t:cars.target});
+ await expect.poll(read,{timeout:30000}).toMatchObject({shots:1,ammo:0,weapon:25,shooter:true});
+ const {health,hits}=await read();
+ expect(hits.length).toBeGreaterThan(1);expect(hits.length).toBeLessThanOrEqual(15);
+ expect(hits.every(h=>h.damage===10)).toBe(true);
+ expect(new Set(hits.map(h=>JSON.stringify(h.point))).size).toBeGreaterThan(1);
+ expect(before-health).toBe(10*hits.length);
+ expect(errors).toEqual([]);
 });

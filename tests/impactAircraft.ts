@@ -12,7 +12,8 @@ const flights=indexFlyingHandling(handling.supplements);
 
 export async function aircraftAssets(id:number){
  const vehicle=definitions.find(v=>v.id===id)!;
- const model=readDff(await publishedArchiveEntry(vehicle.model.toLowerCase()+'.dff'));
+ // Like readModel, tolerate PETROTR's non-finite mesh coordinates.
+ const model=readDff(await publishedArchiveEntry(vehicle.model.toLowerCase()+'.dff'),undefined,id===584);
  return {
   vehicle,model,collision:model.embeddedCollisions![0],collisionSource:undefined,
   handling:handlingForWorldVehicle(handling.records.find(h=>h.name===vehicle.handling)!),

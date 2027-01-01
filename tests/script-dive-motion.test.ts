@@ -5,19 +5,25 @@ import {Vector3} from 'three';
 import {Simulation} from './helpers/groundedSimulation';
 import {readIfp} from '../src/assets/ifp';
 import {rootMotion} from '../src/animation/rootMotion';
-import {pedReactionMotion} from '../src/animation/pedReactionMotion';
+import {evasiveMotion,pedReactionMotion} from '../src/animation/pedReactionMotion';
 import {PlayerScriptTasks,type PlayerTaskBody} from '../src/simulation/playerScriptTasks';
 beforeAll(async()=>RAPIER.init());
 const idle={x:0,y:0,cameraYaw:0,sprint:false,jump:false};
 const clip=readIfp(new Uint8Array(readFileSync('public/play/world/files/animations/ped.ifp'))).animations.find(a=>a.name.toLowerCase()==='ev_dive')!;
 const motion=rootMotion(clip,{track:clip.tracks.findIndex(t=>t.boneId===0&&!!t.translations)});
 
-test('the installed EV_DIVE root curve moves a knocked-down player, with its lateral shift and nonlinear timing',()=>{
+test('the installed EV_DIVE blends forward motion while retaining the lateral swing in the pose',()=>{
  const sim=new Simulation(),scratch=new Vector3();sim.knockdown=6;
  try{
   const first=pedReactionMotion(motion.delta(0,.5,false,scratch),0);expect(first.z).toBeCloseTo(1.39160147);expect(first.z).not.toBeCloseTo(6.74*.5/clip.duration,1);
-  for(let from=0;from<clip.duration;from+=1/60)sim.step(1/60,{...idle,reactionMotion:pedReactionMotion(motion.delta(from,Math.min(clip.duration,from+1/60),false,scratch),0)});
-  expect(sim.player.position.z).toBeCloseTo(6.740234375,2);expect(sim.player.position.x).toBeCloseTo(.1025390625,2);expect(sim.knockdown).toBeGreaterThan(0);expect(sim.player.grounded).toBe(true);
+  // The source contains lateral motion, but association 127 extracts only forward Y.
+  expect(motion.delta(0,clip.duration,false,scratch).x).toBeCloseTo(-.1025390625);
+  for(let i=0;i<clip.duration*60;i++){
+   const to=Math.min(clip.duration,(i+1)/60);
+   sim.step(1/60,{...idle,reactionMotion:evasiveMotion(motion.delta(i/60,to,false,scratch),0,to)});
+   if(i===29)expect(sim.player.position.z).toBeCloseTo(1.273,2);
+  }
+  expect(sim.player.position.z).toBeCloseTo(6.62163,2);expect(sim.player.position.x).toBeCloseTo(0,3);expect(sim.knockdown).toBeGreaterThan(0);expect(sim.player.grounded).toBe(true);
  }finally{sim.dispose();}
 });
 

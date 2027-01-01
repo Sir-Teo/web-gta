@@ -161,13 +161,15 @@ test('reduced traffic gates the random model draw before a patrol or civilian is
  }finally{CHEATS.disable('reducedTraffic');random.mockRestore();}
 });
 
-test.each([596,523])('random patrol %i requires zero stars at selection and after streaming',async model=>{
- let wanted=1;
+test.each([596,523,492])('random traffic %i rechecks patrol eligibility or gang residency while streaming',async model=>{
+ const gang=model===492;
+ let eligible=false;
+ // A patrol needs zero stars. A gang draw needs its own resident even if a patrol is due.
  const here={x:0,y:0,z:0},draw=vi.fn(()=>true),geometry={min:[-1,-2,-1],max:[1,2,1]};
  const bounds=vi.fn(async()=>geometry);
  const spawn=vi.fn(async(_a:unknown,_b:unknown,_c:unknown,publish:()=>boolean)=>{
   expect(publish()).toBe(true);
-  wanted=1;
+  eligible=false;
   expect(publish()).toBe(false);
   return undefined;
  });
@@ -175,9 +177,10 @@ test.each([596,523])('random patrol %i requires zero stars at selection and afte
   sim:{player:{position:here},worldFocus:here,world:{castRayAndGetNormal:()=>({normal:{y:1},timeOfImpact:3})}},
   paths:{areas:new Map([[0,patrolRoad()]]),loadAround:async()=>{}},creation:newCarCreationCache(),
   creationView:()=>({cameraForwardZ:0,cameraFront:{x:1,y:0}}),playerVelocity:()=>({x:0,y:0}),
-  drivers:[],motorcycleDrivers:[],elapsed:0,frameCounter:0,noSpawn:()=>false,wantedLevel:()=>wanted,
+  drivers:[],motorcycleDrivers:[],elapsed:0,frameCounter:0,noSpawn:()=>false,wantedLevel:()=>Number(!eligible),
   fleet:{cars:new Set(),bikes:new Set(),outside:()=>true,trafficDrivers:()=>3,canChangePopulation:()=>true,
-   trafficPick:()=>({modelId:492}),patrolCarDue:draw,trafficCarBounds:bounds,trafficSpaceBlocked:()=>false,
+   trafficPick:()=>({modelId:492,gang:gang?1:undefined}),spawnTrafficCar:spawn,
+   trafficGangModel:(id:number)=>eligible&&id===1?492:undefined,patrolCarDue:draw,trafficCarBounds:bounds,trafficSpaceBlocked:()=>false,
    isTrafficMotorcycle:(id:number)=>id===523,spawnTrafficMotorcycle:spawn},
   spawnPatrol:spawn,patrolMotorcycle:()=>model===523?523:undefined,patrolCarModel:()=>596,
  });
@@ -190,16 +193,17 @@ test.each([596,523])('random patrol %i requires zero stars at selection and afte
  const random=vi.spyOn(Math,'random').mockReturnValue(1/0x80000000);
  try{
   await update(0);
-  expect(draw).toHaveBeenCalled();
+  expect(draw.mock.calls.length>0).toBe(!gang);
   expect(bounds).not.toHaveBeenCalled();
-  wanted=0;
-  bounds.mockImplementationOnce(async()=>{wanted=1;return geometry;});
+  eligible=true;
+  bounds.mockImplementationOnce(async()=>{eligible=false;return geometry;});
   await update(2000);
   expect(bounds).toHaveBeenCalledExactlyOnceWith(model);
   expect(spawn).not.toHaveBeenCalled();
-  wanted=0;
+  eligible=true;
   await update(4000);
   expect(spawn).toHaveBeenCalledOnce();
+  if(gang)expect(draw).not.toHaveBeenCalled();
  }finally{random.mockRestore();}
 });
 

@@ -38,6 +38,22 @@ describe('the cutscene a script loads and runs',()=>{
   run(game,{},instruction(op('LOAD_CUTSCENE'),['D8_ALT']));
   expect(game.cutscene.objects).toEqual([]);
  });
+ test('a scene supplies its offset until the script overrides it, including an explicit origin',()=>{
+  const scene=new ScmGameState().cutscene;
+  const first={x:441.871,y:-60.839,z:1000.67};
+  scene.load('DATE5B');
+  scene.readOffset(first);
+  expect(scene.offset).toEqual(first);
+  scene.setOffset(0,0,0);
+  scene.readOffset(first);
+  expect(scene.offset).toEqual({x:0,y:0,z:0});
+  scene.setOffset(445,-14,1001);
+  scene.clear();
+  scene.load('DATE4B');
+  expect(scene.offset).toEqual({x:0,y:0,z:0});
+  scene.readOffset({x:449,y:-108,z:1000});
+  expect(scene.offset).toEqual({x:449,y:-108,z:1000});
+ });
  test('the script’s own loop is load, wait, start, wait, clear',()=>{
   const game=new ScmGameState();const calls:string[]=[];
   const world={loadCutscene:(name:string)=>{calls.push('load '+name);},startCutscene:()=>{calls.push('start');},

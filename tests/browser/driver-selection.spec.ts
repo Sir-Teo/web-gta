@@ -314,6 +314,201 @@ test('MUSIC1 locks out the player but admits the scripted driver',async({page})=
  },ids),{timeout:10000}).toEqual({driver:ids.ped,ride:ids.near,lock:3,playerLocked:true,errors:[],faults:[]});
 });
 
+for(const model of [492,482])test(`05CA tries a locked handle and opens an unlocked passenger door on retry on model ${model}`,async({page})=>{
+ const ids=await street(page,model);
+ const result=await page.evaluate(async({ped,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,car=m.vehicles.entity(near),p=m.peds.entity(ped);
+  const attempt=async(lock:number)=>{
+   w.setVehicleDoorLock(near,lock);
+   w.givePedScriptedTask(ped,{kind:'enterCarAsPassenger',vehicle:near,time:-1,seat:0},0x05ca);
+   const phases=new Set<string>(),start=g.gameTimeMs();
+   let open=false;
+   do{
+    await new Promise(requestAnimationFrame);
+    if(p.escapeBoarding?.phase)phases.add(p.escapeBoarding.phase);
+    open||=car.doorFullyOpen(3);
+   }while(!m.peds.rideOf(ped)&&w.scriptTaskStatus(ped,0x05ca)!==7&&g.gameTimeMs()-start<12000);
+   return {phases:[...phases],open,busy:g.carEntry().isSeatDoorInUse(car,0),closed:car.doors[3].closed,seat:m.peds.rideOf(ped)?.seat??null};
+  };
+  return {locked:await attempt(2),retry:await attempt(1),errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },ids);
+ console.log('passenger lock',result);
+ expect(result).toEqual({locked:{phases:['align','locked'],open:false,busy:false,closed:true,seat:null},
+  retry:{phases:['align','open','getIn','closeInside'],open:true,busy:false,closed:true,seat:0},errors:[],faults:[]});
+});
+
+test('05CA holds the open passenger door through get-in and closes it before boarding',async({page})=>{
+ const ids=await street(page,492);
+ const result=await page.evaluate(async({ped,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,car=m.vehicles.entity(near),p=m.peds.entity(ped);
+  const entry=g.carEntry(),busy=()=>entry.isSeatDoorInUse(car,0);
+  const enter=()=>w.givePedScriptedTask(ped,{kind:'enterCarAsPassenger',vehicle:near,time:20000,seat:0},0x05ca);
+  w.setVehicleDoorLock(near,3);
+  w.openVehicleDoor(near,3);
+  const start=g.gameTimeMs();
+  enter();
+  while(p.escapeBoarding?.phase!=='getIn'&&g.gameTimeMs()-start<8000)await new Promise(requestAnimationFrame);
+  const interrupted=p.escapeBoarding?.phase==='getIn'&&busy()&&!entry.isSeatDoorInUse(car,'driver');
+  w.clearPedTasks(ped);
+  const released=!busy()&&!m.peds.rideOf(ped)&&!car.doors[3].closed;
+  w.openVehicleDoor(near,3);
+  enter();
+  const phases=new Set<string>();
+  let held=true,partial=false;
+  while(!m.peds.rideOf(ped)&&g.gameTimeMs()-start<16000){
+   const phase=p.escapeBoarding?.phase;
+   if(phase){
+    phases.add(phase);
+    held&&=busy()&&!entry.isSeatDoorInUse(car,'driver')&&car.doors[2].closed;
+    partial||=phase==='closeInside'&&car.doors[3].ratio>0&&car.doors[3].ratio<1;
+   }
+   await new Promise(requestAnimationFrame);
+  }
+  return {interrupted,released,phases:[...phases],held,partial,closed:car.doors[3].closed,busy:busy(),seat:m.peds.rideOf(ped)?.seat,
+   vehicle:w.pedVehicle(ped),lock:w.vehicleDoorLockStatus(near),errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },ids);
+ console.log('passenger entry',result);
+ expect(result).toEqual({interrupted:true,released:true,phases:['align','getIn','closeInside'],held:true,partial:true,closed:true,
+  busy:false,seat:0,vehicle:ids.near,lock:3,errors:[],faults:[]});
+});
+
+for(const model of [492,482])test(`05CA rear passengers use opposite doors while the occupied driver seat stays put on model ${model}`,async({page},info)=>{
+ const ids=await street(page,model);
+ const second=await page.evaluate(({near})=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.runtime.world.warpPedIntoCar(1,near);
+  return m.peds.create(4,19,{x:2479,y:-1733,z:-100}) as number;
+ },ids);
+ await page.waitForFunction(({near,second})=>{
+  const m=(window as any).__game.missionForProfiling(),car=m.vehicles.entity(near);
+  return m.peds.entity(second)?.actor.player.grounded&&car.wheelsOnGround===4&&car.speed2D()<.05;
+ },{...ids,second});
+ const [result]=await Promise.all([page.evaluate(async({ped,second,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,car=m.vehicles.entity(near),entry=g.carEntry();
+  await entry.clips.load(car.animGroup);
+  const people=[second,ped],actors=people.map(h=>m.peds.entity(h));
+  const placeAtDoor=(h:number,i:number)=>{
+   const q=car.worldPoint(entry.seatDoorPoint(car,i+1));
+   w.setPedCoordinates(h,q.x,-q.z,-100);
+  };
+  placeAtDoor(second,0);
+  w.setVehicleDoorLock(near,2);
+  const enter=(h:number,seat:number)=>w.givePedScriptedTask(h,{kind:'enterCarAsPassenger',vehicle:near,time:-1,seat},0x05ca);
+  const phases=[new Set<string>(),new Set<string>()],start=g.gameTimeMs();
+  let both=false,frontClear=true,held=true;
+  const opened=[false,false],partial=[false,false],clips=['',''];
+  const sample=async()=>{
+   await new Promise(requestAnimationFrame);
+   both||=entry.isSeatDoorInUse(car,1)&&entry.isSeatDoorInUse(car,2);
+   frontClear&&=!entry.isSeatDoorInUse(car,0)&&!entry.isSeatDoorInUse(car,'driver')&&car.doors[2].closed&&car.doors[3].closed;
+   actors.forEach((p,i)=>{
+    const task=p.escapeBoarding;
+    if(!task?.phase)return;
+    phases[i].add(task.phase);
+    held&&=task.door===4+i&&entry.isSeatDoorInUse(car,i+1)&&!m.peds.rideOf(people[i]);
+    if(task.phase==='getIn')clips[i]=p.view.vehicleBonePose(3)?.clip??clips[i];
+    opened[i]||=car.doorFullyOpen(4+i);
+    partial[i]||=task.phase==='closeInside'&&car.doors[4+i].ratio>0&&car.doors[4+i].ratio<1;
+   });
+  };
+  enter(second,1);
+  do{await sample();}while(!m.peds.rideOf(second)&&w.scriptTaskStatus(second,0x05ca)!==7&&g.gameTimeMs()-start<9000);
+  const refused={outside:!m.peds.rideOf(second),released:!entry.isSeatDoorInUse(car,1),closed:car.doors[4].closed,phases:[...phases[0]]};
+  phases[0].clear();
+  // The van's two door points are close enough for an idle pedestrian
+  // to be pushed aside. Start the simultaneous approaches together.
+  people.forEach(placeAtDoor);
+  w.setVehicleDoorLock(near,1);
+  enter(second,1);enter(ped,-1);
+  while(people.some(h=>!m.peds.rideOf(h))&&g.gameTimeMs()-start<18000)await sample();
+  return {clips,refused,both,frontClear,held,opened,partial,phases:phases.map(p=>[...p]),driver:w.vehicleDriver(near),
+   seats:people.map(h=>m.peds.rideOf(h)?.seat),released:people.every((_,i)=>!entry.isSeatDoorInUse(car,i+1)&&car.doors[4+i].closed),
+   errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },{...ids,second}),
+ page.waitForFunction(({near})=>{
+  const car=(window as any).__game.missionForProfiling().vehicles.entity(near);
+  return car.doorFullyOpen(4)&&car.doorFullyOpen(5);
+ },ids,{timeout:15000}).then(()=>page.screenshot({path:info.outputPath('rear-doors.png')}))]);
+ const sequence=['align','open','getIn','closeInside'];
+ const clips=model===482?[/van_getin_back_lhs/i,/van_getin_back_rhs/i]:[/car_getin_lhs/i,/car_getin_rhs/i];
+ expect(result).toEqual({clips:clips.map(clip=>expect.stringMatching(clip)),refused:{outside:true,released:true,closed:true,phases:['align','locked']},both:true,frontClear:true,held:true,opened:[true,true],partial:[true,true],
+  phases:[sequence,sequence],driver:1,seats:[1,2],released:true,errors:[],faults:[]});
+});
+
+test('05CA the first passenger keeps a contested rear door until the seat transfer',async({page})=>{
+ const ids=await street(page,492);
+ const second=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  return m.peds.create(4,19,{x:2479,y:-1733,z:-100}) as number;
+ });
+ await page.waitForFunction(({near,second})=>{
+  const m=(window as any).__game.missionForProfiling(),car=m.vehicles.entity(near);
+  return m.peds.entity(second)?.actor.player.grounded&&car.wheelsOnGround===4&&car.speed2D()<.05;
+ },{...ids,second});
+ const result=await page.evaluate(async({ped,second,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),world=m.runtime.world,car=m.vehicles.entity(near),entry=g.carEntry();
+  await entry.clips.load(car.animGroup);
+  const enter=(h:number)=>{
+   const q=car.worldPoint(entry.seatDoorPoint(car,1));
+   world.setPedCoordinates(h,q.x,-q.z,-100);
+   world.givePedScriptedTask(h,{kind:'enterCarAsPassenger',vehicle:near,time:-1,seat:1},0x05ca);
+  };
+  world.setVehicleDoorLock(near,1);
+  const start=g.gameTimeMs();
+  enter(ped);
+  while(m.peds.entity(ped).escapeBoarding?.phase!=='open'&&g.gameTimeMs()-start<5000)
+   await new Promise(requestAnimationFrame);
+  enter(second);
+  let waited=false,stole=false;
+  do{
+   await new Promise(requestAnimationFrame);
+   const other=m.peds.entity(second);
+   waited||=other.order?.waitingSeat===1;
+   stole||=!!other.escapeBoarding;
+  }while((!m.peds.rideOf(ped)||world.scriptTaskStatus(second,0x05ca)!==7)&&g.gameTimeMs()-start<10000);
+  return {waited,stole,first:m.peds.rideOf(ped)?.seat,second:m.peds.rideOf(second)?.seat??null,
+   finished:world.scriptTaskStatus(second,0x05ca)===7,free:!entry.isSeatDoorInUse(car,1),closed:car.doors[4].closed,
+   errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },{...ids,second});
+ expect(result).toEqual({waited:true,stole:false,first:1,second:null,finished:true,free:true,closed:true,errors:[],faults:[]});
+});
+
+test('05CA keeps the door while the entry clips load during suspension rebound',async({page})=>{
+ const ids=await street(page,482);
+ await page.waitForFunction(({near,ped})=>{
+  const m=(window as any).__game.missionForProfiling(),car=m.vehicles.entity(near);
+  return m.peds.entity(ped)?.actor.player.grounded&&car.wheelsOnGround===4&&Math.abs(car.body.linvel().y)<.1;
+ },ids);
+ const result=await page.evaluate(async({ped,near})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,crowd=g.pedestrians();
+  const car=m.vehicles.entity(near),entry=g.carEntry(),p=m.peds.entity(ped);
+  await entry.clips.load(car.animGroup);
+  const q=car.worldPoint(entry.seatDoorPoint(car,1));
+  w.setPedCoordinates(ped,q.x,-q.z,-100);
+  w.setVehicleDoorLock(near,2);
+  w.givePedScriptedTask(ped,{kind:'enterCarAsPassenger',vehicle:near,time:-1,seat:1},0x05ca);
+  // Two physics steps before the loader's promise can resolve. The Burrito
+  // reached 2.69 m/s vertically on its springs in the street replay.
+  const velocity=car.body.linvel();
+  let loading=false,held=false;
+  try{
+   car.body.setLinvel({x:0,y:2.69,z:0},true);
+   crowd.beforeStep(1/60,[]);
+   loading=entry.isSeatDoorInUse(car,1)&&!p.escapeBoarding?.phase&&!car.canStepOut();
+   crowd.beforeStep(1/60,[]);
+   held=entry.isSeatDoorInUse(car,1)&&!!p.escapeBoarding;
+  }finally{car.body.setLinvel(velocity,true);}
+  const phases=new Set<string>(),start=g.gameTimeMs();
+  do{
+   await new Promise(requestAnimationFrame);
+   if(p.escapeBoarding?.phase)phases.add(p.escapeBoarding.phase);
+  }while(w.scriptTaskStatus(ped,0x05ca)!==7&&g.gameTimeMs()-start<6000);
+  return {loading,held,phases:[...phases],released:!entry.isSeatDoorInUse(car,1),
+   closed:car.doors[4].closed,outside:!m.peds.rideOf(ped),errors:m.gaveUp,faults:g.state().subsystemFaults};
+ },ids);
+ expect(result).toEqual({loading:true,held:true,phases:['align','locked'],released:true,closed:true,outside:true,errors:[],faults:[]});
+});
+
 test('05CB completes a locked door attempt even if unlocked, and skips the lock for an open door',async({page})=>{
  const ids=await street(page);
  const result=await page.evaluate(async({ped,near})=>{

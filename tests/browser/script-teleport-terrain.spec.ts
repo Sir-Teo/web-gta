@@ -471,3 +471,44 @@ test('Resume during a delayed transfer to the barber keeps both physics and miss
  expect(landed.time).toBeGreaterThan(before.time);
  expect(landed.height).toBeGreaterThan(11.5);
 });
+
+for(const model of [492,461])test(`a frozen passenger vehicle keeps its scripted height while terrain streams (model ${model})`,async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ await page.waitForFunction(()=>(window as any).__game.state().following.pending===null);
+ const start=await page.evaluate(async model=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const h=m.vehicles.create(model,{x:2414,y:-1659,z:26},0);
+  await m.vehicles.whenSettled(h);
+  w.freezeVehiclePosition(h,true);
+  const driver=m.peds.createInCar(4,'MALE01',h,'driver'),deadline=g.gameTimeMs()+5000;
+  while(!m.peds.settledFor(driver)&&g.gameTimeMs()<deadline)await new Promise(requestAnimationFrame);
+  if(!m.peds.entity(driver))throw Error('Missing mission driver');
+  const f=g.state().following,z=w.vehiclePosition(h).z;
+  w.warpPedIntoCarAsPassenger(1,h,0);
+  return {h,z,x:f.region.x,requests:f.requests,overrides:f.supportOverrides};
+ },model);
+ await page.waitForFunction(start=>{
+  const g=(window as any).__game,s=g.state(),f=s.following;
+  return !s.terrainHold&&f.pending===null&&f.requests>start.requests&&Math.abs(f.region.x-start.x)>40;
+ },start,{timeout:20000});
+ const now=await page.evaluate(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  return {z:w.vehiclePosition(h).z,seat:w.pedInPassengerSeat(h,0),frozen:m.vehicles.entity(h).frozen,
+   overrides:g.state().following.supportOverrides,faults:g.state().subsystemFaults};
+ },start.h);
+ console.log('Frozen passenger',model,start,now);
+ expect(now).toMatchObject({seat:1,frozen:true,faults:[]});
+ expect(now.z).toBeCloseTo(start.z,3);
+ expect(now.overrides).toBe(start.overrides);
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.freezeVehiclePosition(h,false),start.h);
+ await page.waitForFunction(h=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),ride=m.vehicles.entity(h);
+  const p=m.runtime.world.vehiclePosition(h),road=g.groundAt(p.x,-p.y,20);
+  return road!==null&&ride.body.isDynamic()&&p.z>road&&p.z<road+1.5&&
+   (ride.isBike?!ride.airborne:ride.wheelsOnGround>0);
+ },start.h,{timeout:10000});
+});

@@ -97,6 +97,8 @@ export class ScmVehiclePool<Car>{
  exists(handle:number){return this.pool.exists(handle);}
  /** A released handle may still resolve until the car streams out. */
  claim(handle:number){this.worldOwned.delete(handle);}
+ /** Changing the stored mission car returns ownership without CleanUpThisVehicle. */
+ returnToWorld(handle:number){if(this.pool.exists(handle))this.worldOwned.add(handle);}
  scriptOwned(handle:number){return !this.worldOwned.has(handle)&&this.exists(handle);}
  /** The car once its making has settled (CREATE_CHAR_INSIDE_CAR on a car still being built waits for it). */
  async whenSettled(handle:number){await this.pool.whenSettled(handle);return this.entity(handle);}

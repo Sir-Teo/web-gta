@@ -126,8 +126,9 @@ test.each([0,.75])('ped aim keeps the script matrix for sight but only an explic
   expect(task.shots).toBe(1);
   expect(buildingSightClear).toHaveBeenCalledExactlyOnceWith({x:0,y:.5,z:0},position);
   expect(task.aimPoint).toEqual(position);
+  expect(task.carAim).toEqual(offset?position:spine);
   if(offset)expect(pedShotPosition).not.toHaveBeenCalled();
-  else expect(pedShotPosition).toHaveBeenCalledExactlyOnceWith(42);
+  else expect(pedShotPosition).toHaveBeenCalledWith(42);
   const [from,direction]=bulletLine.mock.calls[0],expected=offset?position:spine,t=(expected.z-from.z)/direction.z;
   expect(onShot.mock.calls[0][4]).toMatchObject({start:from,aim:expected});
   expect(from.x+t*direction.x).toBeCloseTo(expected.x,6);
@@ -161,7 +162,7 @@ test('an unqueried ped uses entity sight and spine aim and can change bodies wit
   }
   pending=false;present=false;step();
   expect(task.finished).toBe(true);
-  expect(entityTarget).not.toHaveBeenCalled();expect(spine).toHaveBeenCalledTimes(2);
+  expect(entityTarget).not.toHaveBeenCalled();expect(task.carAim).toEqual(bone);
  }finally{sim.dispose();}
 });
 test.each([1,3] as const)('a ped target can have %i× hitscan reach without extending the firing gate',rayRangeMultiplier=>{
@@ -328,7 +329,7 @@ test.each([false,true])('gang-car rounds propagate native collision pieces to an
  sim.player.position={x:0,y:0,z:-10};sim.playerBody.setTranslation({x:0,y:.9,z:-10},true);sim.playerBody.setNextKinematicTranslation({x:0,y:.9,z:-10});sim.world.step();
  const collider=player?sim.playerCollider:ped,hitPed=vi.fn((..._args:Parameters<ScriptDriveByWorld['hitPed']>)=>true),query=vi.fn((..._args:Parameters<NonNullable<ScriptDriveByWorld['bulletLine']>>)=>({collider,pedPiece:player?7:5,timeOfImpact:5,normal:{x:0,y:0,z:1},featureType:RAPIER.FeatureType.Face,featureId:0}));
  const finish=vi.fn((accepted:boolean)=>{expect(accepted).toBe(true);if(player)expect(sim.damageEvents).toHaveLength(1);else expect(hitPed).toHaveBeenCalledOnce();}),prepare=vi.fn((..._args:Parameters<NonNullable<ScriptDriveByWorld['prepareBulletImpact']>>)=>finish);
- const host={sim,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine:query,hitPed,prepareBulletImpact:prepare},unit={gang:8,car:{car:{body}},shooter:{gunState:{time:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0}};
+ const host={sim,random:()=>.5,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine:query,hitPed,prepareBulletImpact:prepare},unit={gang:8,car:{car:{body}},shooter:{gunState:{time:0,burstLeft:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0}};
  try{
   for(let i=0;i<90&&!unit.shooter.shots;i++)(GangDriveBy.prototype as any).stepShooter.call(host,unit,1/30,sim.player.position);
   expect(unit.shooter.shots).toBe(1);expect(query).toHaveBeenCalledOnce();expect(query.mock.calls[0][3]).toBe(body);expect(prepare).toHaveBeenCalledOnce();expect(prepare.mock.calls[0][4]).toMatchObject({pedType:'GANG9',damageSource:unit.shooter});expect(finish).toHaveBeenCalledExactlyOnceWith(true);
@@ -350,8 +351,8 @@ test.each([0,1,9])('gang %s seated gunner identifies its native gang on an inter
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,.5,0));sim.player.position={x:0,y:0,z:-10};sim.playerBody.setTranslation({x:0,y:.9,z:-10},true);sim.playerBody.setNextKinematicTranslation({x:0,y:.9,z:-10});sim.world.step();
  const hit=vi.fn(),seatedShot=vi.fn<NonNullable<ScriptDriveByWorld['seatedShot']>>(()=>({t:4,victim:'seat',hit}));
  const unit={gang,car:{car:{body},seat:()=>({x:1,y:0,z:0}),worldPoint:(point:{x:number;y:number;z:number})=>({x:body.translation().x+point.x,y:point.y,z:point.z})},
-  shooter:{gunState:{time:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0},shooterGone:false,shooterHealth:100};
- const host={sim,fleet:{cars:[]},units:[unit],gunCache:{info,reloadSeconds:1},bulletLine:()=>null,seatedShot};
+  shooter:{gunState:{time:0,burstLeft:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0},shooterGone:false,shooterHealth:100};
+ const host={sim,random:()=>.5,fleet:{cars:[]},units:[unit],gunCache:{info,reloadSeconds:1},bulletLine:()=>null,seatedShot};
  try{for(let i=0;i<90&&!unit.shooter.shots;i++)(GangDriveBy.prototype as any).stepShooter.call(host,unit,1/30,sim.player.position);
   expect(unit.shooter.shots).toBe(1);expect(seatedShot).toHaveBeenCalledOnce();
   const shooter=seatedShot.mock.calls[0][5]?.shooter;
@@ -368,10 +369,10 @@ test.each(['script','gang'])('the %s muzzle routes native Families and player-gr
  const {npcPedCanDamagePlayer}=await import('../src/ped/nativeNpcPlayerDamage');
  for(const mode of ['Families','group']){
   const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,.5,0));sim.player.position={x:0,y:0,z:-10};sim.playerBody.setTranslation({x:0,y:.9,z:-10},true);sim.playerBody.setNextKinematicTranslation({x:0,y:.9,z:-10});sim.world.step();
-  const shooter={pedType:mode==='Families'?'GANG2':'GANG1'},canDamagePlayer=vi.fn((source:any,weapon:number)=>npcPedCanDamagePlayer(source,weapon,{sameGroup:mode==='group'})),finish=vi.fn(),prepareBulletImpact=()=>finish,bulletLine=()=>({collider:sim.playerCollider,pedPiece:9,timeOfImpact:5,normal:{x:0,y:0,z:1},featureType:RAPIER.FeatureType.Face,featureId:0}),d=newScriptDriveBy({kind:'point',x:0,y:1,z:-10},100,100,true),unit={gang:mode==='Families'?1:0,car:{car:{body}},shooter:{gunState:{time:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0}};
+  const shooter={pedType:mode==='Families'?'GANG2':'GANG1'},canDamagePlayer=vi.fn((source:any,weapon:number)=>npcPedCanDamagePlayer(source,weapon,{sameGroup:mode==='group'})),finish=vi.fn(),prepareBulletImpact=()=>finish,bulletLine=()=>({collider:sim.playerCollider,pedPiece:9,timeOfImpact:5,normal:{x:0,y:0,z:1},featureType:RAPIER.FeatureType.Face,featureId:0}),d=newScriptDriveBy({kind:'point',x:0,y:1,z:-10},100,100,true),unit={gang:mode==='Families'?1:0,car:{car:{body}},shooter:{gunState:{time:0,burstLeft:0,rounds:info.clip,reload:0,active:false},side:'right',shots:0}};
   try{const before=sim.player.health;for(let i=0;i<90&&!(emitter==='script'?d.shots:unit.shooter.shots);i++){
     if(emitter==='script')stepScriptDriveBy(d,unit.car as any,info,1,1/30,{...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine,canDamagePlayer,prepareBulletImpact,random:()=>.5},shooter);
-    else (GangDriveBy.prototype as any).stepShooter.call({sim,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine,canDamagePlayer,prepareBulletImpact},unit,1/30,sim.player.position);
+    else (GangDriveBy.prototype as any).stepShooter.call({sim,random:()=>.5,fleet:{cars:[]},gunCache:{info,reloadSeconds:1},bulletLine,canDamagePlayer,prepareBulletImpact},unit,1/30,sim.player.position);
    }
    expect(canDamagePlayer).toHaveBeenCalledOnce();expect(canDamagePlayer.mock.calls[0][0]).toMatchObject(emitter==='script'?shooter:{...shooter,damageSource:unit.shooter});expect(canDamagePlayer.mock.calls[0][1]).toBe(info.type);expect(sim.player.health).toBe(before);expect(sim.damageEvents).toEqual([]);expect(finish).toHaveBeenCalledExactlyOnceWith(false);
   }finally{sim.dispose();}
@@ -394,6 +395,53 @@ test.each([true,false])('all-direction fire tracks the target around both window
    expect(task.poseSeconds).toBeCloseTo(.2667,4);
    expect(task.shots).toBe(0);
   }
+ }finally{sim.dispose();}
+});
+
+test.each([[2,1],[3,-1]] as const)('style %i aims from the specified window first, even with the target across the roof',(style,side)=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const task=newScriptDriveBy({kind:'point',x:side*10,y:.5,z:0},50,100,true,style);
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>0};
+ const tick=()=>stepScriptDriveBy(task,car,info,1,1/60,world);
+ try{
+  tick();
+  expect(task.aimSide).toBe(style===2?'left':'right');
+  expect(task.gun.toShot).toBeUndefined();
+  tick();
+  expect(task.aimSide).toBe(style===2?'right':'left');
+  expect(task.gun.toShot).toBeGreaterThan(0);
+ }finally{sim.dispose();}
+});
+
+test('a fixed rear clip uses the original inclusive OR test for an in-range target',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const task=newScriptDriveBy({kind:'point',x:0,y:.5,z:-10},50,100,true,6);
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>0};
+ try{
+  for(let i=0;i<30;i++)stepScriptDriveBy(task,car,info,1,1/60,world);
+  expect(task.aimSide).toBe('back');
+  expect(task.shots).toBeGreaterThan(0);
+ }finally{sim.dispose();}
+});
+
+test('a seated gunner follows the moving upper spine with the torso between shots',()=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const position={x:10,y:0,z:0},spine={x:10,y:2,z:-3};
+ const task=newScriptDriveBy({kind:'ped',handle:42,offset:{x:0,y:0,z:0}},50,0,true,8);
+ const world:ScriptDriveByWorld={...pointOnly,sim,cars:()=>[],entityTarget:()=>({position,health:100}),
+  pedShotPosition:()=>spine,hitPed:()=>false,bulletLine:()=>null,random:()=>0};
+ const tick=()=>stepScriptDriveBy(task,car,info,1,1/60,world);
+ try{
+  for(let i=0;i<7;i++)tick();
+  expect(task.torso).toBeUndefined();
+  for(let i=0;i<20;i++)tick();
+  expect(task.torso).toMatchObject({side:true,pitch:0,yaw:expect.closeTo(Math.atan2(3,10),5)});
+  spine.z=3;
+  tick();
+  expect(task.torso!.yaw).toBeGreaterThan(-Math.atan2(3,10));
+  for(let i=0;i<20;i++)tick();
+  expect(task.torso!.yaw).toBeCloseTo(-Math.atan2(3,10),5);
+  expect(task.shots).toBe(0);
  }finally{sim.dispose();}
 });
 
@@ -473,5 +521,136 @@ test('an attached gunner fires on the weapon marker and uses the on-foot burst s
    expect(attack.shotThisStep).toBe(true);
    expect(attack.gun.burstLeft).toBe(Math.trunc(4*rate/30)-1);
   }
+ }finally{sim.dispose();}
+});
+
+test.each([30,50,60])('a drive-by at %i Hz waits for entry and re-aims when the firing window changes',hz=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()),car={car:{body}} as any;
+ const task=newScriptDriveBy({kind:'ped',handle:42,offset:{x:0,y:0,z:0}},150,100,true,8);
+ const position={x:0,y:.5,z:-10},times:number[]=[];
+ // A near-maximum draw at frequency 100 leaves almost no attack delay.
+ // The LOS gate stays closed for the first second, independent of the pose.
+ const world:ScriptDriveByWorld={sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>.99999,
+  entityTarget:()=>({position,health:100}),buildingSightClear:()=>true,onShot:()=>times.push(task.seconds)};
+ const dt=1/hz,tick=()=>stepScriptDriveBy(task,car,info,1,dt,world);
+ try{
+  for(let i=0;i<hz-1;i++)tick();
+  expect(task.aimSide).toBeUndefined();
+  expect(task.poseSeconds).toBe(0);
+  for(let i=0;i<hz&&!times.length;i++)tick();
+  expect(task.aimSide).toBe('front');
+  expect(times[0]).toBeGreaterThanOrEqual(1+.3-dt-1e-6);
+  expect(times[0]).toBeLessThan(1+.3+2*dt);
+  expect(task.gun.burstLeft).toBeGreaterThan(0);
+  // Switch just before the next marker. The current burst cannot fire
+  // straight through the new window. ManageAnim resets to the aim frame.
+  for(let i=0;i<Math.floor(.11*hz);i++)tick();
+  const changed=task.seconds;
+  Object.assign(position,{x:10,z:0});tick();
+  expect(task.gun.burstLeft).toBe(0);
+  expect(task.aimSide).toBe('right');
+  expect(task.poseSeconds).toBeCloseTo(.2667,4);
+  for(let i=0;i<hz&&times.length<2;i++)tick();
+  // The new clip blends at 4/s. ManageAnim must return true (>90%)
+  // before ProcessPed can restart the animation, even with a 100ms timer.
+  expect(times[1]-changed).toBeGreaterThanOrEqual(.9/4+1/30-1e-6);
+  expect(times[1]-changed).toBeLessThan(.9/4+1/30+2*dt);
+ }finally{sim.dispose();}
+});
+
+test.each([[25,15],[26,15],[27,8]])('a rider fires one shell of weapon %i and damages only the first victim with its %i pellets',(type,count)=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const task=newScriptDriveBy({kind:'point',x:12,y:.75,z:0},40,100,true,1);
+ const gun=nativeWeaponInfo(data,type,1)!,weapon={ammo:1};
+ const hitPed=vi.fn(()=>true),onShot=vi.fn(),lines=vi.fn((_from:unknown,_dir:unknown,_range:number,exclude:RAPIER.RigidBody)=>{
+  expect(exclude).toBe(body);
+  return {collider:{handle:lines.mock.calls.length===2?78:77,parent:()=>null},timeOfImpact:8,pedPiece:3} as any;
+ });
+ const world={...pointOnly,sim,cars:()=>[],hitPed,bulletLine:lines,onShot,random:()=>.5};
+ try{
+  for(let i=0;i<120&&!task.shots;i++)stepScriptDriveBy(task,{car:{body}} as any,gun,1,1/30,world,{seat:0},weapon);
+  expect(onShot).toHaveBeenCalledOnce();expect(weapon.ammo).toBe(0);
+  expect(lines).toHaveBeenCalledTimes(count);
+  expect(hitPed).toHaveBeenCalledOnce();
+  expect(hitPed).toHaveBeenCalledWith(77,(count-1)*gun.damage,type,expect.anything(),expect.anything(),3,expect.anything());
+ }finally{sim.dispose();}
+});
+
+test.each([true,false])('a shotgun counts pellets on an exposed rider and keeps an occupant transfer single (direct %s)',direct=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const task=newScriptDriveBy({kind:'point',x:12,y:.75,z:0},40,100,true,1);
+ const gun=nativeWeaponInfo(data,25,1)!,hit=vi.fn();
+ let rays=0;
+ const world={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>.5,
+  seatedShot:()=>({t:8,direct,victim:++rays===2?2:1,hit})};
+ try{
+  for(let i=0;i<120&&!task.shots;i++)stepScriptDriveBy(task,{car:{body}} as any,gun,1,1/30,world,{seat:0});
+  expect(hit).toHaveBeenCalledOnce();expect(hit).toHaveBeenCalledWith((direct?14:1)*gun.damage,25);
+  expect(rays).toBe(direct?15:1);
+ }finally{sim.dispose();}
+});
+
+test.each([[0,false,'right'],[1,true,'left'],[2,false,'right'],[3,false,'left'],[3,true,'right'],['driver',true,'right']] as const)(
+ 'a passenger in seat %s uses the vehicle door before the task side %s', (seat,fallback,side)=>{
+  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+  const d=newScriptDriveBy({kind:'point',x:12,y:.75,z:0},40,100,fallback);
+  const world={...pointOnly,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>0};
+  try{
+   stepScriptDriveBy(d,{car:{body}} as any,info,1,1/30,world,{seat});
+   expect(d.side).toBe(side);
+   expect(d.aimSide).toBe('right');
+  }finally{sim.dispose();}
+ });
+
+test.each([30,50,60])('a scripted passenger returns to the seat before releasing the task at %i Hz',hz=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const d=newScriptDriveBy({kind:'ped',handle:3,offset:{x:0,y:0,z:0}},20,100,true);
+ const position={x:12,y:.75,z:0},target={position,health:100};
+ const duration=vi.fn(()=>.8);
+ const world={...pointOnly,entityTarget:()=>target,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>0,carClipDuration:duration};
+ const step=()=>stepScriptDriveBy(d,{car:{body}} as any,info,1,1/hz,world,{seat:0});
+ try{
+  for(let i=0;i<2*hz&&!d.shots;i++)step();
+  expect(d.shots).toBe(1);
+  position.x=21;
+  step();
+  expect(d.finished).toBe(false);expect(duration).toHaveBeenCalledWith('gang_drivebyrhs');
+  // Re-entering range cannot revive an ending command or restart the burst.
+  position.x=10;
+  let frames=1;
+  while(!d.finished&&frames<2*hz){
+   const before=d.poseSeconds;
+   step();frames++;
+   expect(d.poseSeconds).toBeGreaterThanOrEqual(before);
+   if(d.poseBlend!<.99)expect(d.poseSeconds).toBeCloseTo(.8);
+   expect(d.shotThisStep||d.firing).toBe(false);
+  }
+  expect(frames/hz).toBeGreaterThanOrEqual(.75-1/hz);
+  expect(frames/hz).toBeLessThanOrEqual(.75+2/hz);
+  expect(d.poseBlend).toBe(0);expect(d.finished).toBe(true);expect(d.shots).toBe(1);
+ }finally{sim.dispose();}
+});
+
+test.each([false,true])('a rear passenger holds aim before firing and finishes the same clip on a quad=%s',quad=>{
+ const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+ const d=newScriptDriveBy({kind:'ped',handle:3,offset:{x:0,y:0,z:0}},20,100,true);
+ const target={position:{x:12,y:1,z:-2},health:100};
+ const duration=vi.fn(()=>.9);
+ const world={...pointOnly,entityTarget:()=>target,sim,cars:()=>[],hitPed:()=>false,bulletLine:()=>null,random:()=>0,
+  riderShoulderHeight:()=>1,pillionClipDuration:duration};
+ const step=()=>stepScriptDriveBy(d,{car:{body},isBike:!quad,quad,lean:.3} as any,info,1,1/60,world,{seat:0});
+ try{
+  for(let i=0;i<14;i++)step();
+  expect(d.shots).toBe(0);
+  expect(d.aimSide).toBe('right');
+  expect(d.torso?.yaw).toBeGreaterThan(0);
+  if(quad)expect(d.torso?.pitch).toBe(0);
+  else expect(d.torso!.pitch).toBeLessThan(-.05);
+  target.health=0;step();
+  expect(duration).toHaveBeenCalledWith(quad?'quad_dbz':'bike_dbz','pass_driveby_rhs');
+  expect(d.finished).toBe(false);
+  for(let i=0;i<70;i++)step();
+  expect(d.finished).toBe(true);expect(d.shots).toBe(0);
+  expect(d.poseSeconds).toBe(.9);expect(d.poseBlend).toBe(0);
  }finally{sim.dispose();}
 });

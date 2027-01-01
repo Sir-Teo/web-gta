@@ -1,7 +1,7 @@
 import {publishedArchiveEntry} from './publishedArchiveEntry';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {expect,test} from 'vitest';
+import {beforeAll,describe,expect,test} from 'vitest';
 import {CLOTHES_MODEL,ScmClothes} from '../src/engine/ScmClothes';
 import {nativeUppercaseKey as key} from '../src/engine/nativeKeyGen';
 import {playerAccessories,resolveAccessories} from '../src/assets/playerAccessories';
@@ -16,16 +16,20 @@ const pack=readWardrobePack('accessories',bytes);
 const resolve=(c:ScmClothes,scene=false)=>resolveAccessories(playerAccessories(c),scene,async()=>pack);
 const files=new Map(PLAYER_CLASSIC_FILES.map(name=>[name,new Uint8Array(readFileSync('public/play/world/files/player/'+name))]));
 
-test.each([false,true])('all 98 accessories fit the blended rig (cutscene %s)',async scene=>{
- const source=new Map<string,Uint8Array>(files);
- if(scene){
-  source.set('csplay.dff',await publishedArchiveEntry('csplay.dff'));
-  for(const name of ['cs_head.dff','cs_hands.dff'])source.set(name,readFileSync('public/play/world/files/player/'+name));
- }
+test('the accessory pack covers all 98 catalogue entries',()=>{
  expect(catalog).toHaveLength(98);
  expect(pack.textures.size).toBe(98);
+});
+
+describe.each([false,true])('blended accessory rig (cutscene %s)',scene=>{
+ const source=new Map<string,Uint8Array>(files);
+ beforeAll(async()=>{
+  if(!scene)return;
+  source.set('csplay.dff',await publishedArchiveEntry('csplay.dff'));
+  for(const name of ['cs_head.dff','cs_hands.dff'])source.set(name,readFileSync('public/play/world/files/player/'+name));
+ });
  const ratios={normal:.4,fat:.25,ripped:.35};
- for(const [name,,model,slot] of catalog){
+ for(const [name,,model,slot] of catalog)test(name,async()=>{
   const c=new ScmClothes();
   c.setTextureAndModel(name,model,+slot);
   const extra=await resolve(c,scene);
@@ -39,7 +43,7 @@ test.each([false,true])('all 98 accessories fit the blended rig (cutscene %s)',a
   const {width,height,data}=texture.mips[0];
   expect(data.length,name).toBe(width*height*4);
   expect(data.some((v,i)=>i%4===3&&v>0),name).toBe(true);
- }
+ });
 });
 
 test('a hoodie fits chains and watches without changing the saved models',()=>{

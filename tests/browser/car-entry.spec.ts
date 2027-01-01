@@ -1,18 +1,24 @@
 import {test,expect} from '@playwright/test';
 /** Flat pad with the native entry sequence driven by fixed 1/60 s steps. Defaults to a Greenwood. */
-const harness=async(loadClips=true,modelId=492)=>{
+const harness=async(loadClips=true,modelId=492,withPlayer=false)=>{
  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{CarEntry},{VehicleAnimationLibrary},{openWorldPedestrians},{NativeCharacter},{THREE,RAPIER}]=await Promise.all(['/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts','/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/CarEntry.ts','/src/assets/vehicleAnimations.ts','/src/assets/worldPedestrians.ts','/src/render/NativeCharacter.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(p)));
  await RAPIER.init();const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base)),road=await loadWorldRoadMaterials(base),peds=await openWorldPedestrians(base);
  const sim=new Simulation(),scene=new THREE.Scene();sim.world.createCollider(RAPIER.ColliderDesc.cuboid(200,.5,200).setTranslation(0,-.5,0));sim.world.step();
  const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:53,secondaryColor:0}),car=new WorldCar(sim,scene,assets,{x:0,y:1.2,z:0},road);car.setLighting([1,1,1],[1,1,1],1,0);
- const player=new NativeCharacter(peds.models[0]);player.setAmbient([1,1,1]);scene.add(player.root);
+ const loadPlayer=async()=>{
+  const [{PLAYER_CLASSIC_FILES},{readLocalPlayerCharacter}]=await Promise.all(['/src/assets/readPlayerBaseBody.ts','/src/assets/localPlayerCharacter.ts'].map(path=>import(path)));
+  const file=async(path:string)=>new File([await (await fetch(base+'files/'+path)).blob()],path.split('/').pop()!);
+  const body=await Promise.all(PLAYER_CLASSIC_FILES.map((name:string)=>file('player/'+name)));
+  return readLocalPlayerCharacter({body,animations:await file('animations/ped.ifp')});
+ };
+ const player=new NativeCharacter(withPlayer?await loadPlayer():peds.models[0]);player.setAmbient([1,1,1]);scene.add(player.root);
  const entry=new CarEntry(sim,new VehicleAnimationLibrary(base));if(loadClips)await entry.clips.load(car.animGroup);
  const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(900,650);renderer.setClearColor(0x717b80);renderer.domElement.id='entry-preview';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:9999';document.body.append(renderer.domElement);
  const camera=new THREE.PerspectiveCamera(40,900/650,.1,100);scene.add(new THREE.AmbientLight(0xffffff,1));
  const reset=(x:number,z:number)=>{sim.respawn={x,y:0,z};sim.resetPlayer();sim.player.heading=Math.PI;};
  const step=(input:{axes?:{x:number;y:number};pedal?:boolean;moving?:boolean;handbrake?:boolean}={})=>{
   const axes=input.axes??{x:0,y:0};let controls={x:0,y:0,cameraYaw:0,jump:false,sprint:false,walk:false};
-  if(entry.phase==='approach')controls=entry.approach(1/60,controls,{x:axes.x,y:axes.y,quit:false});
+  if(entry.phase==='approach')controls=entry.approach(1/60,controls,{x:axes.x,y:axes.y,quit:false,stoppingRun:player.stoppingRun});
   const motion=entry.step(1/60,{pedal:!!input.pedal,moving:!!input.moving});
   car.beforeStep(1/60,input.pedal?{x:axes.x,y:1}:axes,!!input.handbrake);
   if(car.occupied||entry.pinned)sim.world.step();
@@ -431,3 +437,65 @@ for(const side of ['left','right']){
   expect(result.approachFrames).toBeLessThan(60);
  });
 }
+
+for(const [side,sign] of [['left',-1],['right',1]] as const){
+ test(`Elegant approach keeps the ${side} corner while crossing the front bumper`,async({page})=>{
+  await page.goto('/models.html');
+  await page.evaluate(`(${harness.toString()})(true,507).then(h=>{window.__entry=h;})`);
+  const result=await page.evaluate(sign=>{
+   const {car,entry,step,sim,reset,dispose}=(window as any).__entry;
+   reset(-6,1);for(let i=0;i<100;i++)step();
+   car.driverOut=false;car.autopilot={throttle:0,brake:0,steering:0,handbrake:true};
+   // MUSIC3: a sprint into the stopped car carries CJ across its centre
+   // after Enter. The door has already been chosen at that point.
+   const stand=(x:number)=>{
+    const p=car.worldPoint({x,y:3.1,z:0});
+    reset(p.x,p.z);sim.player.heading=car.heading()+Math.PI;
+   };
+   stand(sign*.3);
+   const started=entry.enter(car),side=entry.side;
+   const aim=(x:number)=>{
+    stand(x);
+    const {x:ax,y:ay}=entry.approach(1/60,{x:0,y:0,cameraYaw:0,jump:false,sprint:false,walk:false},{x:0,y:0,quit:false});
+    return [ax*sign,ay];
+   };
+   const before=aim(sign*.1),after=aim(-sign*.1);
+   for(let i=0;i<600&&entry.active&&!entry.seated;i++)step();
+   const result={started,side,before,after,seated:entry.seated,reason:entry.cancelReason};
+   dispose();return result;
+  },sign);
+  expect(result).toMatchObject({started:true,side,seated:true});
+  for(const [towardsDoor,awayFromBumper] of [result.before,result.after]){
+   expect(towardsDoor).toBeGreaterThan(.9);
+   expect(awayFromBumper).toBeGreaterThan(0);
+  }
+ });
+}
+
+test('a sprint stop across the Greenwood bonnet leaves time to turn and reach the driver door',async({page})=>{
+ await page.goto('/models.html');
+ await page.evaluate(`(${harness.toString()})(true,492,true).then(h=>{window.__entry=h;})`);
+ const result=await page.evaluate(()=>{
+  const {car,entry,step,sim,reset,player,dispose}=(window as any).__entry;
+  reset(-30,-6);for(let i=0;i<100;i++)step();
+  // Reproduce the Burger Shot approach. Start the real run-stop clip off
+  // the pad, then place CJ just left of the bumper with that stride intact.
+  const h=car.heading()-1.79;
+  for(let i=0;i<160&&!player.stoppingRun;i++){
+   const moving=i<120;
+   const controls={x:0,y:moving?-1:0,cameraYaw:h,jump:false,sprint:moving,walk:false};
+   sim.step(1/60,player.step(1/60,controls,sim));
+  }
+  const locked=player.stoppingRun;
+  car.driverOut=true;
+  const p=car.worldPoint({x:-1.15,y:2.8,z:0});
+  const at={...sim.playerBody.translation(),x:p.x,z:p.z};
+  sim.playerBody.setTranslation(at,true);
+  Object.assign(sim.player.position,{x:p.x,z:p.z});sim.player.heading=h;
+  const started=entry.enter(car),side=entry.side;
+  for(let i=0;i<600&&entry.active&&!entry.seated;i++)step();
+  const result={locked,started,side,seated:entry.seated,reason:entry.cancelReason};
+  dispose();return result;
+ });
+ expect(result).toMatchObject({locked:true,started:true,side:'left',seated:true});
+});

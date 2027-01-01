@@ -30,7 +30,7 @@ test('native boat fire uses PC model offsets and survives partial repairs until 
  });
  for(const [name,data] of Object.entries(result.images))writeFileSync(`artifacts/boat-fire-${name}.png`,Buffer.from(data.split(',')[1],'base64'));
  writeFileSync('artifacts/boat-fire.json',JSON.stringify({rows:result.rows,geometries:result.geometries,children:result.children,errors},null,2));
- const expected:Record<number,number[]>={430:[-1.5,-.5,1.2],452:[.4,-2.4,.8],453:[2,-1,.5]};
+ const expected:Record<number,number[]>={430:[-1.5,-.5,2.2],452:[.4,-2.4,1.8],453:[2,-1,1.5]};
  for(const r of result.rows){expect(r.distant.fire).toBe(false);expect(r.distant.timer).toBe(0);expect(r.diagonal.fire).toBe(true);expect(r.diagonal.timer).toBeGreaterThan(0);expect(r.burning.local).toEqual(expected[r.model].map(Math.fround));expect(r.burning.velAdd).toEqual([0,0,0]);expect(r.burning.particles).toBeGreaterThan(0);expect(r.burning.overheat).toBe(0);
   expect(r.partial.fire).toBe(true);expect(r.sameAt300).toBe(true);expect(r.partial.timer).toBe(r.burning.timer);expect(r.boundary.fire).toBe(true);expect(r.sameAt460).toBe(true);expect(r.repaired.fire).toBe(false);expect(r.repaired.timer).toBe(0);expect(r.restarted.fire).toBe(true);expect(r.fresh).toBe(true);expect(r.wrecked.fire).toBe(false);expect(r.wrecked.timer).toBe(0);expect(r.remaining).toBe(0);
   expect([r.distant,r.diagonal,r.burning,r.partial,r.stillBurning,r.boundary,r.repaired,r.restarted,r.wrecked].map(s=>s.ignitions)).toEqual([0,1,1,1,1,1,1,2,2]);
@@ -110,6 +110,12 @@ for(const [kind,model] of [['boat',452],['car',412],...bikes] as const)test(`a s
   if(car.modelId===452&&!car.exitFoot())throw new Error('The staged boat needs an unobstructed shore exit');
   car.health=249;
  },handles);
+ if(model===471||model===522){
+  await page.waitForFunction(({driver})=>{
+   const rider=(window as any).__game.missionForProfiling().peds.entity(driver);
+   return rider?.exitingSeat&&rider.bikeExit?.active;
+  },handles,{timeout:5000});
+ }
  await expect.poll(()=>page.evaluate(({driver,follower,vehicle})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),ped=m.peds.entity(driver),car=g.__scriptFireVehicle;
   const start=ped?.fleePlayer?.tracked?.start,at=ped?.actor?.player.position;

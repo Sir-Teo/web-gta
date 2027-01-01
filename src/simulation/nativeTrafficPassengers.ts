@@ -1,4 +1,5 @@
 import {nativePedType,NATIVE_PED_TYPES} from '../ped/nativeAcquaintance';
+import {DOOR} from './nativeDoor';
 import {specialVehicleOccupant} from './nativeCarDrivers';
 
 export interface TrafficPassenger {
@@ -38,14 +39,19 @@ function permitsDuplicate(pedType:string,gang:number|undefined){
 
 /** Android CCarCtrl::SetUpDriverAndPassengersForVehicle (0x3cc63c) for a fresh ordinary traffic vehicle.
  * Choose a count first, then attempt consecutive seats. A failed SetupPassenger never extends the loop. */
-export function trafficPassengers(options:TrafficPassengerOptions):TrafficPassenger[]{
- const {modelId,maximumPassengers,animation,driver,minimum=0,maximum=99,random=Math.random}=options;
- if(maximumPassengers<=0||specialVehicleOccupant(modelId,noCrew))return [];
+export function trafficPassengerCount(maximumPassengers:number,random:()=>number,minimum=0,maximum=99){
  const limit=Math.min(maximumPassengers,maximum);
  let count=Math.min(minimum,limit);
  // SCVTF s0,w0,#31 rounds to float before the strict comparison at 0x3cc68c.
  for(let i=count;i<limit;i++)if(Math.fround(Math.floor(random()*0x80000000)/0x80000000)<.125)count++;
- if(animation?.toLowerCase()==='van')count=Math.min(1,count);
+ return count;
+}
+
+export function trafficPassengers(options:TrafficPassengerOptions):TrafficPassenger[]{
+ const {modelId,maximumPassengers,animation,driver,minimum=0,maximum=99,random=Math.random}=options;
+ if(maximumPassengers<=0||specialVehicleOccupant(modelId,noCrew))return [];
+ const drawn=trafficPassengerCount(maximumPassengers,random,minimum,maximum);
+ const count=animation?.toLowerCase()==='van'?Math.min(1,drawn):drawn;
  if(!count)return [];
 
  const gang=options.gang!==undefined&&options.gang>=0&&options.gang<10?options.gang:undefined;
@@ -72,4 +78,19 @@ export function trafficPassengers(options:TrafficPassengerOptions):TrafficPassen
   if(seat<3)inside.add(model);
  }
  return passengers;
+}
+
+const sideDoors=[DOOR.leftFront,DOOR.rightFront,DOOR.leftRear,DOOR.rightRear] as const;
+/** CTaskSimpleCarDrive::ProcessBopping and ProcessArmBopping (TaskCar.cpp
+ * 3533–3554, 3657–3677). The window flags change even without an arm
+ * animation. In rain one eligible occupant closes every side window. */
+export function trafficWindows(car:{occupied:boolean;car:{setWindowOpen:(door:number,open:boolean)=>void}},
+ seat:'driver'|number,pedType:string|undefined,mission:boolean,rain:number){
+ if(car.occupied||mission||pedType==='COP')return;
+ if(rain>0){
+  for(const door of sideDoors)car.car.setWindowOpen(door,false);
+ }else{
+  const door=sideDoors[seat==='driver'?0:seat+1];
+  if(door!==undefined)car.car.setWindowOpen(door,true);
+ }
 }

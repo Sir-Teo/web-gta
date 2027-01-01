@@ -8,8 +8,14 @@ function hull(input=reference.cases[0].input){
 for(const [i,row] of reference.cases.entries())test(`native camera/health fire-timer gate ${i}`,()=>{
  const f=hull(row.input);f.process();expect(f.boat.burnTimer*1000).toBe(row.timerMs);expect(f.boat.blowUp).toHaveBeenCalledTimes(row.calls.some(c=>c.call==='explode')?1:0);
 });
-test('the PC timer preserves fractional milliseconds instead of the selected mobile truncation',()=>{
- const f=hull({...reference.cases[0].input,timeStep:50/60});f.process();expect(f.boat.burnTimer*1000).toBe(16.66666603088379);
+test.each([[60,16,313],[30,33,152],[50,20,251]])('boat fire uses whole elapsed milliseconds at %i Hz', (hz,step,frames)=>{
+ const f=hull({...reference.cases[0].input,timeStep:50/hz});
+ f.process();expect(f.boat.burnTimer*1000).toBe(step);
+ for(let i=1;i<frames-1;i++)f.process();
+ expect(f.boat.blowUp).not.toHaveBeenCalled();
+ f.process();
+ expect(f.boat.blowUp).toHaveBeenCalledTimes(1);
+ expect(f.boat.burnTimer*1000).toBe(frames*step);
 });
 test('the current camera controls burning even when CJ is far away, and altitude is irrelevant',()=>{
  const f=hull();f.process(.1,{x:0,y:1000,z:0});expect(f.boat.burnTimer).toBe(.1);f.process(.1,{x:200,y:0,z:0});expect(f.boat.burnTimer).toBe(.1);

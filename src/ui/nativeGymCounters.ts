@@ -21,6 +21,17 @@ export function selectedGymWeight(t:ScmThread,varId:number){
  }
 }
 
+// GYMBENC +3545 and GYMDUMB +3686 each wait for a release before
+// accepting the other button. Use the counter owner's latch, so a missed
+// tap or a reset at the top of a lift cannot put the prompt out of step.
+export function nextLiftButton(owner:ScmThread|undefined){
+ if(!owner?.isExternal)return;
+ const index=owner.name==='GYMBENC'?26:owner.name==='GYMDUMB'?20:undefined;
+ if(index===undefined)return;
+ const latch=owner.locals.getInt32(index*4,true);
+ return latch===1||latch===2?'second':'first';
+}
+
 interface CounterRow {slot:number;key:string;text:string;type:number;value:number}
 /** Reorder only the fresh HUD rows, keeping the script's two counters intact. */
 export function showGymWeight(rows:CounterRow[],weight:number){

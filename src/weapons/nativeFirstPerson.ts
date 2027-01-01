@@ -8,7 +8,8 @@ import {WEAPON_FLAG} from './weaponData';
  * - CamControl (0x46cb54–94) clears the weapon mode and restores the ped state on GetExitTargeting.
  * - CCamera turns the ped to the camera's heading in these modes, PlayerControlZeldaWeapon refuses to jump, and the
  *   walk keys still strafe through ControlGunMove: with a mouse, CPad::GetPedWalkUpDown(ped) reads the left stick.
- * - Weapon cycling is ignored in these modes (the Vice City CPlayerPed::ProcessWeaponSwitch; SA's is a stub). The
+ * - PC matching CPlayerPed::ProcessWeaponSwitch blocks manual cycling in these modes. Only the camera
+ *   allows automatic empty-weapon replacement while looking through the sight. The
  *   default PC bindings give the wheel to PED_SNIPER_ZOOM_IN (up) and ZOOM_OUT (down), with PgUp and PgDn.
  * Cameras:
  * - Rockets: CCam::Process_Rocket (0x511B50): FOV 70, the head bone plus 0.1 up, ClipAlpha's −85.5° to 60°, and a

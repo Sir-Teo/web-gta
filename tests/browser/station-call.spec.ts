@@ -7,16 +7,15 @@ test('the first station visit keeps all four instructions, then offers the pendi
   page,
 }) => {
   test.setTimeout(150000);
-  await page.goto('/?direct-play&touch=1');
-  await page.evaluate(() =>
+  await page.addInitScript(() =>
     localStorage.setItem(
       'web-gta.progress.v1',
       JSON.stringify({
         version: 1,
         money: 498,
         savedLocation: {
-          x: 2495,
-          y: -1680,
+          x: 1535,
+          y: -1675,
           z: 13.3,
           heading: 0,
           timeMinutes: 600,
@@ -25,7 +24,7 @@ test('the first station visit keeps all four instructions, then offers the pendi
       }),
     ),
   );
-  await page.reload();
+  await page.goto('/?direct-play&touch=1');
   await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).tap({ timeout: 60000 });
   await page.waitForFunction(
     () => {
@@ -42,7 +41,22 @@ test('the first station visit keeps all four instructions, then offers the pendi
     undefined,
     { timeout: 45000 },
   );
-  await page.evaluate(() => (window as any).__game.placePlayer(1550.625, 14, 1675.375));
+  // Load the block first, then stand on the station pickup from MAIN +56428.
+  await page.evaluate(() => {
+    const g = (window as any).__game, r = g.missionForProfiling().runtime;
+    const {x,y,z} = r.game.pickups.at(r.globals.getInt32(2684,true)).position;
+    const floor = g.groundAt(x,-y,z+1);
+    if (floor === null) throw new Error('Missing floor at the station pickup');
+    g.placePlayer(x,floor,-y);
+    // Hold only the first ringtone's readiness check through a short tap.
+    // MAIN +192975 cannot read Action until the first ring has started.
+    const audio = r.game.missionAudio, ready = audio.hasLoaded;
+    audio.hasLoaded = function(slot:number){
+      if(slot===3 && this.slots[2].audioEvent===23000)return false;
+      return ready.call(this,slot);
+    };
+    (window as any).releaseRingtone = () => { audio.hasLoaded=ready; };
+  });
   const read = () =>
     page.evaluate(() => {
       const g = (window as any).__game,
@@ -70,9 +84,18 @@ test('the first station visit keeps all four instructions, then offers the pendi
   expect(await read()).toMatchObject({ control: true, done: 1 });
   await expect.poll(read, { timeout: 35000 }).toMatchObject({ control: true, help: 'ANSWER' });
   await page.getByRole('button', { name: 'Action', exact: true }).tap();
+  const tapped = await read();
+  await page.waitForFunction(t => (window as any).__game.gameTimeMs() >= t + 250, tapped.time);
+  const rings = await page.evaluate(()=>{
+    const r=(window as any).__game.missionForProfiling().runtime;
+    (window as any).releaseRingtone();
+    return r.globals.getInt32(5636,true);
+  });
+  expect(rings).toBe(0);
   await expect.poll(read, { timeout: 12000 }).toMatchObject({ help: 'CELSKIP' });
   const enter=page.getByRole('button',{name:'Enter',exact:true});
   await expect(enter).toBeVisible();
   await expect(enter).toHaveAttribute('aria-description','End call');
+  await expect(page.locator('.help-box .help-key .widget-art')).toHaveAttribute('data-art','hud_Cellphone');
   await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','hud_Cellphone');
 });

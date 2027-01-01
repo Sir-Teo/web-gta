@@ -37,6 +37,8 @@ export class ScmCutscene {
   requireAsset(name.length>0,'Invalid cutscene name.');
   if(this.onPlayback&&!this.hasFinished)this.report();
   this.failure=undefined;
+  this.offsetSet=false;
+  Object.assign(this.offset,{x:0,y:0,z:0});
   this.name=name;this.status=CUTSCENE_LOADING;this.wasSkipped=false;this.time=0;
   // LoadCutsceneData_postload takes the appended objects into this cutscene's load list and empties the list.
   this.objects=this.appended;this.appended=[];
@@ -62,8 +64,12 @@ export class ScmCutscene {
  wasSkipped=false;
  /** SET_CUTSCENE_OFFSET and GET_CUTSCENE_OFFSET: where the cutscene is played. */
  readonly offset={x:0,y:0,z:0};
+ // A late definition (or a manual retry) must not overwrite a script-supplied point.
+ private offsetSet=false;
+ readOffset(point:typeof this.offset){if(!this.offsetSet)Object.assign(this.offset,point);}
  setOffset(x:number,y:number,z:number){
   requireAsset([x,y,z].every(Number.isFinite),'Invalid cutscene offset.');
+  this.offsetSet=true;
   Object.assign(this.offset,{x,y,z});
  }
  /** GET_CUTSCENE_TIME, which a host advances while the cutscene runs. */

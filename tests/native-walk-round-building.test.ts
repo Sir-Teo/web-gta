@@ -1,4 +1,5 @@
-import {expect,test} from 'vitest';
+import {expect,onTestFinished,test} from 'vitest';
+import RAPIER from '@dimforge/rapier3d-compat';
 import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 import {EVENT} from '../src/ped/nativeDecisionMaker';
 import {WALK_ROUND_ATTEMPTS,WalkRoundBuildingRoute,buildingCollisionFacing,type V3} from '../src/ped/nativeWalkRoundBuilding';
@@ -16,6 +17,33 @@ function walls(...segments:[number,number,number,number][]){
  };
 }
 const middle=()=>.5;
+
+test('a walker within half a metre of a corner waits for body clearance before cutting across it',async()=>{
+ await RAPIER.init();
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ onTestFinished(()=>world.free());
+ const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.1,1.5,3.5).setTranslation(0,1.5,3.5));
+ const other=world.createCollider(RAPIER.ColliderDesc.cuboid(.1,1.5,1).setTranslation(-1,1.5,0));
+ world.step();
+ const crowd=Object.create(WorldPedestrians.prototype);
+ crowd.sim={world};
+ const position={x:.45,y:0,z:-.24},corner={x:.45,y:.6,z:.5},goal={x:-2,y:.24,z:1};
+ const task=()=>({collider:wall.handle,point:goal,route:{route:[corner]},at:0,
+  phase:'follow',moveState:4,still:{x:position.x,z:position.z,seconds:0}});
+ const p={health:100,actor:{player:{position}},order:{kind:'goToPoint',x:-2,z:-.24,moveState:4},
+  walkSpeed:1.5,walkRound:task()};
+ const step=()=>crowd.stepWalkRound(p,1/60);
+ // The centre line clears the end of the wall at z=0 but the capsule clips it.
+ expect(step()).toEqual({dx:0,dz:-.36,speed:1.5});
+ expect(p.walkRound.at).toBe(0);
+ position.z=-.44;
+ expect(step()).toBeUndefined();
+ expect(p.walkRound).toBeUndefined();
+ // An unrelated collider along the next leg must not hold this corner.
+ expect(other.isEnabled()).toBe(true);
+ p.walkRound=task();position.z=-.59;goal.y=-2;
+ expect(step()).toBeUndefined();
+});
 
 test('a clear first step along the wall lets the next probe reach its end',()=>{
  const hit=walls([-10,0,2,0]),route=new WalkRoundBuildingRoute({x:0,y:0,z:1},{x:0,y:1,z:0},false);

@@ -174,3 +174,31 @@ test('a surviving explosive prop can disappear while retaining its handle, spin 
  expect(body.linvel()).toEqual({x:0,y:0,z:0});
  for(let i=0;i<body.numColliders();i++)expect(body.collider(i).isEnabled()).toBe(false);
 });
+
+test('a held box follows its carrier and launches from the release pose before the next contacts',async()=>{
+ const {views,objects,object,body,world}=await box();
+ object.heldBy={ped:1025,offset:{x:0,y:0,z:0},node:6,flags:16,rotation:0};
+ object.usesCollision=false;
+ views.update(objects.all);
+ object.position.x+=4;
+ views.placeHeldObject(object);
+ views.update(objects.all);
+ world.step();
+ expect(body.translation().x).toBeCloseTo(18);
+ expect(body.collider(0).isEnabled()).toBe(false);
+ // The hand moved since the last tick. Run the script's release sequence
+ // with no render/update in between the commands and the physics step.
+ object.heldBy=undefined;
+ object.position.x+=2;
+ objects.setDynamic(object.handle,true);
+ object.usesCollision=true;
+ objects.setVelocity(object.handle,{x:0,y:-10,z:0});
+ views.beforePhysics(objects.all,world.timestep);
+ expect(body.translation().x).toBeCloseTo(20);
+ expect(body.collider(0).isEnabled()).toBe(true);
+ expect(views.incomingMotion(object)?.move.z).toBeCloseTo(10);
+ world.step();
+ views.update(objects.all,world.timestep);
+ expect(object.position.y).toBeLessThan(-6.1);
+ expect(object.position.z).toBeLessThan(8);
+});

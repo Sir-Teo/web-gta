@@ -747,7 +747,9 @@ export class WorldPickups {
    // The pickups a script made, which it can ask after by the handle it holds them with.
    scripted:this.states.flatMap(state=>{
     const pickup=state.scriptPlacement??state.pickup;
-    return pickup.section==='script'?[{id:pickup.id,drawn:!!state.object?.visible}]:[];
+    if(pickup.section!=='script')return [];
+    const key=revenueSite(pickup);
+    return [{id:pickup.id,drawn:!!state.object?.visible,...(key===undefined?{}:{balance:this.takings.get(key)??0})}];
    })};}
   dispose(){this.disposed=true;for(const state of this.spawned)this.despawn(state);this.states=[];for(const drop of this.drops)drop.release();}
 }

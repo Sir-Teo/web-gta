@@ -73,10 +73,14 @@ export class ScriptCameraTransition {
   if(!camera){this.owner=undefined;this.transition=undefined;return live;}
   now=now>>>0;
   const first=this.owner!==camera,request=camera.startInterScript;
+  // CCamera::CamControl consumes m_bRestoreByJumpCut independently of
+  // the last switch type. MUSIC3 cuts out of the pier shot, then mission
+  // cleanup requests an interpolated Restore before this camera update.
+  const cut=request&&(camera.restoreByJumpCut||camera.typeOfSwitch!==SWITCH_INTERPOLATION);
   if(first){this.owner=camera;this.transition=undefined;}
   if(request){
    camera.acceptSwitch();
-   if(first||camera.typeOfSwitch!==SWITCH_INTERPOLATION)this.transition=undefined;
+   if(first||cut)this.transition=undefined;
    else if(camera.lookingAtPlayer&&this.mode===camera.modeToGoTo){
     // CamControl (0x46b9c0) consumes a redundant restore without
     // starting or restarting a transition in the same follow mode.
@@ -116,7 +120,7 @@ export class ScriptCameraTransition {
    // A cut resets vector speed for one sample, but not the FOV delta.
    // During a transition the live heading check precedes speed sampling
    // (0x471244–284). A sharp turn suppresses prediction on interruption.
-   let reset=first||cancel||request&&camera.typeOfSwitch!==SWITCH_INTERPOLATION;
+   let reset=first||cancel||cut;
    if(this.transition){
     const yaw=heading(live);
     reset=reset||Math.abs(nativeRadianDelta(yaw,this.liveHeading))>f(.3);

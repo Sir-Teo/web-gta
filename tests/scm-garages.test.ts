@@ -156,19 +156,19 @@ test('SET_NO_RESPRAYS marks every Pay \'n\' Spray shut and it does nothing; lift
  expect(spray.doorState).not.toBe(GARAGE_DOOR_CLOSED);
 });
 
-test('the door\'s pose: a turning door rises by half its height less a tenth and lies flat (BuildRotatedDoorMatrix), a plain one slides up its height',async()=>{
+test('the rotating garage door and the plain vertical door use distinct PC lift factors',async()=>{
  const {garageDoorPose,garageCentre,garageDoorHeight}=await import('../src/engine/ScmGarages');
  const home={x:10,y:20,z:30};
- const shut=garageDoorPose(home,0,4,true,0);
+ const shut=garageDoorPose(home,0,4,{flags:1,doorPosition:0,type:5});
  expect(shut.position).toEqual(home);expect(shut.up.z).toBeCloseTo(1,9);expect(shut.right.x).toBeCloseTo(1,9);
- const open=garageDoorPose(home,0,4,true,1);
- expect(open.position.z).toBeCloseTo(31.9,9);
+ const open=garageDoorPose(home,0,4,{flags:1,doorPosition:1,type:5});
+ expect(open.position.z).toBeCloseTo(31.92,9);
  // A quarter turn about the forward axis: up lies along the old right, right points down.
  expect([open.up.x,open.up.y,open.up.z].map(v=>+v.toFixed(9)+0)).toEqual([1,0,0]);
  expect([open.right.x,open.right.y,open.right.z].map(v=>+v.toFixed(9)+0)).toEqual([0,0,-1]);
  expect(open.forward).toEqual({x:-0,y:1,z:0});
- const slid=garageDoorPose(home,Math.PI/2,4,false,.5);
- expect(slid.position.z).toBe(32);expect(slid.forward.x).toBeCloseTo(-1,9);
+ const slid=garageDoorPose(home,Math.PI/2,4,{flags:0,doorPosition:.5,type:5});
+ expect(slid.position.z).toBeCloseTo(30+2/1.1,9);expect(slid.forward.x).toBeCloseTo(-1,9);
  expect(garageDoorHeight({min:{z:-2},max:{z:2.5}})).toBeCloseTo(4.4,9);
  const g=sprayGarage();expect(garageCentre(g.garages[0])).toEqual({x:2063.95,y:expect.closeTo(-1831.435,6)});
 });
@@ -499,4 +499,69 @@ test('type 14 opens again two seconds after it dropped its car; type 21 does not
  const t=doorGarage(11),tw=doorWorld({empty:false});t.doors=tw;t.open('g');frames(t,tw,120);expect(t.garages[0].doorState).toBe(GARAGE_DOOR_OPEN);
  tw.state.empty=true;frames(t,tw,1);expect(t.garages[0].doorState).toBe(GARAGE_DOOR_CLOSING);
  tw.state.empty=false;frames(t,tw,1);expect(t.garages[0].doorState).toBe(GARAGE_DOOR_OPENING);
+});
+
+test('garage door ownership includes the seven-unit margin along the garage axes and height',()=>{
+ const g=new ScmGarages();
+ g.load([{name:'turned',type:GARAGE_TYPE.paynspray,corner:[10,10,5],front:[10,2],far:[14,10,9]}]);
+ for(const point of [[3,17,-2],[21,-5,16]] as const){
+  expect(g.garageForDoor(point)?.garage).toBe(g.garages[0]);
+  expect(ScmGarages.pointInside(g.garages[0],point)).toBe(false);
+ }
+ for(const outside of [[2.99,10,6],[10,-5.01,6],[12,8,16.01],[12,8,-2.01]] as const)
+  expect(g.garageForDoor(outside)).toBeUndefined();
+});
+
+test('door assignment compares floor height but the two nearest doors use planar distance',()=>{
+ const g=new ScmGarages();
+ g.load([
+  {name:'lower',type:GARAGE_TYPE.paynspray,corner:[0,0,0],front:[8,0],far:[0,8,4]},
+  {name:'upper',type:GARAGE_TYPE.paynspray,corner:[2,0,7],front:[10,0],far:[2,8,11]},
+ ]);
+ expect(g.garageForDoor([4,4,8])).toEqual({garage:g.garages[1],distance:2});
+ expect(g.garageForDoor([5,4,3.5])?.garage).toBe(g.garages[0]);
+});
+
+test('inverting a garage rotation flips its tilt while both hangars slide along distinct axes',async()=>{
+ const {garageDoorPose}=await import('../src/engine/ScmGarages');
+ const home={x:5,y:12,z:10};
+ const pose=(type:number,flags=0,heading=0)=>garageDoorPose(home,heading,5,{type,flags,doorPosition:.5});
+ const normal=pose(5,1),inverted=pose(5,3);
+ expect(inverted.position).toEqual(normal.position);
+ expect(inverted.up.x).toBeCloseTo(-Math.SQRT1_2);
+ expect(inverted.right.z).toBeCloseTo(Math.SQRT1_2);
+ expect(pose(44).position).toEqual({...home,z:7.5});
+ expect(pose(45).position).toEqual({...home,x:-2});
+ expect(pose(45,0,Math.PI).position).toEqual({...home,x:12});
+ expect(pose(45,0,Math.PI/3).position.x).toBeCloseTo(1.5);
+});
+
+test('rotating door collision samples the state before travel, including the exact 40% boundary',()=>{
+ const g=new ScmGarages();
+ g.load([{type:5,flags:1,name:'turn'},{type:5,flags:0,name:'lift'}]);
+ const [turn,lift]=g.garages;
+ g.update(20);
+ expect([turn.doorsCollide,lift.doorsCollide]).toEqual([false,true]);
+ turn.doorState=GARAGE_DOOR_OPENING;turn.doorPosition=.4;
+ g.update(20);expect(turn.doorsCollide).toBe(true);
+ g.update(20);expect(turn.doorsCollide).toBe(false);
+ turn.doorState=GARAGE_DOOR_CLOSING;
+ g.update(20);expect(turn.doorsCollide).toBe(true);
+});
+
+test('far hideouts remove one outside blocker only on the forced closing transition',()=>{
+ const g=new ScmGarages();
+ g.load([{name:'safe',type:16,corner:[0,0,0],front:[10,0],far:[0,10,5],flags:0}]);
+ const [door]=g.garages;
+ let distance=70,blocked=true;
+ const removals:string[]=[];
+ g.hideouts={playerCentre:()=>[5,-distance,1],playerVehicle:()=>undefined,playerOutside:()=>true,
+  carsInside:()=>0,carBlockingDoor:()=>blocked,removeOutsideBlocker:garage=>removals.push(garage.name)};
+ door.doorState=GARAGE_DOOR_OPEN;door.doorPosition=1;
+ g.update(20);
+ expect([door.doorState,removals]).toEqual([GARAGE_DOOR_OPEN,[]]);
+ distance=70.01;g.update(20);g.update(20);
+ expect([door.doorState,removals]).toEqual([GARAGE_DOOR_CLOSING,['safe']]);
+ door.doorState=GARAGE_DOOR_OPEN;blocked=false;g.update(20);
+ expect([door.doorState,removals]).toEqual([GARAGE_DOOR_CLOSING,['safe']]);
 });

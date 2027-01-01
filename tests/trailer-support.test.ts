@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {nativeSuspensionLine} from '../src/simulation/nativeSuspension';
-import {stepTrailerLegGrip,stepTrailerSupportExtension,trailerSupportLines,TRAILER_SUPPORT_EXTENSION_RATE,type TrailerLegWheel} from '../src/simulation/nativeTrailerSupport';
+import {stepTrailerSupport,stepTrailerLegGrip,stepTrailerSupportExtension,trailerSupportLines,TRAILER_SUPPORT_EXTENSION_RATE,type TrailerLegWheel} from '../src/simulation/nativeTrailerSupport';
 
 test('CTrailer::SetupSuspensionLines puts the legs at the front corners of the bounds, reaching below the wheels',()=>{
  // PETROTR's rear axles (wheel_lf at y -2.64, wheel_lb at -3.78, z -1.45), handling limits and its 1.12 wheels.
@@ -20,6 +20,23 @@ test('ProcessControl: the legs come out untowed (slowly while under a tenth) and
  expect(stepTrailerSupportExtension(1,false,10)).toBe(1);
  expect(stepTrailerSupportExtension(.001,true,1)).toBe(0);
  expect(stepTrailerSupportExtension(.5,true,1)).toBeCloseTo(.498,6);
+});
+
+test('a tanker leg exactly at float reach does not invalidate the other spring',()=>{
+ // PETROTR on the eastern approach to the airport, captured on a downhill bend.
+ const left=3.2889440059661865/3.711041927670596,right=3.339937686920166/3.7110419276705997;
+ const contact=(share:number)=>({share,point:{x:1.77,y:7.95,z:-2.1},normal:{x:0,y:0,z:1}});
+ const zero={x:0,y:0,z:0};
+ const support=(a?:number,b?:number)=>stepTrailerSupport({linear:zero,angular:zero,centerOfMass:zero,mass:5000,
+  turnMass:40000,down:{x:0,y:0,z:-1},timeStep:1,reach:.9,frameLimit:1,springLimitMultiplier:2,
+  contacts:[a===undefined?undefined:contact(a),b===undefined?undefined:contact(b)]});
+ expect(right).toBeLessThan(.9);
+ expect(Math.fround(right/.9)).toBe(1);
+ expect(support(left,right)).toEqual(support(left));
+ expect(support(left)).toHaveLength(2);
+ expect(support(undefined,right)).toEqual([]);
+ expect(support(undefined,Math.fround(.9)-2**-24)).toHaveLength(2);
+ expect(grip({reach:.9,contacts:[undefined,contact(right)]}).motions).toEqual([]);
 });
 
 const road={adhesiveLimit:.9,wetMultiplier:1,offRoad:false,burst:false};

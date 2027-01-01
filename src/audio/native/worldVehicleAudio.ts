@@ -41,6 +41,10 @@ export function worldCarAudioInput(car:WorldCar,playerAlive:boolean,surfaces?:Re
  const body=car.car.body,h=car.assets.handling,a=car.audio,s=surfaces?.get(a.contactSurface),lin=body.linvel();
  const propSpeed=car.hovercraftPropellerSpeed;
  const hovercraft=propSpeed!==undefined,playingHovercraft=hovercraft&&car.recordingSlot>=0;
+ const harvestSound=car.pendingHarvestSound;
+ if(harvestSound)car.pendingHarvestSound=false;
+ const towSound=car.pendingTowSound;
+ if(towSound)car.pendingTowSound=undefined;
  const pad=hovercraft&&!car.controlsDisabled?car.pad.hovercraft:undefined;
  return {position:native(body.translation()),...axes(body.rotation()),moveSpeed:{x:lin.x/50,y:-lin.z/50,z:lin.y/50},
   status:car.wrecked?'wrecked':car.occupied?'player':car.autopilot||playingHovercraft?'physics':'abandoned',
@@ -48,7 +52,7 @@ export function worldCarAudioInput(car:WorldCar,playerAlive:boolean,surfaces?:Re
   gasPedal:car.gasPedal,brakePedal:a.brakePedal,handbrake:a.handbrake,gear:car.gear,
   padAccelerate:car.occupied?(pad?pad.gas/255:a.accelerate):0,padBrake:car.occupied?(pad?pad.brake/255:a.brake):0,
   propSpeed,hovercraftRudder:car.hovercraftRudder,
-  health:car.health,drowning:car.drowning,underwater:false,towing:false,nitro:car.car.nitro.burning,horn:car.horn,sirenOrAlarm:car.siren,alarmState:car.alarm>0?1:0,
+  health:car.health,drowning:car.drowning,underwater:false,towing:!!car.towedVehicle,towSound,harvestSound,nitro:car.car.nitro.burning,horn:car.horn,sirenOrAlarm:car.siren,alarmState:car.alarm>0?1:0,
   transmission:{driveType:h.values.driveType,maxVelocity:h.values.maxVelocity,maxReverseVelocity:h.maxReverseVelocity,numberOfGears:h.values.gears,gears:h.gears},
   wheels:{states:a.states,counts:a.counts,contactWheels:a.contactWheels,driveOnGround:a.driveOnGround,driveOnGroundLastFrame:a.driveOnGroundLastFrame,spinForAudio:a.spinForAudio,burst:a.burst},
   contactSurface:{grass:!!(s?.grass||s?.longGrass),wet:!!(s?.gravel||s?.sand||s?.water)}};

@@ -17,6 +17,7 @@ import {nativeMatrixOf} from '../recordingBody';
 import type {FireAudioEvent} from '../../audio/native/NativeFireAudio';
 import type {WorldPlane} from '../WorldPlane';
 import type {WorldBoat} from '../WorldBoat';
+import {boatFirePosition} from '../nativeBoatFire';
 import type {InstalledCollisionSource} from '../nativeScene';
 import {nativeCollisionSurface} from '../nativeWheelSurface';
 import {nativeContactBrightness} from '../../assets/collisionLighting';
@@ -207,6 +208,10 @@ export class WorldFx implements WeaponFxHost {
  };
  /** CFire::ExtinguishWithWater's steam over a fire being hosed. */
  fireSteam(position:FxVec,rise:number){this.effects?.statics.prt_smokeII_3_expand?.addParticle(position,[0,0,rise],0,fxPrtMult(1,1,1,.6,.75,0,.4));}
+ /** ProcessHarvester uses the same static emitter as vehicle exhaust. */
+ combineSmoke(position:FxVec,velocity:FxVec){
+  this.effects?.statics.prt_smokeII_3_expand?.addParticle(position,velocity,0,fxPrtMult(.15,0,0,1,1,0,1));
+ }
  /** Script coordinates and velocity already use the native axes. */
  scriptSmoke(position:FxVec,velocity:FxVec,r:number,g:number,b:number,a:number,size:number,life:number){this.effects?.scriptSmoke(position,velocity,r,g,b,a,size,life);}
  /** The particles BreakObject_c::DoCollisionResponse adds when a piece lands. */
@@ -456,7 +461,7 @@ export class WorldFx implements WeaponFxHost {
      const points=boat.propellerPositions?.();
      damage.propellers.forEach((slot,i)=>{const point=points?.[i];if(!point)return;slot.matrix.set(matrix);slot.matrix[9]=point.x;slot.matrix[10]=-point.z;slot.matrix[11]=point.y;slot.system=effects.boatPropeller(slot.system,slot.matrix,boat.submergedInWater,Math.sqrt(speedSq));});
     }
-    const stern=boat.fireDummy?.()??{x:-1.5,y:-.5,z:Math.fround(1.2)},burn:FxVec=[stern.x,stern.y,stern.z];
+    const stern=boat.fireDummy?.(),burn:FxVec=stern?[stern.x,stern.y,stern.z]:boatFirePosition(boat.modelId);
     const previous=damage.fire;
     damage.fire=effects.boatFire(previous,boat.health,boat.wrecked,burn,damage.matrix);
     if(damage.fire&&damage.fire!==previous)this.onBoatIgnition?.(boat);

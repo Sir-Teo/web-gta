@@ -703,7 +703,7 @@ test.each([[0,1,12000,20000,0,4],[270,2,9000,15000,4,0],[90,3,6000,10000,-9,0]])
  }
 });
 
-test.each([[25,28],[26,29],[27,32],[0,0]])('SHRANGE restores shotgun %i and SMG %i without range ammo',(shotgun,smg)=>{
+function rangeLoadout(shotgun:number,smg:number){
  const inventory=new WeaponInventory();
  inventory.installNative(readWeaponData(readFileSync('public/play/world/files/data/weapon.dat','utf8')));
  for(const [weapon,ammo] of [[24,19],[shotgun,31],[smg,57],[31,89]])if(weapon)inventory.give(weapon,ammo);
@@ -718,15 +718,36 @@ test.each([[25,28],[26,29],[27,32],[0,0]])('SHRANGE restores shotgun %i and SMG 
   givePedWeapon:(_,type,ammo)=>{inventory.give(type,ammo);},
   removeWeaponFromPed:(_,type)=>{inventory.clearWeapon(type);},
  });
- // Snapshot all four slots, issue each loaner, then execute the weapon cleanup.
- for(const at of [1913,1929,1945,1961,2498,4706,4773,4840])run(at);
+ for(const at of [1913,1929,1945,1961])run(at);
+ const quit=()=>{
+  t.scriptSpace.set([1,0,4,0],t.base+10751);
+  t.ip=t.base+10479;t.run(0,60);
+  expect(t.ip).toBe(t.base+10755);
+ };
+ return {inventory,slots,before,run,quit};
+}
+
+test.each([[25,28],[26,29],[27,32],[0,0]])('SHRANGE restores shotgun %i and SMG %i without range ammo',(shotgun,smg)=>{
+ const {inventory,slots,before,run,quit}=rangeLoadout(shotgun,smg);
+ for(const at of [2498,4706,4773,4840])run(at);
  expect(slots().map(s=>s.type)).toEqual([22,25,28,30]);
  // Include an empty loaner after detachment as well as residual range ammo.
  if(shotgun===25)for(const weapon of [22,25,28,30])inventory.setTotalAmmo(weapon,0);
- t.scriptSpace.set([1,0,4,0],t.base+10751);
- t.ip=t.base+10479;t.run(0,60);
- expect(t.ip).toBe(t.base+10755);
+ quit();
  expect(slots()).toEqual(before);
+});
+
+// Characterize the supplied block's early exits separately from a complete
+// weapon cycle. REMOVE names a loaner, but GIVE runs for every saved total.
+test.each([
+ {round:1,ammo:[19,62,114,178]},
+ {round:2,ammo:[19,62,57,178]},
+ {round:3,ammo:[19,31,57,178]},
+])('SHRANGE early exit after grant $round repeats saved ammo for untouched alternate weapons',({round,ammo})=>{
+ const {slots,before,run,quit}=rangeLoadout(26,29);
+ for(const at of [2498,4706,4773].slice(0,round))run(at);
+ quit();
+ expect(slots()).toEqual(before.map((slot,i)=>({...slot,ammo:ammo[i]})));
 });
 
 test.each([false,true])('555 We Tip starts the clock at boarding or on return and preserves it through repairs (touch %s)',touch=>{

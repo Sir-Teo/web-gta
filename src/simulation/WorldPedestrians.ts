@@ -1,3 +1,4 @@
+import {carFootprint} from './nativeCarFootprint';
 import {officeLayouts,officeSeat,officeStaffCount} from './interiorOffice';
 import {druggedCommentDue,groupOrderLine,type GroupFollower,type GroupSay} from '../ped/groupSpeech';
 import {scanShop,shopLayouts,shopVisitors,visitorTiles,type ShopPoint} from './interiorShop';
@@ -26,7 +27,7 @@ import {type ArmedTaskAction,killPedDeadlineMs} from './nativeScriptedPedTasks';
 import type {NativePointLights} from '../world/nativePointLights';
 import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
 import {nativeContactLightMultiplier} from './nativeContactLighting';
-import {isBikeFallClip,pedReactionMotion,setCharacterAnim} from '../animation/pedReactionMotion';
+import {evasiveMotion,isBikeFallClip,pedReactionMotion,setCharacterAnim} from '../animation/pedReactionMotion';
 import {NativeEntityScanner,NativePedScanner,PED_BOUND_RADIUS,pedScanDistanceSquared,pedSightPoint,scannerDistanceSquared} from '../ped/nativePedScanner';
 import {attackWaveWeapon} from './GangWars';
 import {runOverShake} from '../engine/nativePadShakes';
@@ -51,7 +52,7 @@ import {NATIVE_JUMP_GRAVITY,NATIVE_PED_AIR_RESISTANCE,turnToward} from './native
 import {CLIMB,NativeClimbTask,initialClimbHeight,testForClimb,type ClimbEntity,type ClimbPedState} from '../ped/nativeClimb';
 import {landingDamage} from './health';
 import {deadPedDecisionMaker} from '../ped/nativeDeadPedDecision';
-import {gangMemberArmed,randomGangWeapon} from './nativeGangWeapons';
+import {populationGangWeapon,randomGangWeapon} from './nativeGangWeapons';
 import {draggedOutDecisionTask} from '../ped/nativeJackedDecision';
 /** The attractor types the street uses: ATMs, seats, bus stops, pizza counters, shop windows (LOOK_AT) and steps. */
 const ATTRACTOR_TYPES=new Set<number>([PED_ATTRACTOR.atm,PED_ATTRACTOR.seat,PED_ATTRACTOR.stop,PED_ATTRACTOR.pizza,PED_ATTRACTOR.shelter,PED_ATTRACTOR.lookAt,PED_ATTRACTOR.step]);
@@ -68,7 +69,7 @@ import {stepNpcCommandBurst,stepNpcGun,stepObstructedGun,syncUseGunStance,type N
 import {gameFrameUseGun} from '../weapons/nativeUseGunStep';
 import {LEFT_WEAPON} from '../weapons/leftWeapon';
 import {GUN_FLASH_START,gunFlashAlpha,stepGunFlash} from '../weapons/nativeGunFlash';
-import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd,shotgunPelletCount,shotgunPelletFrame,shotgunPelletOffset,SHOTGUN_TYPES} from './npcGun';
+import {armedAttack,npcTargetOptions,type ShotTarget,npcShotEnd} from './npcGun';
 import type {DamageKind,ShotCreator} from '../weapons/WeaponSystem';
 import type {PedShotPose} from '../weapons/nativeGunshell';
 import {WALK_ROUND_PAD,changesVehicleSide,crossesObject,crossesVehicle,routePastCoveredPoint,routeRoundObject,stepCarDoorRoute,walkRoundCar,walkRoundFootprint,type BoxFootprint,type CarDoorRoute,type V2} from '../ped/nativeWalkRoundCar';
@@ -95,8 +96,7 @@ export {pedPieceAt} from '../combat/nativePedHitSpheres';
 export {setCharacterAnim} from '../animation/pedReactionMotion';
 import {type CannonSection,waterCannonContact,waterCannonResponse} from './nativeWaterCannon';
 import {PED_ORIGIN_HEIGHT,SWIM,SWIM_STOP_TIME,aiSwimStroke,pedFloatDepth,swimSubmergeZ,type SwimState} from './nativeSwim';
-import {shotgunObjectContacts} from '../weapons/shotgunObject';
-import {bulletLine,pelletContact,type BulletLineOptions,type PelletContact} from '../weapons/bulletLine';
+import {bulletLine,type BulletLineOptions,type PelletContact} from '../weapons/bulletLine';
 import {attackSight} from './npcAttackSight';
 import {skinnedPedBulletLine,type SkinnedPedBulletTarget,type NpcBulletImpact,type NpcBulletShooter} from '../weapons/skinnedPedBulletLine';
 import {WEAPON_FLAG,hasWeaponFlag,weaponHasSkills} from '../weapons/weaponData';
@@ -136,9 +136,10 @@ import {hearsMountedGun,mountedGunSignal,type MountedGunSignal} from '../ped/mou
 import {canSeeGunshot,gunshotSenseRange,gunshotWhizzedBy,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
 import {missionDecisionTemplate} from '../ped/missionDecisions';
 import {EVENT,EVENT_PRIORITY,RELATIONSHIP,TASK,isKillTaskAppropriate,makeDecision,sourceRelationship,takesPriorityOverCurrentEvent,hasResponseTask,type DecisionMaker,type Relationship} from '../ped/nativeDecisionMaker';
-import {potentialGetRunOver,vehiclePotentialCollisionResponse,type GetRunOverVehicle} from '../ped/nativeGetRunOver';
+import {incrementPedAnger,scanPedAnger,type PedAnger} from '../ped/nativePedAnger';
+import {vehicleWarning,vehiclePotentialCollisionResponse,type GetRunOverVehicle} from '../ped/nativeGetRunOver';
 import {deadPedTyreBlood} from './nativeTyreBlood';
-import {bulletTyreHit,pushShotVehicle} from '../weapons/bulletVehicle';
+import {applyNpcVehicleHits,traceNpcBullet} from '../weapons/npcBullet';
 import {findNextNodeWandering,wanderDirVector,wanderSector,wanderStep,wanderTargetOffset} from '../ped/nativeWander';
 import {TRAFFIC_LIGHT,nativeTrafficLights} from '../world/nativeTrafficLights';
 import { onscreenSpawnBand, offscreenSpawnBand, initialSpawnBand, pedCreationDistMultiplier, gangPartySize, gangFormationOffset, separationPush, maxGroupMembers, PED_SEEING_RANGE, TURF_KILL_THREATS_CHANCE, gangPedType, ACQUAINTANCE_SCAN_SECONDS, ACQUAINTANCE_RAISED_SCAN_SECONDS, ACQUAINTANCE_FIRST_SCAN_SECONDS, ACQUAINTANCE_EYE_HEIGHT } from './nativePopulation';
@@ -155,7 +156,7 @@ import {PATH_NODE_SEARCH_BLOCK,type PathArea,type PathNode} from '../assets/path
 import {findNthNodeClosestToCoors} from './nativeScriptCarNodes';
 import type {Simulation} from './Simulation';
 import type {WadeWalker} from './fx/WorldFx';
-import {aiTyreBurstChance,WorldCar,type VehicleMeleeHit} from './WorldCar';
+import {WorldCar,type VehicleMeleeHit} from './WorldCar';
 import type {WorldFleet} from './WorldFleet';
 import type {WorldTrain} from './WorldTrain';
 import type {NativeAnimation} from '../assets/ifp';
@@ -174,12 +175,12 @@ type TrainBoarding={
 };
 type EscapeEntryPhase=BusEntryPhase|'pullout';
 type DriverEntry={vehicle:WorldCar;remaining:number;route?:CarDoorRoute;scriptOrder?:Extract<Pedestrian['order'],{kind:'enterCar'}>};
-type EscapeBoarding={car:WorldCar;entry:DriverEntry;phase?:EscapeEntryPhase;
+type EscapeBoarding={car:WorldCar;door:number;seat:'driver'|number;entry:DriverEntry;phase?:EscapeEntryPhase;
  clips?:Partial<Record<EscapeEntryPhase,BusEntryClip>>;victimLeaving?:()=>boolean;time:number};
 import {bikeTooFastToBoard,type BikeMount,type BikeEntry,type BikePassengerEntry} from './BikeMount';
 import type {BikeJackFall,WorldBike} from './WorldBike';
 import type {WorldBoat} from './WorldBoat';
-type PedBike=Pick<WorldBike,'body'|'nativeBody'|'occupied'|'boundRadius'|'quad'|'horn'|'autopilot'>;
+type PedBike=Pick<WorldBike,'playersVehicle'|'body'|'nativeBody'|'occupied'|'boundRadius'|'quad'|'horn'|'autopilot'>;
 /** A vehicle the ped strike pass tests: a car, or a bike, which CPhysical::ApplyCollision treats alike. */
 type PedStriker={body:RAPIER.RigidBody;nativeBody:WorldCar['nativeBody'];occupied:boolean;boundRadius?:number;car?:PedVehicle;/** A train carriage: CPhysical::ProcessCollisionSectorList's train branch decides the kill. */train?:boolean;trainVehicle?:import('./WorldTrain').WorldTrain};
 
@@ -194,7 +195,7 @@ type NpcMeleeTarget={
 /** The weapons that choke (WEAPON_SPRAYCAN, WEAPON_EXTINGUISHER, WEAPON_TEARGAS). */
 const CHOKING_WEAPONS=new Set([41,42,17]);
 /** ePedType's PED_TYPE_COP and PED_TYPE_GANG2 (the Grove Street Families), as nativePedType numbers them. */
-const PED_TYPE_PLAYER1=0,PED_TYPE_COP=6,PED_TYPE_GANG2=8,PED_TYPE_GANG7=13;
+const PED_TYPE_PLAYER1=0,PED_TYPE_COP=6,PED_TYPE_GANG2=8;
 /** CPopulation::AddPed's choice for an armed civilian: WEAPON_PISTOL, _BASEBALLBAT, _SHOTGUN, _M4, _RLAUNCHER. */
 const EVERYONE_ARMED_WEAPONS=[22,5,25,31,35] as const;
 /** The slut magnet's: WEAPON_DILDO1, _DILDO2, _VIBE1, _VIBE2. */
@@ -212,10 +213,13 @@ const INTERIOR_ROUTE_PROBE = new RAPIER.Capsule(.54,.36);
 const STAIR_ROUTE_PROBE = new RAPIER.Capsule(.40,.36);
 /** The standing ped's capsule less the 30 cm it steps up. */
 const CAR_ROUTE_PROBE = new RAPIER.Capsule(.38,.3);
+// Include the character controller's 0.025 m offset when rounding a wall.
+const BUILDING_CORNER_PROBE = new RAPIER.Capsule(.38,.325);
 const INTERIOR_ROUTE_ROTATION = {x:0,y:0,z:0,w:1};
 /** CPedPlacement::IsPositionClearOfCars: the sphere at the ped's origin a car must be clear of before the get-up. */
 const NO_ROTATION={x:0,y:0,z:0,w:1};
 interface CarArrestTask {
+ route?:CarDoorRoute;
  cop:Pedestrian;car:WorldCar;side:Side;phase:'approach'|'waitForDoor'|OutsideDoorPhase|'pullout'|'waitForPullout'|'failed'|'blocked';time:number;
  /** DragPedFromCar uses the same alignment and opening, then a paired pullout. */
  drag?:{
@@ -264,6 +268,7 @@ type DestroyCarOrder=CarAttackState&{kind:'destroyCar'}&({vehicle:number}|{car:W
 type ArrestCarAttack=CarAttackState&{car:ScriptVehicleAttackTarget;checkDoorAt?:number};
 interface ScriptArrestOrder extends ArrestDoors {
  attack?:ArrestCarAttack;
+ footCombat?:boolean;
  kind:'arrestPed';target:number;
  /** The arrest animation uses the seated NPC's original state if the actor's task is interrupted. */
  arrest?:{rider?:ScriptArrestRider};
@@ -404,6 +409,7 @@ export interface Pedestrian {
  nextVehicleScan?:number;walkCarContact?:number;
  wanderLeg?:WanderLeg;
  standardScanAt?:number;
+ anger?:PedAnger;
  admiredVehicle?:{vehicle:ScanVehicle;until:number;look?:LookAtTask};
  /** The death animation finished before the first corpse hit; independent of the removal timer a medic refreshes.
   * A corpse hit then restarts FLOOR_HIT without returning the ped to its dying task. */
@@ -663,6 +669,8 @@ export interface Pedestrian {
  /** CPed::m_pVehicle can still reference a car after the ped is on foot. */
  lastVehicle?:Pick<WorldCar,'body'|'disposed'|'boundRadius'>|Pick<WorldBoat,'body'|'disposed'>;
   /** A cop who left a police car seat (CPed::m_pVehicle), and the door point it is heading back to. */
+  patrolBoat?:WorldBoat;
+  releaseBoatCollision?:()=>void;
   crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean};goTo?:{x:number;z:number;walk:boolean;arrive?:number};
   /** CCopPed: city cops carry a nightstick; SWAT, FBI and Army do not. */
   hasNightstick?:boolean;
@@ -1101,7 +1109,7 @@ export class WorldPedestrians {
   onDropWeapon?:(position:{x:number;y:number;z:number},weapon:number,rounds:number,persist?:boolean)=>void;
  afterSatchel?:(ped:Pedestrian,beforeAmmo:number)=>ScriptPedWeapon|undefined;
  depletedWeapon?:(ped:Pedestrian)=>ScriptPedWeapon|undefined;
- selectArrestWeapon?:(ped:Pedestrian)=>ScriptPedWeapon|undefined;
+ selectArrestWeapon?:(ped:Pedestrian,initialBoat?:boolean)=>ScriptPedWeapon|undefined;
  stowedWeapons?:(ped:Pedestrian)=>Iterable<{type:number;ammo:number}>|undefined;
   /** CPed::CreateDeadPedMoney: the cash a dead ped leaves. */
   /** A script's car by its handle, for CTaskComplexEnterCar: whether it is still there, the renderer point by the
@@ -1792,15 +1800,18 @@ export class WorldPedestrians {
  }
  /** The host owns the driver seat and rechecks it immediately before the pedestrian is removed. */
  fleeDriverDoor?:(car:WorldCar,ped:Pedestrian)=>NativeV3|undefined;
- fleeDriverEntryAnchor?:(car:WorldCar,multiplier:number)=>NativeV3|undefined;
+ doorEntryAnchor?:(car:WorldCar,seat:'driver'|number,multiplier:number)=>NativeV3|undefined;
  fleeDriverEntryClear?:(car:WorldCar,ped:Pedestrian)=>boolean;
- fleeDriverEntryClips?:(car:WorldCar,doorHeightAbovePed:number)=>Promise<NonNullable<EscapeBoarding['clips']>>;
+ doorEntryClips?:(car:WorldCar,seat:'driver'|number,doorHeightAbovePed:number)=>Promise<NonNullable<EscapeBoarding['clips']>>;
  canDisplaceDriver?:(car:WorldCar,ped:Pedestrian|'player')=>boolean;
  fleeDriverInSeat?:(car:WorldCar)=>boolean;
  dragFleeDriverVictim?:(car:WorldCar,ped:Pedestrian)=>undefined|(()=>boolean);
  boardFleeDriver?:(car:WorldCar,ped:Pedestrian)=>boolean;
- private readonly escapeDriverDoorUsers=new WeakMap<WorldCar,Pedestrian>();
- escapeDriverDoorInUse(car:WorldCar){return this.escapeDriverDoorUsers.has(car);}
+ // A door has a stable identity for the lifetime of its car. Simultaneous
+ // entries reserve only their own physical door, including on a shared route.
+ private readonly entryDoors=new WeakSet<WorldCar['doors'][number]>();
+ entryDoorInUse(car:WorldCar,door:number){return this.entryDoors.has(car.doors[door]);}
+ escapeDriverDoorInUse(car:WorldCar){return this.entryDoorInUse(car,DOOR.leftFront);}
  private fleeVehicleAhead(p:Pedestrian,source:Pedestrian|undefined,distance:number){
   const vehicle=p.vehicleScanner?.entities[0];
   if(!vehicle||vehicle.disposed)return;
@@ -1893,24 +1904,26 @@ export class WorldPedestrians {
   const goal=entry.route?.points[entry.route.at]??point;
   return {...this.roundCarsFrom(q,goal,cars,vehicle),speed:distance>=2?p.runSpeed:p.walkSpeed};
  }
- private startEscapeBoarding(p:Pedestrian,entry:DriverEntry,height:number){
-  const car=entry.vehicle,load=this.fleeDriverEntryClips;
+ private startEscapeBoarding(p:Pedestrian,entry:DriverEntry,height:number,passenger?:{seat:number;door:number}){
+  const car=entry.vehicle,load=this.doorEntryClips;
   if(!load)return;
-  const task:EscapeBoarding={car,entry,time:0};
-  p.gait=0;p.escapeBoarding=task;this.escapeDriverDoorUsers.set(car,p);
+  const seat=passenger?.seat??'driver',door=passenger?.door??DOOR.leftFront;
+  const task:EscapeBoarding={car,door,seat,entry,time:0};
+  p.gait=0;p.escapeBoarding=task;
+  this.entryDoors.add(car.doors[door]);
   const fail=(error:unknown)=>{
    if(p.escapeBoarding!==task)return;
-   console.warn('Escape driver entry could not start:',error);
+   console.warn('Car door entry could not start:',door,error);
    this.cancelEscapeBoarding(p);
    if(entry.scriptOrder&&p.order===entry.scriptOrder)this.startNextOrder(p);
   };
-  void load(car,height).then(clips=>{
+  void load(car,seat,height).then(clips=>{
    if(p.escapeBoarding!==task)return;
-   if(!clips.getIn){fail('Missing left-front entry animation');return;}
+   if(!clips.getIn){fail('Missing car door entry animation');return;}
    for(const clip of Object.values(clips)){
     if(!clip)continue;
     p.view.installVehicleClips({[clip.key]:clip.clip});
-    if(!p.view.hasVehicleClip(clip.key)){fail('Incompatible left-front entry animation');return;}
+    if(!p.view.hasVehicleClip(clip.key)){fail('Incompatible car door entry animation');return;}
    }
    task.clips=clips;
    if(clips.align)task.phase='align';
@@ -1921,7 +1934,7 @@ export class WorldPedestrians {
   return !canPedOpenLocks(this.playerCarEntry?.npcDoorLock?.(car)??(car.locked?2:1),false);
  }
  private openEscapeDoor(p:Pedestrian,task:EscapeBoarding){
-  const {car,clips}=task,door=DOOR.leftFront;
+  const {car,clips,door}=task;
   if(car.speed2D()>.1){this.fallFromEscapeDoor(p,task);return;}
   task.time=0;
   if(!car.doorMissing(door)&&!car.doorFullyOpen(door)){
@@ -1941,16 +1954,19 @@ export class WorldPedestrians {
  }
  private afterEscapeDoorOpen(p:Pedestrian,task:EscapeBoarding){
   task.time=0;
-  if(!this.fleeDriverInSeat?.(task.car)){task.phase='getIn';return;}
+  if(task.seat!=='driver'||!this.fleeDriverInSeat?.(task.car)){task.phase='getIn';return;}
   const leaving=task.clips?.pullout&&this.dragFleeDriverVictim?.(task.car,p);
   if(!leaving){this.cancelEscapeBoarding(p);return;}
   task.phase='pullout';task.victimLeaving=leaving;
  }
  private stepEscapeBoarding(p:Pedestrian,task:EscapeBoarding,dt:number){
-  const {car,phase,clips}=task,door=DOOR.leftFront;
+  const {car,phase,clips,door}=task;
   const idle={speed:0,x:0,z:0};
+  // Loading precedes alignment. Several physics steps may run before the
+  // clip promise resolves, including a rebound on the vehicle's suspension.
+  if(!phase)return idle;
   if(phase!=='align'&&phase!=='open'&&phase!=='locked'&&!car.canStepOut()){this.cancelEscapeBoarding(p);return;}
-  const clip=phase&&clips?.[phase];
+  const clip=clips?.[phase];
   if(!clip)return idle;
   task.time=Math.min(clip.clip.duration,task.time+dt);
   if(phase==='open'||phase==='closeInside')car.animatePedDoor(door,phase,task.time,clip.group,level=>this.emitDoorSound(p,level));
@@ -1977,18 +1993,21 @@ export class WorldPedestrians {
  }
  private cancelEscapeBoarding(p:Pedestrian){
   const task=p.escapeBoarding;if(!task)return;
-  p.escapeBoarding=undefined;this.escapeDriverDoorUsers.delete(task.car);
-  const {car}=task,door=DOOR.leftFront;
+  p.escapeBoarding=undefined;
+  const {car,door}=task;
+  this.entryDoors.delete(car.doors[door]);
   if(task.phase!=='locked'&&!car.disposed&&!car.wrecked&&!car.doorMissing(door)&&!car.doors[door].closed)car.setDoorOpen(door);
   if(p.fleePlayer?.shooting?.entry===task.entry)p.fleePlayer.shooting.entry=undefined;
   if(p.stealBack?.entry===task.entry)p.stealBack=undefined;
  }
  private fallFromEscapeDoor(p:Pedestrian,task:EscapeBoarding){
-  const point=this.fleeDriverDoor?.(task.car,p);
+  const {car,door,seat}=task,right=door===DOOR.rightFront||door===DOOR.rightRear;
+  const anchor=this.doorEntryAnchor?.(car,seat,1);
+  const point=seat==='driver'?this.fleeDriverDoor?.(car,p):anchor&&car.worldPoint(anchor);
   if(point)this.placeOnGround(p,point.x,point.z,point.y);
-  if(!task.car.doorMissing(DOOR.leftFront))task.car.setDoorOpen(DOOR.leftFront);
+  if(!car.doorMissing(door))car.setDoorOpen(door);
   this.cancelEscapeBoarding(p);
-  this.scriptFall(p,'ko_spin_l',2000);
+  this.scriptFall(p,right?'ko_spin_r':'ko_spin_l',2000);
  }
  /** GunAimedAt's plain FleeEntity uses FleePoint hops, not the SmartFlee route. */
  private fleeQuietlyFromPlayerAim(p:Pedestrian){
@@ -2426,9 +2445,13 @@ export class WorldPedestrians {
    ?browserLocalDirection(p.actor.player.heading,q.x-from.x,q.z-from.z)
    :browserLocalDirection(p.actor.player.heading,from.x-q.x,from.z-q.z);
   const sourceFight=damageSourceFight(fight);
+  // CEventDamage::ComputeDamageAnim asks for an urgent abort (0x61a790).
+  // A non-interruptible clip refuses it. Keep the wound, but leave the
+  // association running so SCM can read its final frame (DRUGS4, SWT_VENT_01).
+  const keepClip=p.health>0&&p.order?.kind==='playAnim'&&p.order.uninterruptable;
   const result=computeDamageEventAnim({weapon,pedPiece:piece??(point?this.hitPiece(p,point):fight?PED_PIECE.torso:this.hitPiece(p,point)),direction,
    health:p.health,damageArmour,damageHealth:damage,forceDeath:melee?.forceDeath,fatMuscleModifier:melee?.fatMuscleModifier,
-   victim:{player:false,inVehicle:false,taskRefusesAbort:p.order?.kind==='abseil'||this.fallRefusesDamage(p),moveState:this.moveState(p),upperBodyOnly:!!p.flags?.upperBodyDamageAnimsOnly,fallingOrGettingUp:p.down>0,headBelowRoot:this.headBelowRoot(p),lyingOnFront:isFrontClip(p.fallClip)},
+   victim:{player:false,inVehicle:false,taskRefusesAbort:keepClip||p.order?.kind==='abseil'||this.fallRefusesDamage(p),moveState:this.moveState(p),upperBodyOnly:!!p.flags?.upperBodyDamageAnimsOnly,fallingOrGettingUp:p.down>0,headBelowRoot:this.headBelowRoot(p),lyingOnFront:isFrontClip(p.fallClip)},
    source:{ped:true,player:attackerIsPlayer,adrenaline:attackerIsPlayer&&this.sim.player.adrenaline>0,fight:sourceFight,pistolWhip:pistolWhip?PISTOL_WHIP_HIT:undefined},megaPunch:megaPunchBlow(weapon),previousAnimId:p.damageAnimId,nextRandom:()=>this.damageRandom.next()});
   const hitClip=fight?.hits?.[fight.move];
   if(hitClip&&result.clip===hitClip.name.toLowerCase()&&!p.view.hasReaction(result.clip))p.view.installReactions({[result.clip]:hitClip});
@@ -2660,7 +2683,7 @@ export class WorldPedestrians {
    this.hit(p,away.x,away.z,WorldPedestrians.nativeImpulse(result.force),result.clip??'ko_shot_front');
    p.stuckUnderCar=false;p.down=Infinity;p.view.playReaction(result.clip??'ko_shot_front',Infinity);return true;
   }
-  // The fall refused the hit (fallRefusesDamage): EventHandler drops the response, so nothing plays.
+  // The active task refused the hit. EventHandler drops the response, so nothing plays.
   if(result.id===ANIM_ID.doorLHingeO)return false;
   // Once he is getting up, a new CTaskComplexFallAndGetUp replaces the one he is in: the KO_SKID clip plays and his
   // time down starts again. A landing's own fall damage leaves the landing's knockdown alone.
@@ -3218,6 +3241,7 @@ export class WorldPedestrians {
  /** CPopulation::RemovePed; CPedGroupMembership drops a deleted member, which breaks up a party left without its leader
   * or with one member. */
  private remove(p:Pedestrian,boarding=false){
+  p.releaseBoatCollision?.();p.releaseBoatCollision=undefined;
   if(!boarding)this.globalSounds?.forgetQuietSource(p);
   if(p.trainBoarding)this.cancelTrainBoarding(p.trainBoarding.train,p);
   if(p.bikeRoll)this.cancelBikeRoll(p,p.bikeRoll);
@@ -3264,7 +3288,9 @@ export class WorldPedestrians {
     // units over the nearest pedestrian node with its speed gone, and one the game made is removed. Left to fall,
     // Sweet dropped through the ramp at Grove's west end in SWEET1B and fell for ever, and the mission waited for him.
     if(p.actor.player.position.y<=MAP_Z_LOW_LIMIT){if(!p.mission)return false;this.recoverFallen(p);return true;}
-    if(!this.canDeleteWorldPed(p))return true;
+    // PC Population.cpp:357 exempts vehicle attachments from ManagePed's
+    // distance cull. Explicit area clears still use CanBeDeleted alone.
+    if(p.patrolBoat||!this.canDeleteWorldPed(p))return true;
     const visible=this.onScreen(p),d=Math.hypot(p.actor.player.position.x-player.x,p.actor.player.position.z-player.z);
     // A dead ped fades out after 30 s; a ped faded to nothing goes.
     // CPopulation::ManagePed: sooner during a gang war (8 s).
@@ -3530,8 +3556,6 @@ export class WorldPedestrians {
    /** The placed 2dfx ped attractors within a radius of a native point (the installed scene provides them). */
    attractorsNear?:(x:number,y:number,radius:number,ownerHeight?:number)=>WorldAttractor[];
    busPassengerDoor?:(car:WorldCar)=>NativeV3|undefined;
-   busEntryAnchor?:(car:WorldCar,multiplier:number)=>NativeV3|undefined;
-   busEntryClips?:(car:WorldCar,doorHeightAbovePed:number)=>Promise<BusEntryClips>;
    busPassengerCount?:(car:WorldCar)=>number;
    busPassengerSeat?:(car:WorldCar)=>number|undefined;
    playerRidesBus?:(car:WorldCar)=>boolean;
@@ -4005,14 +4029,14 @@ export class WorldPedestrians {
        bus.waitingForDoor=true;
        return {x:0,z:0};
       }
-      const anchor=this.busEntryAnchor?.(car,1);
+      const anchor=this.doorEntryAnchor?.(car,0,1);
       if(!anchor){console.warn('Bus passenger entry could not start: missing right-front anchor');this.leaveAttractor(p);return {x:0,z:0};}
       const heightAbovePed=car.worldPoint(anchor).y-(q.y+PED_ORIGIN_HEIGHT);
       const boarding:BusBoarding={time:0};bus.boarding=boarding;
       this.busDoorUsers.set(car,p);
       const active=()=>!this.disposed&&p.attract===a&&!p.order&&p.health>0&&p.down===0&&this.people.includes(p);
       const fail=(reason:unknown)=>{if(active()){console.warn('Bus passenger entry could not start',reason);this.leaveAttractor(p);}};
-      void this.busEntryClips?.(car,heightAbovePed).then(clips=>{
+      void this.doorEntryClips?.(car,0,heightAbovePed).then(clips=>{
        if(!active())return;
        if(!usable(car)){this.leaveAttractor(p);return;}
        if(!clips.getIn){fail('Missing right-front entry animation');return;}
@@ -4025,7 +4049,7 @@ export class WorldPedestrians {
        if(clips.align)boarding.phase='align';
        else this.beginBusGetIn(p,car,boarding);
       }).catch(fail);
-      if(!this.busEntryClips)fail('No bus entry animation provider');
+      if(!this.doorEntryClips)fail('No bus entry animation provider');
       return {x:0,z:0};
      }
      bus.route=this.carDoorRoute(car,q,door,bus.route);
@@ -4705,9 +4729,7 @@ export class WorldPedestrians {
     try{built={source:await catalog.character(model),speeds:await catalog.characterSpeeds(model),stats:await catalog.characterStats(model)};}
     catch(error){if(!this.disposed)this.error=`Gang pedestrian ${model}: ${String(error)}`;break;}
    let armed:Awaited<Catalog['weapon']>|undefined;
-   // CPopulation::AddPed: under CHEAT_NINJA_THEME a GANG7 member takes the katana; any other gang member a third of the
-   // time one of its gang's weapons.
-   const id=CHEATS.isActive('ninja')&&gangPedType(gang)===PED_TYPE_GANG7?WEAPON.katana:gangMemberArmed(this.gangWeaponRandom)?randomGangWeapon(gang,this.gangWeaponRandom):undefined;
+   const id=populationGangWeapon(gang,this.gangWeaponRandom,CHEATS.isActive('ninja'));
    if(id){try{armed=await catalog.armedWith(id);}catch{armed=undefined;}}
    if(!this.populationAllows('gang'))break;
    const focus=this.populationCenter();
@@ -5208,6 +5230,11 @@ export class WorldPedestrians {
    },lookTarget==='player'?undefined:lookTarget);
   }
  }
+ private canAcceptLookAt(p:Pedestrian){
+  if(p.health<=0||p.down>0||!this.onScreen(p))return false;
+  const camera=this.lookAtCamera?.(),q=p.actor.player.position;
+  return !camera||nativeDistanceSquared({x:q.x,y:q.y+PED_ORIGIN_HEIGHT,z:q.z},camera)<=400;
+ }
  private startTrackedLook(p:Pedestrian,durationMs:number,position:FleeSourcePosition,target?:Pedestrian){
   p.lookTarget=target;p.lookAt=undefined;p.lookAtAttractor=false;
   const task=p.look=startLookAt(this.clock*1000,durationMs);
@@ -5346,7 +5373,7 @@ export class WorldPedestrians {
  private fleeingVehicleFire(p:Pedestrian){return p.flee>0&&p.event?.type===EVENT.vehicleOnFire;}
  /** A police crew member stepping out of a cop car (CCopPed type model and weapon); `lying`, one the player dragged
   * out, who lies on the jacked clip's last frame and gets up as any dragged-out driver does, an officer still. */
- async spawnOfficer(model:string,weapon:number,position:{x:number;y:number;z:number},heading:number,crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean},accuracy?:number,cullExtraFarAway=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},vitals?:PedVitals,onCreated?:(ped:Pedestrian)=>void,canCreate?:()=>boolean,placement:'path'|'interior'|'ambush'|'vehicleExit'|'rappel'='path'){
+ async spawnOfficer(model:string,weapon:number,position:{x:number;y:number;z:number},heading:number,crew?:{unit:object;seat:number;roadblock?:boolean;crouchWhenShooting?:boolean},accuracy?:number,cullExtraFarAway=false,lying?:{key:string;clip:import('../assets/ifp').NativeAnimation},vitals?:PedVitals,onCreated?:(ped:Pedestrian)=>void,canCreate?:()=>boolean,placement:'path'|'interior'|'ambush'|'vehicleExit'|'rappel'|'boat'='path'){
   const catalog=this.catalog??(placement==='vehicleExit'?await this.catalogLoad:undefined);
   if(!catalog||this.disposed)return false;
   // CCopPed always carries the pistol alongside the nightstick (weapon === 3 from waiting coppers still loads pistol).
@@ -5368,6 +5395,25 @@ export class WorldPedestrians {
   if(lying)this.layDragged(cop,lying,()=>{});
   onCreated?.(cop);
   return cop.id;
+ }
+ /** AddPoliceCarOccupants attaches the second cop at (0,3,2) in the
+  * hull's native axes. The pedestrian controller places the feet. */
+ private boatOfficerFeet(boat:WorldBoat){
+  const q=boat.body.rotation(),p=boat.body.translation();
+  const offset=new Vector3(0,2,-3).applyQuaternion(q as Quaternion);
+  return {x:p.x+offset.x,y:p.y+offset.y-PED_ORIGIN_HEIGHT,z:p.z+offset.z};
+ }
+ async spawnBoatOfficer(boat:WorldBoat,model:string){
+  const active=()=>!boat.disposed&&!boat.wrecked&&boat.lawEnforcer&&!boat.occupied;
+  if(!active())return false;
+  return this.spawnOfficer(model,WEAPON.pistol,this.boatOfficerFeet(boat),0,{unit:boat,seat:1},undefined,false,undefined,undefined,p=>{
+   p.patrolBoat=boat;
+   // CPed::AttachPedToEntity ignores the supporting hull alone.
+   p.releaseBoatCollision=this.sim.ignoreBodyPair(p.body.handle,boat.body.handle);
+   p.flags={...p.flags,stayInSamePlace:true,notAllowedToDuck:true};
+   p.copWeapon='pistol';p.crouchWhenShooting=false;
+   showGuns(p,true);
+  },active,'boat');
  }
  /** CHeli::SendDownSwat gives the new cop UseSwatRope before ordinary cop AI. */
  async spawnRappelOfficer(drop:PoliceRappelDrop,ropes:ScmRopes){
@@ -5771,6 +5817,8 @@ export class WorldPedestrians {
     // A PED clip may already be on the ped; any other is fetched from its block and put on it once read. A block or
     // clip that is not there ends the task.
     if(!ped.view.hasReaction(clip)||order.file.toLowerCase()!=='ped'){
+     const ready=catalog?.loadedScriptAnimation(order.file,order.name);
+     if(ready){ped.view.installReactions({[clip]:ready});break;}
      const loading=catalog?.scriptAnimation(order.file,order.name)??Promise.resolve(undefined);
      void loading.then(animation=>{
       if(this.disposed||ped.order!==own)return;
@@ -6056,7 +6104,7 @@ export class WorldPedestrians {
    if(ped==='player'){this.playerLookAtPoint(point,look.seconds);return;}
    ped.lookTarget=undefined;ped.lookAt=point;
   }
-  ped.lookAtAttractor=false;ped.look=startLookAt(this.clock*1000,look.seconds*1000);
+  ped.lookAtAttractor=false;ped.look=startLookAt(this.clock*1000,look.seconds*1000);ped.look.scripted=true;
  }
  clearLookAt(ped:Pedestrian){
   ped.look=undefined;ped.lookTarget=undefined;ped.trackedLook=undefined;
@@ -6194,12 +6242,8 @@ export class WorldPedestrians {
   }
   return {x:aim.x-q.x,z:aim.z-q.z};
  }
- private carFootprint(car:WorldCar|WorldBike,position=car.car.body.translation()):BoxFootprint|undefined{
-  const {boundsMin:min,boundsMax:max}=car.nativeBody;
-  const center=car.worldPoint({x:(min.x+max.x)/2,y:(min.y+max.y)/2,z:0}),ahead=car.worldPoint({x:0,y:1,z:0});
-  const x=ahead.x-position.x,z=ahead.z-position.z,length=Math.hypot(x,z);
-  if(length<1e-6)return undefined;
-  return {center,forward:{x:x/length,z:z/length},halfLength:(max.y-min.y)/2,halfWidth:(max.x-min.x)/2};
+ private carFootprint(car:WorldCar|WorldBike,position?:Vec3){
+  return carFootprint(car,position);
  }
  carDoorRoute(car:WorldCar|WorldBike,from:{x:number;y:number;z:number},door:V2,route?:CarDoorRoute){
   const footprint=this.carFootprint(car);
@@ -6434,6 +6478,7 @@ export class WorldPedestrians {
   * player's group answers as a threat. */
  attackersOf(members:ReadonlySet<unknown>){return this.people.filter(p=>!p.mission&&p.health>0&&!p.follow&&!p.officer&&p.retaliate>0&&(!p.foe||members.has(p.foe)));}
  /** A clip from a script's animation block, for the player's own tasks too. */
+ loadedScriptAnimation(file:string,name:string){return this.catalog?.loadedScriptAnimation(file,name);}
  scriptAnimation(file:string,name:string){return this.catalog?.scriptAnimation(file,name)??Promise.resolve(undefined);}
  /** swim.ifp's strokes (CTaskSimpleSwim's ANIM_GROUP_SWIM), loaded once for the swimmers. */
  private swimClips?:Promise<(import('../assets/ifp').NativeAnimation|undefined)[]>;
@@ -6519,6 +6564,14 @@ export class WorldPedestrians {
   if(order?.kind==='sitting'&&/^seat_(down|idle|up)$/.test(ped.view.reactionName??''))ped.view.clearReaction();
   if(order?.kind==='sitting'&&ped.lookAtAttractor)this.clearLookAt(ped);
   ped.heldScriptClip=undefined;ped.sequence=undefined;ped.goTo=undefined;ped.scriptWanders=false;ped.order=this.defaultOrder(ped);
+ }
+ /** A single script order uses the same queue as a sequence, with its sequence flag off. */
+ releaseIndefiniteStandStill(ped:Pedestrian){
+  const q=ped.sequence,o=ped.order;
+  if(!q||q.sequence||q.repeat||q.orders.length!==1||q.at!==1||q.orders[0].kind!=='standStill'||
+     o?.kind!=='standStill'||o.remaining!==Infinity||o.boardingVehicle!==undefined||o.bikeEntry)return false;
+  this.startNextOrder(ped);
+  return true;
  }
  /** Whether the ped holds a task a script gave it. A dead ped holds none: CTaskComplexDie takes over its primary task,
   * and the scripted task's record is flushed (FINISHED_TASK). */
@@ -6839,11 +6892,12 @@ export class WorldPedestrians {
  clearPlayerLookAt(){this.playerLook=undefined;this.playerLookTarget=undefined;this.playerLookPoint=undefined;this.playerLookCorpse=false;}
  isPlayingAnim(ped:Pedestrian,animation:string){
   const name=animation.toLowerCase();
-  return ped.view.reactionName?.toLowerCase()===name||ped.view.secondaryName===name;
+  return ped.view.reactionName?.toLowerCase()===name||ped.view.secondaryName===name||ped.view.gaitClip?.name===name;
  }
  animProgress(ped:Pedestrian,animation:string){
   if(ped.view.secondaryName===animation.toLowerCase())return ped.view.secondaryProgress;
-  return this.isPlayingAnim(ped,animation)?ped.view.reactionProgress:undefined;
+  if(ped.view.reactionName?.toLowerCase()===animation.toLowerCase())return ped.view.reactionProgress;
+  if(ped.view.gaitClip?.name===animation.toLowerCase())return ped.view.gaitProgress;
  }
  /** Whether any ped other than `except` stands within `radius` of a native point (ARE_ANY_CHARS_NEAR_CHAR). */
  anyNear(at:{x:number;y:number;z:number},radius:number,except?:Pedestrian){
@@ -6852,9 +6906,10 @@ export class WorldPedestrians {
  /** The named clip's total time in ms while the ped plays it. */
  animTotalTime(ped:Pedestrian,animation:string){
   if(ped.view.secondaryName===animation.toLowerCase())return (ped.view.secondaryDuration??0)*1000;
-  if(!this.isPlayingAnim(ped,animation))return undefined;
   const name=ped.view.reactionName;
-  return name?(ped.view.reactionDuration(name)??0)*1000:undefined;
+  if(name?.toLowerCase()===animation.toLowerCase())return (ped.view.reactionDuration(name)??0)*1000;
+  const gait=ped.view.gaitClip;
+  if(gait?.name===animation.toLowerCase())return gait.duration*1000;
  }
  /** The combo a ped's fists swing: its fighting style's, once that style's clips are on its body, else UNARMED_1. */
  private fists(p:Pedestrian):{combo:string;clips:NpcMeleeClips}{
@@ -6881,7 +6936,10 @@ export class WorldPedestrians {
   });
  }
  /** SET_CHAR_ANIM_SPEED and SET_CHAR_ANIM_CURRENT_TIME: the association the ped is playing under that name, if any. */
- setAnim(ped:Pedestrian,animation:string,change:{speed?:number;progress?:number;playing?:boolean}){setCharacterAnim(ped.view,animation,change);}
+ setAnim(ped:Pedestrian,animation:string,change:{speed?:number;progress?:number;playing?:boolean}){
+  if(ped.view.reactionName?.toLowerCase()===animation.toLowerCase())setCharacterAnim(ped.view,animation,change);
+  else ped.view.setGaitAnim(animation,change);
+ }
  /** HIDE_CHAR_WEAPON_FOR_SCRIPTED_CUTSCENE: the held model goes out of sight, and the ped keeps the weapon. */
  hideWeapon(ped:Pedestrian,hidden:boolean){ped.weaponHidden=hidden;showGuns(ped,!hidden);}
  /** One of the CPed bits a script sets by name. */
@@ -7075,7 +7133,9 @@ export class WorldPedestrians {
   if(o.automatic&&o.seat==='driver'&&target instanceof WorldCar&&target.driverLeaving&&!p.escapeBoarding)return;
   // Task 820 owns its saddle through 807. Recheck the actual seat
   // at commit so another rider cannot inherit the original hit.
-  const requested=expired||car?.bike?o.seat:o.waitingSeat??o.seat;
+  const entry=p.escapeBoarding?.entry.scriptOrder===o?p.escapeBoarding:undefined;
+  // A nearest-seat order keeps its chosen side throughout alignment and get-in.
+  const requested=entry?.seat??(expired||car?.bike?o.seat:o.waitingSeat??o.seat);
   const inRange=target&&carDoorInRange(q,target.car.body.translation());
   const bike=car?.bike,mount=this.bikeMount;
   if(o.automatic&&bike?.hasDriver&&!bike.ambientRider&&!o.bikeEntry){this.startNextOrder(p);return;}
@@ -7091,10 +7151,9 @@ export class WorldPedestrians {
   const busy=slot==='busy';
   const timedOut=expired&&!occupant&&!busy;
   const seat=typeof slot==='object'||slot==='busy'?(inRange?requested==='driver'?'driver':0:undefined):slot;
-  const entry=p.escapeBoarding?.entry.scriptOrder===o?p.escapeBoarding:undefined;
   const driver=seat==='driver'&&target instanceof WorldCar?target:undefined;
   const occupied=o.automatic&&driver&&this.fleeDriverInSeat?.(driver);
-  if(!car||seat===undefined||entry&&entry.car!==driver||
+  if(!car||seat===undefined||entry&&entry.car!==target||
    occupied&&!this.canDisplaceDriver?.(driver,p)){
    if(entry)this.cancelEscapeBoarding(p);
    this.startNextOrder(p);
@@ -7149,11 +7208,25 @@ export class WorldPedestrians {
       }
      }
     }
+    // A timed warp has no door task. The ordinary rear doors use their
+    // own clips and handles. A fully open front door (SWEET7) skips the lock.
+    if(!entry&&!timedOut&&seat!=='driver'&&seat>=0&&seat<=2&&door&&target instanceof WorldCar&&this.doorEntryClips){
+     const physical=this.playerCarEntry?.dragDoor(target,seat).door;
+     // Van group 13 uses standard front clips and VAN_*_back for rear seats.
+     const group=target.animGroup.id;
+     const ordinary=group===ANIM_GROUP.std||group===ANIM_GROUP.low||group===ANIM_GROUP.van;
+     if(physical!==undefined&&!target.doorMissing(physical)&&
+      (seat===0&&physical===DOOR.rightFront&&(ordinary||target.doorFullyOpen(physical))||
+       seat>0&&ordinary&&(physical===DOOR.leftRear||physical===DOOR.rightRear)&&target.car.doorPosition(physical))){
+      this.startEscapeBoarding(p,{vehicle:target,remaining:Infinity,scriptOrder:o},door.y-q.y-PED_ORIGIN_HEIGHT,{seat,door:physical});
+      return;
+     }
+    }
     // A closed, locked driver door needs the same alignment even on an empty car.
     // The timed warp and doors already open or missing don't try the handle.
     if(!entry&&driver&&(occupied||!timedOut&&!driver.doorMissing(DOOR.leftFront)&&
      !driver.doorFullyOpen(DOOR.leftFront)&&this.npcDoorLocked(driver))){
-     if(!door||!this.fleeDriverEntryClips||occupied&&(!driver.canStepOut()||!this.fleeDriverEntryClear?.(driver,p))){
+     if(!door||!this.doorEntryClips||occupied&&(!driver.canStepOut()||!this.fleeDriverEntryClear?.(driver,p))){
       this.startNextOrder(p);return;
      }
      this.startEscapeBoarding(p,{vehicle:driver,remaining:Infinity,scriptOrder:o},door.y-q.y-PED_ORIGIN_HEIGHT);
@@ -7163,7 +7236,13 @@ export class WorldPedestrians {
     // frame of the jump-on until the seated character takes over.
     const boarding={kind:'standStill' as const,remaining:Number.POSITIVE_INFINITY,boardingVehicle:o.vehicle,bikeEntry:o.bikeEntry};
     p.order=boarding;
+    // The clip has ended but the seat is still free until board() runs.
+    // Keep the door claimed through the rest of this physics step, or two
+    // passengers waiting for one seat can keep sending each other back.
+    const pendingDoor=entry?.car.doors[entry.door];
+    if(pendingDoor)this.entryDoors.add(pendingDoor);
     queueMicrotask(()=>{
+     if(pendingDoor)this.entryDoors.delete(pendingDoor);
      if(this.disposed||p.order!==boarding||p.health<=0||!this.people.includes(p))return;
      if(o.bikeEntry&&p.down>0){p.order=o;return;}
      if(!timedOut&&doorBusy()){o.waitingSeat=seat;p.order=o;return;}
@@ -7391,6 +7470,7 @@ export class WorldPedestrians {
   if(!normal||normal.x*Math.sin(heading)+normal.z*Math.cos(heading)<.5)return;
   // The walker gets PedCollisionWithPlayer (3) when CJ blocks the path.
   // Its handler also follows a point route around him (Android 0x4f41fc, 0x4f43c0).
+  if(player)incrementPedAnger(p,this.pedClockMs(),1);
   this.noteEvent(p,player?EVENT.pedCollisionWithPlayer:EVENT.pedCollision);
   return this.routePastObstacle(p,order,target,p.walkSpeed,collider.handle,player?this.sim.playerBody:other.body,
    {center,forward:{x:Math.sin(facing),z:Math.cos(facing)},halfWidth:.3,halfLength:.3},true);
@@ -7529,7 +7609,19 @@ export class WorldPedestrians {
   }
   // Following the route, one point after another at the move state, a point within half a unit reached.
   let point=w.route.route[w.at];
-  while(point&&Math.hypot(point.x-q.x,-point.y-q.z)<WALK_ROUND_POINT_RADIUS)point=w.route.route[++w.at];
+  while(point){
+   const distance=Math.hypot(point.x-q.x,-point.y-q.z);
+   if(distance>=WALK_ROUND_POINT_RADIUS)break;
+   // Releasing the point half a metre early can turn a clear sight line
+   // into another collision at the very same corner. Finish the step to
+   // the point when necessary, without waiting on a different obstacle.
+   const next=w.route.route[w.at+1]??w.point;
+   if(distance>speedOf(w.moveState)*dt&&this.sim.world.castShape(
+    {x:q.x,y:q.y+1,z:q.z},INTERIOR_ROUTE_ROTATION,{x:next.x-q.x,y:0,z:-next.y-q.z},
+    BUILDING_CORNER_PROBE,0,1,false,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+    undefined,undefined,undefined,c=>c.handle===w.collider))break;
+   point=w.route.route[++w.at];
+  }
   if(!point)return end();
   if(Math.hypot(q.x-w.still.x,q.z-w.still.z)>=.25)w.still={x:q.x,z:q.z,seconds:0};
   else if((w.still.seconds+=dt)>WALK_ROUND_STILL_SECONDS){
@@ -7545,6 +7637,7 @@ export class WorldPedestrians {
   ped.decisionMaker=this.pedModelStats(ped.modelRef)?.decisionMaker??(ped.officer?1:2);
   // bKeepTasksAfterCleanUp: the ped carries on with what it was doing.
   if(keepTask)return;
+  if(ped.flags?.stayInSamePlace)this.setFlag(ped,'stayInSamePlace',false);
   clearTargetResponse(ped);
   // A released driver must not reserve or pull open the door after cleanup.
   if(ped.stealBack?.reclaim){
@@ -7813,9 +7906,7 @@ export class WorldPedestrians {
   }
   // IKChainManager_c::CanAcceptLookAt checks visibility and camera range
   // separately from the event. A scripted look keeps control of the head.
-  if(p.look||p.down>0||!this.onScreen(p))return;
-  const camera=this.lookAtCamera?.();
-  if(camera&&nativeDistanceSquared({x:q.x,y:origin.z,z:q.z},camera)>400)return;
+  if(p.look||!this.canAcceptLookAt(p))return;
   if(hasResponseTask(dm,EVENT.sexyPed,relation,seated,TASK.lookAt)){
    this.startTrackedLook(p,2000,()=>this.people.includes(nearest)?nearest.view.headPosition():undefined,nearest);
   }
@@ -8693,19 +8784,36 @@ export class WorldPedestrians {
    }
   }
   private runOverVehicle(car:WorldCar|PedBike,body:RAPIER.RigidBody,t:RAPIER.Vector){
-   if(!car.occupied&&!car.autopilot)return;
+   if(!car.occupied&&!car.playersVehicle&&!car.autopilot)return;
    const v=body.linvel(),q=body.rotation(),rot=new Quaternion(q.x,q.y,q.z,q.w);
    const f=new Vector3(0,0,-1).applyQuaternion(rot),r=new Vector3(1,0,0).applyQuaternion(rot);
    const fl=Math.hypot(f.x,f.z),rl=Math.hypot(r.x,r.z);if(fl<1e-3||rl<1e-3)return undefined;
    const forward={x:f.x/fl,z:f.z/fl},forwardSpeed=(v.x*f.x+v.y*f.y+v.z*f.z)/50,horn=(car.horn?.counter??0)>0;
    // A stopped vehicle warns nobody in its path, but a honking player's warns those near it.
-   if(Math.abs(forwardSpeed)<.01&&!(car.occupied&&horn))return undefined;
+   if(Math.abs(forwardSpeed)<=.05&&!((car.occupied||car.playersVehicle)&&horn))return undefined;
    const b=car.nativeBody;
    return {body,position:{x:t.x,z:t.z},height:t.y,forward,right:{x:r.x/rl,z:r.z/rl},forward3:{x:f.x,y:f.y,z:f.z},right3:{x:r.x,y:r.y,z:r.z},
-    boundsMin:{x:b.boundsMin.x,y:b.boundsMin.y},boundsMax:{x:b.boundsMax.x,y:b.boundsMax.y},forwardSpeed,horn,playerDriven:!!car.occupied,aiDriven:!car.occupied&&!!car.autopilot&&(!('inActiveRange' in car)||car.inActiveRange()),
+    up3:new Vector3(0,1,0).applyQuaternion(rot),boundsMin:b.boundsMin,boundsMax:b.boundsMax,forwardSpeed,horn,playerDriven:!!car.occupied,playerPassenger:car.playersVehicle&&!car.occupied,aiDriven:!car.occupied&&!!car.autopilot&&(!('inActiveRange' in car)||car.inActiveRange()),
     scanHalf:'pedDangerScan' in car?car.pedDangerScan:undefined};
   }
-  /** CEventPotentialGetRunOver on a street ped: the scan stand-in, the reversed response and the tasks it
+  /** CEventLow/HighAngerAtPlayer have no source entity. Use the neutral
+   * column even though the chosen task explicitly targets CJ. */
+  private processPedAnger(p:Pedestrian){
+   if(!p.anger||p.health<=0)return;
+   const event=scanPedAnger(p.anger);
+   if(event===undefined)return;
+   this.noteEvent(p,event);
+   if(!this.takesPriority(p,event))return;
+   switch(this.decide(p,event,RELATIONSHIP.neutral)){
+    case TASK.killPedOnFoot:this.killPedOnFoot(p,undefined,event);break;
+    case TASK.smartFleeEntity:
+     this.replaceResponse(p,{type:event});p.retaliate=0;
+     this.startTrackedPlayerFlee(p,60);break;
+    case TASK.duckForever:
+     this.startEventDuck(p,undefined,event,{durationMs:DUCK_FOREVER_MS,whizzMs:-1});break;
+   }
+  }
+  /** CEventPotentialGetRunOver on a street ped: the warning, the response and the tasks it
    * starts. Returns the speed the task asks for, or undefined when no task drives the ped. */
   private stepGetRunOver(p:Pedestrian,dt:number):number|undefined{
    const state=p.actor.player;
@@ -8719,14 +8827,25 @@ export class WorldPedestrians {
    // way, the kill task (the non-temporary response) resuming after the dodge.
    // The vehicle-collision scan raises the event once a 30 fps game frame, so its random response rolls that often.
    if(this.frameDue&&this.runOverVehicles.length){
+    const ped={x:state.position.x,z:state.position.z,height:state.position.y+PED_ORIGIN_HEIGHT};
     for(const v of this.runOverVehicles){
-     if(v.body===p.jumpVehicle?.body||v.body===p.ignoredVehicle?.body||!potentialGetRunOver({x:state.position.x,z:state.position.z,height:state.position.y},v))continue;
+     if(v.body===p.jumpVehicle?.body||v.body===p.ignoredVehicle?.body)continue;
+     const warning=vehicleWarning(ped,v);
+     if(!warning)continue;
+     if(warning==='path'&&v.playerDriven)incrementPedAnger(p,this.pedClockMs(),2);
      // A warning still reaches the script when the ped is already dodging or keeps a stronger task.
      this.noteEvent(p,EVENT.potentialGetRunOver);
      if(p.evade||p.carReact)break;
      const previous=this.currentResponse(p);
      if(!takesPriorityOverCurrentEvent(previous,EVENT.potentialGetRunOver))break;
-     const r=vehiclePotentialCollisionResponse({ped:state.position,isCop:p.officer,createdByGame:!p.mission,vehicle:v,random01:this.damageRandom.next()/32768,randomInt1000:this.damageRandom.next()%1000,respondingToRunOver:false,randomRange:(a,b)=>a+this.damageRandom.next()%(b-a)});
+     const r=vehiclePotentialCollisionResponse({ped,isCop:p.officer,createdByGame:!p.mission,vehicle:v,random01:this.damageRandom.next()/32768,randomInt1000:this.damageRandom.next()%1000,respondingToRunOver:false,randomRange:(a,b)=>a+this.damageRandom.next()%(b-a)});
+     if('lookMs' in r&&r.lookMs&&!p.look?.scripted&&this.canAcceptLookAt(p)){
+      // CTaskSimpleIKLookAt::UpdateLookAtInfo refreshes the deadline
+      // without resetting the blend on each frame of a sustained horn.
+      const {body}=v,blend=p.look?.blend??0;
+      this.startTrackedLook(p,r.lookMs,()=>body.isValid()?body.translation():undefined);
+      p.look!.blend=blend;
+     }
      const face={...v.position};
      if(r.task==='evasiveStep'||r.task==='evasiveDive'){
       const along=r.task==='evasiveStep'?-1:1;
@@ -8761,9 +8880,11 @@ export class WorldPedestrians {
     }
     const clip=e.kind==='step'?'ev_step':'ev_dive',length=p.view.reactionDuration(clip)??(e.kind==='step'?1.07:2.33);
     if(e.phase==='move'){
-     // EV_DIVE's extracted root curve supplies the moving shift; EV_STEP retains its existing distance response.
-     if(e.kind==='step')p.impulse={x:e.avoid.x*1.03/length,z:e.avoid.z*1.03/length};
-     else{p.impulse={x:0,z:0};p.animShift=pedReactionMotion(p.view.reactionClipMotion('ev_dive',Math.max(0,e.time-dt),Math.min(length,e.time)),state.heading);}
+     // EV_STEP moves backwards after turning against the escape direction.
+     // Its last keys step forwards again. Resolve both through the capsule.
+     const to=Math.min(length,e.time);
+     p.impulse={x:0,z:0};
+     p.animShift=evasiveMotion(p.view.reactionClipMotion(clip,Math.max(0,e.time-dt),to),state.heading,to);
      if(e.time>=length){
       p.impulse={x:0,z:0};
       if(e.kind==='step'){p.evade=undefined;return undefined;}
@@ -9298,12 +9419,30 @@ export class WorldPedestrians {
   }
   playerCarEntry?:CarEntry;
   bikeMount?:BikeMount;
+  resolveArrestCraft?:(handle:number,allowAircraft:boolean)=>ScriptVehicleAttackTarget|undefined;
   resolveBikeArrest?:(handle:number)=>BikeArrestTarget|undefined;
   playerArrestVehicle?:()=>WorldCar|undefined;
   playerLeavingVehicle?:()=>boolean;
   scriptOccupantLeaving?:(handle:number)=>boolean;
   scriptArrestTargetPending?:(handle:number)=>boolean;
-  private readonly pursuitDoors=new Map<Pedestrian,ArrestDoors>();
+  private readonly pursuitDoors=new Map<Pedestrian,ArrestDoors&{footCombat?:boolean;attackVehicle?:WorldCar}>();
+  /** TaskPolice.cpp:498–515 checks rank when leaving KillPedOnFoot.
+   * Once selected, DestroyCar persists even if the officer moves closer. */
+  private pursuitCarTarget(p:Pedestrian,onFoot:boolean){
+   let state=this.pursuitDoors.get(p);
+   if(onFoot){
+    if(!state){state={started:true};this.pursuitDoors.set(p,state);}
+    state.attackVehicle=undefined;
+    state.footCombat=!state.door&&!state.bike&&!this.playerCanBeArrestedOnFoot();
+    return;
+   }
+   if(!state)return;
+   const car=this.arrestVehicle();
+   if(state.attackVehicle!==car)state.attackVehicle=undefined;
+   if(car&&state.footCombat&&!this.canPullOccupant(p))state.attackVehicle=car;
+   state.footCombat=false;
+   return state.attackVehicle;
+  }
   private arrestVehicle(){
    const car=this.playerArrestVehicle?this.playerArrestVehicle():this.playerCarEntry?.car;
    return car?.playersVehicle&&!car.disposed?car:undefined;
@@ -9650,9 +9789,13 @@ export class WorldPedestrians {
     if(task.phase==='approach'){
      const gap=Math.hypot(point.x-q.x,point.z-q.z);
      const level=Math.abs(Math.fround(Math.fround(point.y)-Math.fround(q.y+PED_ORIGIN_HEIGHT)))<3;
-     if(gap>10||!level)return {...this.seekStep(p,point,dt),speed:p.runSpeed};
+     if(gap>10||!level){task.route=undefined;return {...this.seekStep(p,point,dt),speed:p.runSpeed};}
      if(gap>ENTER_CAR_DOOR_RADIUS){
-      const move=this.roundCars(p,point,cars);
+      // GoToCarDoorAndStandStill retains the chosen corners until the
+      // path clears. Replanning on each stride can trap a cop at a bumper.
+      task.route=this.carDoorRoute(car,q,point,task.route);
+      const goal=task.route?.points[task.route.at]??point;
+      const move=this.roundCarsFrom(q,goal,cars,car);
       return {dx:move.x,dz:move.z,speed:gap<ENTER_CAR_SLOW_DOWN_DISTANCE?p.walkSpeed:p.runSpeed};
      }
      if(!room)return idle;
@@ -9685,8 +9828,9 @@ export class WorldPedestrians {
    const q=p.actor.player.position,isPlayer=target==='player',suspect=target&&target!=='player'?target:undefined;
    const playerCar=isPlayer?this.arrestVehicle():undefined;
    const car=rider?.car??playerCar,bike=car?undefined:this.resolveBikeArrest?.(order.target);
-   const at=car?.car.body.translation()??bike?.bike.body.translation()??(isPlayer?this.sim.player.position:suspect?.actor.player.position);
-   const attackTarget=car??(bike&&scriptVehicleAttackTarget(bike.bike));
+   const craft=!car&&!bike?this.resolveArrestCraft?.(order.target,!!order.footCombat||!!order.attack):undefined;
+   const attackTarget=car??craft??(bike&&scriptVehicleAttackTarget(bike.bike));
+   const at=attackTarget?.car.body.translation()??(isPlayer?this.sim.player.position:suspect?.actor.player.position);
    if(order.attack&&order.attack.car!==attackTarget){
     endThrow(p);order.attack=undefined;p.fight=undefined;
    }
@@ -9699,7 +9843,7 @@ export class WorldPedestrians {
     this.finishPreviousDoor(order,undefined,dt,cars);
     return idle;
    }
-   if(!at||rider?.gone||car?.disposed||!bike&&(isPlayer?this.sim.player.health:rider?.health??suspect?.health??0)<=0){
+   if(!at||rider?.gone||car?.disposed||!bike&&!craft&&(isPlayer?this.sim.player.health:rider?.health??suspect?.health??0)<=0){
     clearScriptArrest(p);this.startNextOrder(p);return idle;
    }
    const dx=at.x-q.x,dz=at.z-q.z,distance=Math.hypot(dx,dz);
@@ -9731,7 +9875,24 @@ export class WorldPedestrians {
     stopCombat();return distance>4?{...this.seekStep(p,at,dt),speed:p.runSpeed}:idle;
    }
    if(this.finishPreviousDoor(order,car,dt,cars)){stopCombat();return idle;}
+   if(craft){
+    if(order.bike&&this.stepBikeArrest(order,p,undefined,dt,cars))return idle;
+    // TaskPolice.cpp:358–372, 485–497. Only CreateFirstSubTask may
+    // give the officer a pistol for a boat. Boarding a boat, plane or
+    // helicopter during foot combat uses existing slots.
+    if(!order.attack){
+     stopCombat();
+     if((p.weaponType??p.weapon?.info.type??0)<=WEAPON_LAST_MELEE){
+      const gun=this.selectArrestWeapon?.(p,!order.started);
+      if(gun)this.giveWeapon(p,gun.type,gun.ammo,gun);
+     }
+     order.started=true;order.footCombat=false;
+     order.attack={car:craft,melee:(p.weaponType??p.weapon?.info.type??0)<=WEAPON_LAST_MELEE,phase:'first',remaining:0};
+    }
+    return destroyCarTargetActive(craft)?this.stepDestroyCar(p,order.attack,craft,dt,cars):idle;
+   }
    if(bike||order.bike){
+    order.footCombat=false;
     // 0x690078–0x6901b8. When a suspect boards during foot combat,
     // only melee officers and the two nearest pursuers can try 703.
     // An initial order against a seated suspect goes straight to 703.
@@ -9751,6 +9912,13 @@ export class WorldPedestrians {
     const seat=rider?.seat??(car.occupied?'driver':car.playerPassengerSeat-1);
     const leaving=isPlayer?!!this.playerLeavingVehicle?.():!!rider?.exitingSeat||!!this.scriptOccupantLeaving?.(order.target);
     const actor=rider??'player';
+    // TaskPolice.cpp:498–515. Only ControlSubTask from KillPedOnFoot
+    // checks pursuit rank. A door task already in progress keeps its claim.
+    if(order.footCombat&&!order.attack&&!this.canPullOccupant(p)){
+     stopCombat();
+     order.attack={car,melee:false,phase:'first',remaining:0};
+    }
+    order.footCombat=false;
     // 0x61afc4. A locked-car attack nested under KillPedOnFoot
     // reconsiders the door when the car unlocks, even without a warp.
     if(order.attack?.checkDoorAt!==undefined&&this.clock>=order.attack.checkDoorAt&&
@@ -9795,6 +9963,7 @@ export class WorldPedestrians {
     if(copCanArrest({cop:q,suspect:at,suspectFalling:true,up:'y'}))return arrest();
     stopCombat();return {...this.seekStep(p,at,dt),speed:p.runSpeed};
    }
+   order.footCombat=!car&&!bike;
    p.foe=suspect;p.retaliate=Math.max(p.retaliate,1);
    return idle;
   }
@@ -9948,9 +10117,10 @@ export class WorldPedestrians {
    if(keepWaypointDistance)return {dx,dz};
    return l>1e-3?{dx:dx/l*distance,dz:dz/l*distance}:{dx:target.x-q.x,dz:target.z-q.z};
   }
-  private damageOtherVehicle(collider:RAPIER.Collider,amount:number,weapon:number,shooter:Pedestrian){
+  private damageOtherVehicle(collider:RAPIER.Collider,amount:number,weapon:number,shooter:Pedestrian,point:Vec3,contacts?:readonly PelletContact[]){
    const body=collider.parent(),target=body&&this.otherVehicleForBody?.(body.handle);if(!target||target.disposed)return false;
-   target.damage(amount,collider.handle,false,undefined,{weapon,byPlayer:false,by:{ped:shooter}});return true;
+   for(const hit of contacts??[{collider:collider.handle,point}])target.damage(amount,hit.collider,false,undefined,{weapon,byPlayer:false,by:{ped:shooter},point:hit.point});
+   return true;
   }
   /** ThrowProjectile::ProcessPed (0x618030–170) samples the right hand at the
    * fire marker and snapshots the live target as a point for CWeapon::Fire. */
@@ -10133,52 +10303,28 @@ export class WorldPedestrians {
      {...state.position,y:state.position.y+PED_ORIGIN_HEIGHT+.7};
     this.gunShot(start,weapon.info.type===WEAPON.pistolSilenced,p.id,endPoint);
     const direction=new Vector3(endPoint.x,endPoint.y,endPoint.z).sub(muzzle),lineLength=direction.length();direction.divideScalar(lineLength||1);
-    const shot=this.bulletLine(muzzle,direction,lineLength,{isShootThrough:this.isShootThrough,excludeCollider:p.collider,excludeBody:p.body});
-    // FireInstantHit includes car tyres for every shooter: a wheel sphere before the hit takes the round.
-    const reach=shot?.timeOfImpact??lineLength,tyre=bulletTyreHit(cars,muzzle,direction,reach,{bikes:this.bikes?.(),hitCollider:shot?.collider.handle});
     const hitPlayer=(damage:number,type:number,piece:number)=>{if(!this.damagesPlayer(p,type))return false;const accepted=this.sim.damagePlayer(damage,false,{weapon:type,from:{x:muzzle.x,z:muzzle.z},attackerHandle:p.collider.handle,piece,friendly:this.friendlyWithPlayer(p)},{ped:p});this.defendPlayer(p);return accepted;};
-    const seated=this.seatedShot?.(muzzle,direction,lineLength,p.body,shot?.collider.parent(),{distance:tyre?.t??reach,tyre:!!tyre,playerHit:hitPlayer,shooter:p});
-    const end=muzzle.clone().addScaledVector(direction,seated?.t??tyre?.t??reach);
-    // SetUpPelletCol (iOS 0x100499000): a shotgun's pellet lines (eight for the SPAS 12, fifteen otherwise) spread with
-    // the distance to what the first line hit, and every pellet on that same victim adds the weapon's damage.
-    let pellets=1;
-    let contacts:PelletContact[]|undefined;
-    if((shot&&!tyre&&!seated||seated?.direct)&&SHOTGUN_TYPES.has(weapon.info.type)){
-     // FireInstantHit (0x6fb020–7c) processes object contacts in pellet order,
-     // then the centre once more. A pane can break at any of these points.
-     const object=shot&&!seated&&shot.pedPiece===undefined&&shot.collider.handle!==this.sim.playerCollider.handle&&!isVehicleCollisionPart(shot.collider);
-     if(object&&this.sim.isObjectCollider?.(shot.collider.handle,true))contacts=shotgunObjectContacts(shot,end,direction,state.heading,weapon.info);
-     if(contacts)pellets=contacts.length;
-     else{
-      if(object)contacts=[pelletContact(shot,end)];
-      const depth=Math.max(.05,(seated?.t??reach)*(.05/weapon.info.accuracy)*1.3),{right,up}=shotgunPelletFrame(direction,state.heading);
-      for(let i=1;i<shotgunPelletCount(weapon.info.type);i++){
-       const o=shotgunPelletOffset(depth),target=end.clone().addScaledVector(right,o.across).addScaledVector(up,o.up);
-       const dir=target.sub(muzzle),length=dir.length();dir.divideScalar(length||1);
-       const pellet=this.bulletLine(muzzle,dir,length+.5,{isShootThrough:this.isShootThrough,excludeCollider:p.collider,excludeBody:p.body});
-       if(seated?.direct){
-        const stop=pellet?.timeOfImpact??length+.5,pelletTyre=bulletTyreHit(cars,muzzle,dir,stop,{bikes:this.bikes?.(),hitCollider:pellet?.collider.handle}),rider=this.seatedShot?.(muzzle,dir,length+.5,p.body,pellet?.collider.parent(),{distance:pelletTyre?.t??stop,tyre:!!pelletTyre,shooter:p});
-        if(rider?.direct&&rider.victim===seated.victim)pellets++;
-       }else if(pellet&&pellet.collider.handle===shot?.collider.handle){
-        pellets++;
-        contacts?.push(pelletContact(pellet,muzzle.clone().addScaledVector(dir,pellet.timeOfImpact)));
-       }
-      }
-     }
-    }
-    const shotDamage=weapon.info.damage*pellets;
+    const {shot,tyre,seated,end,shotDamage,contacts}=traceNpcBullet(muzzle,direction,lineLength,state.heading,weapon.info,{
+     sim:this.sim,body:p.body,cars,bikes:this.bikes?.(),shooter:p,seatedShot:this.seatedShot,playerHit:hitPlayer,
+     bulletLine:(from,dir,range)=>this.bulletLine(from,dir,range,{isShootThrough:this.isShootThrough,excludeCollider:p.collider,excludeBody:p.body}),
+    });
     this.onShot?.(muzzle,end,weapon.info.type,!!shot||!!tyre||!!seated,{
      id:`ped:${p.id}`,position:()=>p.health>0||this.people.includes(p)?{...p.actor.player.position,y:p.actor.player.position.y+PED_ORIGIN_HEIGHT}:undefined,
      pose:{origin:{...state.position,y:state.position.y+PED_ORIGIN_HEIGHT},right:{x:-Math.cos(state.heading),y:0,z:Math.sin(state.heading)},start,aim,
       parent:()=>p.body.isValid()?{origin:{...state.position,y:state.position.y+PED_ORIGIN_HEIGHT},heading:state.heading}:undefined},
     });
     const finish=shot&&!tyre&&!seated?this.prepareBulletImpact?.(shot,end,weapon.info.type,direction,p,contacts):undefined;let accepted=false;
-    if(seated)seated.hit(seated.direct?shotDamage:weapon.info.damage,weapon.info.type);
+    if(seated)seated.hit(shotDamage,weapon.info.type);
     else if(tyre)tyre.car.burstTyre(tyre.wheel,true,'ped');
     else if(shot?.collider.handle===this.sim.playerCollider.handle)accepted=hitPlayer(shotDamage,weapon.info.type,shot.pedPiece??pedPieceAt(this.sim.player.position,this.sim.player.heading,end));
-    else if(shot){const car=[...cars].find(c=>shot.collider.parent()?.handle===c.car.body.handle);if(car){pushShotVehicle(car,shot.normal,end,weapon.info.type);if(!car.onlyDamagedByPlayer){car.damage(shotDamage,undefined,false,undefined,{weapon:weapon.info.type,byPlayer:false,by:{ped:p}});
-     // InflictDamage's random tyre burst: (rand() & 0x7f) under the weapon's chance.
-     const chance=aiTyreBurstChance(weapon.info.type);if(chance&&!car.wrecked&&Math.floor(Math.random()*128)<chance)car.burstTyreAt(end);}}else if(!this.damageOtherVehicle(shot.collider,shotDamage,weapon.info.type,p)){const victim=this.people.find(other=>other.collider.handle===shot.collider.handle);if(victim)accepted=this.applyNpcBullet(victim,shotDamage,weapon.info.type,{x:direction.x,z:direction.z},end,shot.pedPiece,p);}}
+    else if(shot){
+     const car=[...cars].find(c=>shot.collider.parent()?.handle===c.car.body.handle);
+     if(car)applyNpcVehicleHits(car,shot,end,weapon.info,contacts,p);
+     else if(!this.damageOtherVehicle(shot.collider,weapon.info.damage,weapon.info.type,p,end,contacts)){
+      const victim=this.people.find(other=>other.collider.handle===shot.collider.handle);
+      if(victim)accepted=this.applyNpcBullet(victim,shotDamage,weapon.info.type,{x:direction.x,z:direction.z},end,shot.pedPiece,p);
+     }
+    }
     finish?.(accepted);
     }
    }
@@ -10243,7 +10389,7 @@ export class WorldPedestrians {
     }
     p.pursuitHitObstacle=undefined;
     // EventHandler::ComputePedToChaseResponse owns its 30 s seek above WanderCop.
-    if(!cops||p.outsideArea||p.health<=0||p.chase||p.cullZoneGuard||p.retainedPursuitArrest||p.pursuitCarSeek||this.fleeingVehicleFire(p)||this.hasScriptTask(p))continue;
+    if(!cops||p.patrolBoat||p.outsideArea||p.health<=0||p.chase||p.cullZoneGuard||p.retainedPursuitArrest||p.pursuitCarSeek||this.fleeingVehicleFire(p)||this.hasScriptTask(p))continue;
     const q=p.actor.player.position;
     cops.set(p,(q.x-pl.x)**2+(q.y-pl.y)**2+(q.z-pl.z)**2);
    }
@@ -10301,6 +10447,17 @@ export class WorldPedestrians {
   }
   beforeStep(dt:number,cars:Iterable<WorldCar>){
    if(dt>0)this.stepDt=dt;
+   // A culled patrol has no remaining deck. A wreck or a takeover
+   // releases the living officer to normal movement and buoyancy.
+   for(let i=this.people.length-1;i>=0;i--){
+    const p=this.people[i],boat=p.patrolBoat;if(!boat)continue;
+    if(boat.disposed){this.remove(p);this.people.splice(i,1);continue;}
+    if(!boat.lawEnforcer||boat.occupied||boat.wrecked||p.health<=0){
+     p.releaseBoatCollision?.();p.releaseBoatCollision=undefined;
+     p.patrolBoat=undefined;p.crew=undefined;
+     if(p.flags){p.flags.stayInSamePlace=false;p.flags.notAllowedToDuck=false;}
+    }
+   }
    const area=this.visibleArea?.();
    // Sample the paired walk rates before stepping either actor, regardless of spawn order.
    let alongsideRates:Map<Pedestrian,number>|undefined;
@@ -10361,6 +10518,7 @@ export class WorldPedestrians {
    {const pl=this.sim.player.position,clock=this.clock;
     for(const p of this.people){
      if(p.outsideArea)continue;
+     if(this.frameDue&&p.anger)this.processPedAnger(p);
      if(p.flags?.druggedUp&&this.frameDue&&p.health>0&&druggedCommentDue(this.getUpFrame?.()??this.controlFrame,p.seed))
       this.onGroupSpeech?.(81,this.groupFollower(p));
      const q=p.actor.player.position,d=Math.hypot(q.x-pl.x,q.z-pl.z);
@@ -10583,7 +10741,7 @@ export class WorldPedestrians {
       if(getUpPedTouchesVehicle(origin,v))this.ignoreVehicleUntilSeparated(p,v);
       continue;
      }
-     this.carStrikesPed(vehicle,p,forwardShift,boatBodies);
+     if(p.patrolBoat?.body!==vehicle.body)this.carStrikesPed(vehicle,p,forwardShift,boatBodies);
      if(p.down>0||p.health<=0)break;
     }
    }
@@ -11367,6 +11525,7 @@ export class WorldPedestrians {
     const playerClosing=normal&&mobile?-(lastMove.velocity.x*normal.x+lastMove.velocity.z*normal.z):0;
     const pedClosing=normal?pedSpeed*(Math.sin(previousHeading)*normal.x+Math.cos(previousHeading)*normal.z):0;
     if(near&&(swept||playerClosing+pedClosing>1e-4)){
+     incrementPedAnger(p,this.pedClockMs(),1);
      p.bumpCooldown=2;
      // The player's side is reversed: he may stagger toward the ped (ComputePedHitSide is a stub, so the side is
      // where the ped is). His BUMP line needs speech banks the depot lacks; AnnoyPlayerPed's temper has no reader here.
@@ -11733,19 +11892,26 @@ export class WorldPedestrians {
     const exitAmbush=p.order?.kind==='killPed'&&p.order.exitAmbush&&!law.native.everybodyBackOff&&!!law.level&&!law.arrested;
     // The roadblock script command overrides the initial still wander, independently of wanted level.
     const roadblockCop=!!p.crew?.roadblock,roadblockAttack=roadblockCop&&p.order?.kind==='killPed'&&p.order.safePauseUntil===undefined&&!law.arrested;
-    const zoneGuard=!!p.cullZoneGuard&&!this.hasScriptTask(p),stationaryCop=roadblockCop||zoneGuard;
-    const scriptedAttack=exitAmbush||roadblockAttack||zoneGuard&&!!law.level&&!law.native.backOff&&!law.arrested;
+    // KillPedFromBoat uses the standing gun task while wanted and
+    // returns to StandStill when clean, outside the foot pursuit roster.
+    const zoneGuard=!!p.cullZoneGuard&&!this.hasScriptTask(p),posted=zoneGuard||!!p.patrolBoat;
+    const stationaryCop=roadblockCop||posted;
+    const scriptedAttack=exitAmbush||roadblockAttack||posted&&!!law.level&&!law.native.backOff&&!law.arrested;
     if(roadblockAttack||roadblockCop&&this.pursuers.has(p))p.copWeapon='pistol';
     // Wandering officers use their event scanner. Only an active combat task
     // needs a target ray. Reload and cooldown timers still advance while idle.
     const attackPlayer=!!(scriptedAttack||law.level&&activeArrest)&&state.health>0&&this.sim.player.health>0;
-    const combat=(attackPlayer||crimTarget)&&!fireEscape&&!p.goTo&&p.health>0&&p.down===0?
-     this.spotTarget(p,target,cars,crimTarget):undefined;
+    const canEngage=!fireEscape&&!p.goTo&&p.health>0&&p.down===0;
+    const vehicle=canEngage&&attackPlayer&&!scriptedAttack&&!law.arrested&&!crimTarget?
+     this.pursuitCarTarget(p,onFoot):undefined;
+    const centre=vehicle?.car.body.translation();
+    const combat=(attackPlayer||crimTarget)&&canEngage?
+     this.spotTarget(p,centre?{...centre,y:centre.y-1}:target,cars,crimTarget,vehicle?.car.body):undefined;
     const gunAllowed=p.copWeapon==='pistol'&&!law.arrested;
     if(p.chase){const t=p.chase.target;if(p.goTo||crimTarget||this.hasScriptTask(p)||t.outsideArea||t.health<=0||!this.people.includes(t))this.clearCopSeek(p);}
     // CTaskComplexWanderCop::ScanForStuff every 50 ms while the cop wanders (no pursuit, no crew errand): car alarms
     // and stolen cop cars every scan, criminals in sight at most every 30 s. The event's seek overrides wander.
-    if(!p.goTo&&!p.chase&&!p.pursuitCarSeek&&!p.loiter&&!zoneGuard&&!this.hasScriptTask(p)&&!activeArrest&&!crimTarget&&!fleeing&&!holdingEventPose&&p.health>0&&p.down===0){
+    if(!p.goTo&&!p.chase&&!p.pursuitCarSeek&&!p.loiter&&!posted&&!this.hasScriptTask(p)&&!activeArrest&&!crimTarget&&!fleeing&&!holdingEventPose&&p.health>0&&p.down===0){
      p.copScan+=dt;
      if(p.copScan>=.05){p.copScan=0;this.lookForCarAlarms(p);this.lookForStolenCopCars();if(this.clock>=p.criminalsAt)this.lookForCriminals(p);}
     }
@@ -11755,8 +11921,7 @@ export class WorldPedestrians {
        const {aim,offset,distance,visible}=combat;
        let shooting=false;
        if(law.level&&visible&&distance<45)law.see(target);
-       if(!scriptedAttack&&!law.arrested&&onFoot&&!this.pursuitDoors.has(p))this.pursuitDoors.set(p,{started:true});
-       const doorArrest=!scriptedAttack&&!law.arrested&&(!onFoot||this.pursuitDoors.has(p))?
+       const doorArrest=!vehicle&&!scriptedAttack&&!law.arrested&&(!onFoot||this.pursuitDoors.has(p))?
         this.stepVehicleArrest(p,dt,cars,visible):undefined;
        if(law.arrested){
         // CTaskComplexArrestPed: while the suspect is being arrested the other cops seek it to
@@ -11838,7 +12003,7 @@ export class WorldPedestrians {
     if(!combat&&p.gunFight)p.gunFight.shooting=false;
     if(engaged)gunHeading=combat?.offset;
     if(gunHeading&&!p.view.gettingHit&&(gunHeading.x||gunHeading.z))state.heading=turnToward(state.heading,Math.atan2(gunHeading.x,gunHeading.z),dt,p.headingChange);
-    if(p.weapon&&p.gunState)this.stepPedGun(p,p.weapon,combat?.eye??state.position,combat?.aim??target,cars,dt,engaged,undefined,false,crimTarget?'ped':'player',combat?.targetHandle);
+    if(p.weapon&&p.gunState)this.stepPedGun(p,p.weapon,combat?.eye??state.position,combat?.aim??target,cars,dt,engaged,undefined,false,crimTarget?'ped':vehicle?'vehicle':'player',combat?.targetHandle);
     showGuns(p,p.copWeapon==='pistol'&&!p.weaponHidden);
     if(p.stick)p.stick.root.visible=p.copWeapon==='nightstick';
    }else if(throwable&&p.weapon&&p.gunState){
@@ -11951,7 +12116,7 @@ export class WorldPedestrians {
     else p.gait+=(target-p.gait)*(1-Math.exp(-8*dt));
     const walkRate=alongsideRates&&target===p.walkSpeed&&orderSpeed===target&&!p.view.reactionName&&!p.frozen
      ?alongsideRates.get(p)??1:1;
-    const speed=p.gait*walkRate;
+    const baseSpeed=p.gait*walkRate;
     // The plain wander's CTaskSimpleGoToPoint at a walk or faster, the only go-to ProcessStaticCounter counts here.
     // A recruit's seek (CTaskComplexGangFollower) counts too, but only while it is up against something: the counter
     // grows only within 4 frames of a collision (m_StaticCounter, iOS 0x10035bcf8).
@@ -11969,13 +12134,12 @@ export class WorldPedestrians {
      const x=at.x-state.position.x,z=at.z-state.position.z;
      if(x||z)state.heading=turnToward(previousHeading,Math.atan2(x,z),dt,p.headingChange);
     }
-   }else if(!controlledFight&&!gunHeading&&length>.01&&p.down===0&&(speed>.05||p.officer&&!!this.law?.level)){
+   }else if(!controlledFight&&!gunHeading&&length>.01&&p.down===0&&(baseSpeed>.05||p.officer&&!!this.law?.level)){
     let delta=Math.atan2(dx,dz)-state.heading;while(delta>Math.PI)delta-=2*Math.PI;while(delta<-Math.PI)delta+=2*Math.PI;
     const turn=p.headingChange*Math.PI/180*50*dt;state.heading+=Math.max(-turn,Math.min(turn,delta));
    }
-   state.speed=speed;
    const duck=p.armedDuck&&armedDuckControls(p.armedDuck,Math.round(this.clock*1000),!!coverApproach||!!seek&&seek.moveState!==1||gunEngaged);
-   const controls={x:gunMoveControl?gunSide:0,y:gunMoveControl?-gunY:speed>.05?-1:0,cameraYaw:state.heading,walk:target<=p.walkSpeed,sprint:target>=(p.runSpeed+p.sprintSpeed)/2,jump:false,gunMove:gunMoveControl,duck};
+   const controls={x:gunMoveControl?gunSide:0,y:gunMoveControl?-gunY:baseSpeed>.05?-1:0,cameraYaw:state.heading,walk:target<=p.walkSpeed,sprint:target>=(p.runSpeed+p.sprintSpeed)/2,jump:false,gunMove:gunMoveControl,duck};
    const hitShift=gettingHit&&p.down===0&&!p.air&&!p.drowning?p.view.hitForwardShift(dt):undefined;
    const strikeStep=!gettingHit&&p.down===0&&!p.air&&!p.drowning?p.view.meleeForwardStep(dt):undefined;
    const shuffle=controlledFight&&p.view.fightShuffle;
@@ -11993,6 +12157,10 @@ export class WorldPedestrians {
    }
    if(walkRate!==1)p.view.paceWalk(walkRate);
    const steppedControls=p.view.step(dt,controls,p.actor);
+   // Apply the active association rate after selecting the gait. Even
+   // at speed zero the task still requests RUN and can resume that clip.
+   const speed=baseSpeed*(p.view.scriptGaitRate??1);
+   state.speed=speed;
    if((duck?.clip==='rollL'||duck?.clip==='rollR')&&p.view.duckRollDone)p.armedDuck?.move?.rollFinished();
    // Use the blended lateral and backward clips' displacement in the normal collision sweep.
    if((gunMoveControl||duck)&&!gettingHit&&p.down===0&&!p.air&&!p.drowning&&steppedControls.animationMotion){
@@ -12007,6 +12175,12 @@ export class WorldPedestrians {
    if(bikeLineUp&&!p.frozen&&!gettingHit&&!p.air&&!p.drowning&&p.down<=0&&p.health>0&&this.lineUpBikePed(p,bikeLineUp))continue;
    if(arrestDoor?.drag&&!gettingHit&&!p.air&&!p.drowning&&p.down<=0&&p.health>0&&this.lineUpArrestOpener(arrestDoor))continue;
    const center=p.down>0?.3:.9,position=p.body.translation();
+   if(p.patrolBoat){
+    const feet=this.boatOfficerFeet(p.patrolBoat);
+    p.body.setNextKinematicTranslation({x:feet.x,y:feet.y+center,z:feet.z});
+    p.groundContactDue=false;
+    continue;
+   }
    const along=length&&p.down===0?{x:Math.sin(state.heading),z:Math.cos(state.heading)}:{x:length?dx/length:0,z:length?dz/length:0};
    // A drowning or drowned ped floats where the buoyancy force balances gravity: the origin 0.727 under the surface
    // alive and 0.056 under it dead (1.8× buoyancy), at most 0.1 units a frame either way, instead of falling.
@@ -12070,8 +12244,10 @@ export class WorldPedestrians {
    const leanBody=p.gangLean&&!leanApproach&&p.gangLean.phase!=='face'?p.gangLean.car.car.body.handle:undefined;
    const contactFilter=p.down>0?notCarCollider:held?undefined:walkingFilter;
    const ignoredBody=leanBody??(order?.kind==='enterCar'?order.seatOverlap:undefined);
-   const filter=p.ignoredColliders||p.jumpVehicle||ignoredVehicle||ignorePeds||ignorePlayer!==undefined||ignoredBody!==undefined?(c:RAPIER.Collider)=>
+   const ignorePairs=this.sim.ignoredBodyPairs?.size;
+   const filter=p.ignoredColliders||p.jumpVehicle||ignoredVehicle||ignorePeds||ignorePlayer!==undefined||ignoredBody!==undefined||ignorePairs?(c:RAPIER.Collider)=>
     c.handle!==ignorePlayer&&!p.ignoredColliders?.has(c.handle)
+    &&(!ignorePairs||!this.sim.ignoresCollider(p.body,c))
     &&(ignoredBody===undefined||c.parent()?.handle!==ignoredBody)
     &&(!p.jumpVehicle||c.parent()!==p.jumpVehicle.body)
     &&!ignoredVehicle?.colliders.has(c.handle)&&!ignorePeds?.has(c.handle)
@@ -12445,7 +12621,7 @@ export class WorldPedestrians {
     p.view.updateVehicle(frame,{clip:mount.clip.key,seconds,blend:mount.phase==='pullout'?1:Math.min(1,mount.time*(mount.phase==='pickUp'?8:4))});
     continue;
    }
-   if(escape?.phase&&this.renderDoorEntry(p,escape.car,escape.phase,escape.clips?.[escape.phase],escape.time,alpha,this.fleeDriverEntryAnchor))continue;
+   if(escape?.phase&&this.renderDoorEntry(p,escape.car,escape.phase,escape.clips?.[escape.phase],escape.time,alpha,escape.seat))continue;
    const boarding=p.trainBoarding;
    if(boarding?.phase==='getIn'&&boarding.clip&&!boarding.train.disposed&&p.health>0&&p.down<=0){
     const seconds=Math.max(0,boarding.time-(1-alpha)*this.stepDt);
@@ -12457,17 +12633,17 @@ export class WorldPedestrians {
    const bus=p.attract?.bus,entry=bus?.boarding;
    if(entry?.finishing)continue;
    if(bus&&entry?.phase&&entry.phase!=='stand'&&entry.phase!=='falling'&&
-    this.renderDoorEntry(p,bus.car,entry.phase,entry.clips?.[entry.phase],entry.time,alpha,this.busEntryAnchor))continue;
+    this.renderDoorEntry(p,bus.car,entry.phase,entry.clips?.[entry.phase],entry.time,alpha,0))continue;
    if(p.view.inVehiclePose)p.view.endVehicle();
    p.view.update(p.actor,alpha);
    if(this.facialTalkClip)p.view.applyChatFacialTalk(this.facialTalkClip);
   }
  }
- private renderDoorEntry(p:Pedestrian,car:WorldCar,phase:BusEntryPhase|'pullout',clip:BusEntryClip|undefined,time:number,alpha:number,anchor:WorldPedestrians['busEntryAnchor']){
+ private renderDoorEntry(p:Pedestrian,car:WorldCar,phase:BusEntryPhase|'pullout',clip:BusEntryClip|undefined,time:number,alpha:number,seat:'driver'|number){
   if(car.disposed||!clip||p.order&&p.escapeBoarding?.entry.scriptOrder!==p.order||p.health<=0||p.down>0)return false;
   const seconds=Math.max(0,time-(1-alpha)*this.stepDt);
   const multiplier=phase==='getIn'?Math.max(0,1-seconds/clip.clip.duration):phase==='closeInside'?0:1;
-  const local=anchor?.(car,multiplier);if(!local)return false;
+  const local=this.doorEntryAnchor?.(car,seat,multiplier);if(!local)return false;
   p.view.updateVehicle({vehicle:car.car.root,local,renderWithVehicle:false},{clip:clip.key,seconds,blend:phase==='closeInside'?1:Math.min(1,seconds*4)});
   return true;
  }

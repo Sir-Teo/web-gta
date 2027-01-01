@@ -63,31 +63,32 @@ export function applyCollisionComponents(damage:NativeCarDamage,piece:number,int
   case COLLISION_COMPONENT.boot:apply(COMPONENT.boot);break;
   case COLLISION_COMPONENT.bumpFront:{
    apply(COMPONENT.bumpFront);
-   const {localDir,dirDotRight}=sideways;
-   if(sideways.fightWeapon!==undefined){
-    // Direct strike, Android 0x6a4ec0–5014 and 0x6a5644–84. Secondary pieces
-    // read the bumper state after the primary hit.
-    const f=Math.fround,hard=intensity>f(mass*f(.35));
-    if(localDir>f(.7)||localDir>.5&&dirDotRight<-.5&&hard)apply(COMPONENT.wingRF);
-    else if(localDir<f(-.7)||localDir<-.5&&dirDotRight>.5&&hard)apply(COMPONENT.wingLF);
-    if(damage.panels[5]!==DAMSTATE.ok&&(intensity>f(mass*f(.3))||sideways.fightWeapon<=46&&Math.floor(random()*4)===0))apply(COMPONENT.bonnet);
-    if(damage.panels[5]>=DAMSTATE.damaged&&intensity>f(mass*f(.2)))apply(COMPONENT.windscreen);
-    break;
-   }
-   if(localDir>.7||localDir>.5&&dirDotRight< -.5&&mass*.35<intensity)apply(COMPONENT.wingRF);
-   else if(localDir>-.7||localDir>-.5&&dirDotRight>.5&&mass*.35<intensity)apply(COMPONENT.wingLF);
-   if(damage.panels[5]!==DAMSTATE.ok&&mass*.2<intensity||weapon&&Math.floor(random()*3)===0)apply(COMPONENT.bonnet);
-   // A weapon line tests the windscreen triangles independently. The body hit must
-   // not advance the panel a second time, or shatter it through the bumper.
-   if(!weapon&&damage.panels[5]>=DAMSTATE.damaged&&mass*.2<intensity)apply(COMPONENT.windscreen);
+   // CAutomobile::VehicleDamage builds the choice bits after the
+   // bumper hit. Its switch then visits bonnet, wings and glass in order.
+   const f=Math.fround,offset=f(sideways.localDir),force=f(sideways.dirDotRight);
+   const impulse=f(intensity),heavy=impulse>f(f(mass)*f(.35));
+   const right=offset>f(.7)||offset>.5&&force<-.5&&heavy;
+   const left=offset<f(-.7)||offset<-.5&&force>.5&&heavy;
+   const weaponHit=weapon||sideways.fightWeapon!==undefined&&sideways.fightWeapon<=46;
+   if(damage.panels[5]>=DAMSTATE.opened&&
+     (impulse>f(f(mass)*f(.3))||weaponHit&&Math.floor(random()*4)===0))apply(COMPONENT.bonnet);
+   if(right)apply(COMPONENT.wingRF);
+   else if(left)apply(COMPONENT.wingLF);
+   // The bullet path has already checked the line against the windscreen.
+   if(!weapon&&damage.panels[5]>=DAMSTATE.damaged&&impulse>f(f(mass)*f(.2)))apply(COMPONENT.windscreen);
    break;
   }
-  case COLLISION_COMPONENT.bumpRear:
+  case COLLISION_COMPONENT.bumpRear:{
    apply(COMPONENT.bumpRear);
-   // A van's back doors take a hard enough rear hit on their side.
-   if(sideways.van&&mass*.35<intensity){if(sideways.localDir>.1)apply(COMPONENT.doorRR);else if(sideways.localDir< -.1)apply(COMPONENT.doorLR);}
    if(damage.panels[6]<DAMSTATE.damaged)apply(COMPONENT.boot);
+   // On a van the side door is processed after the boot.
+   const f=Math.fround,offset=f(sideways.localDir);
+   if(sideways.van&&f(intensity)>f(f(mass)*f(.35))){
+    if(offset>f(.1))apply(COMPONENT.doorRR);
+    else if(offset<f(-.1))apply(COMPONENT.doorLR);
+   }
    break;
+  }
   case COLLISION_COMPONENT.doorLF:apply(COMPONENT.doorLF);break;
   case COLLISION_COMPONENT.doorRF:apply(COMPONENT.doorRF);break;
   case COLLISION_COMPONENT.doorLR:apply(COMPONENT.doorLR);break;
@@ -180,3 +181,53 @@ export function collisionDamageShare(loss:number,input:{playerVehicle:boolean;hi
 export const CAR_FIRE_HEALTH=250,CAR_BURN_SECONDS=5;
 /** CVehicle::ExtinguishCarFire: a car put out is lifted to 300 health (unless wrecked). */
 export const CAR_EXTINGUISHED_HEALTH=300;
+
+/** CDamageManager::m_Engine is independent of health and any attached CFire. */
+export const ENGINE_DAMAGE={smoke:100,heavySmoke:200,extinguished:215,burning:225,destroyed:250} as const;
+export function engineOnFire(vehicle:unknown):vehicle is {engineStatus:number}{
+ return !!vehicle&&typeof vehicle==='object'&&'engineStatus' in vehicle&&
+  typeof vehicle.engineStatus==='number'&&vehicle.engineStatus>=ENGINE_DAMAGE.burning;
+}
+export function extinguishEngine(vehicle:unknown){
+ if(engineOnFire(vehicle))vehicle.engineStatus=ENGINE_DAMAGE.extinguished;
+}
+/** CAutomobile::VehicleDamage, PC Automobile.cpp:2222–2244. Only a
+ * newly ignited engine restarts the burn clock. BF Injection has two
+ * additional smoke thresholds. Neither is a general health setter. */
+export function collisionEngineDamage(car:{health:number;engineStatus:number;burnTimer:number;modelId:number}){
+ if(car.health<CAR_FIRE_HEALTH){
+  if(car.engineStatus<ENGINE_DAMAGE.burning){car.engineStatus=ENGINE_DAMAGE.burning;car.burnTimer=0;}
+ }else if(car.modelId===424){
+  if(car.health<400)car.engineStatus=ENGINE_DAMAGE.heavySmoke;
+  else if(car.health<600)car.engineStatus=ENGINE_DAMAGE.smoke;
+ }
+}
+
+interface RolloverRide {
+ body:{rotation():{x:number;z:number};linvel():{x:number;y:number;z:number}};
+ health:number;canBeDamaged:boolean;
+ drowning?:boolean;readonly submergedInWater?:boolean;
+ engineStatus?:number;clearFireCreator?():void;
+}
+
+/** CPlayerInfo::Process (PC player.cpp:1488–1518, iOS 0x1002541a8–2b0). The counter belongs to
+ * the player. Only sample a seated automobile or boat every 32 frames.
+ * Physical bit 8 excludes submersion, but a wet wheel alone does not. */
+export function stepPlayerRollover(count:number,frame:number,ride?:RolloverRide){
+ if(frame&31)return count;
+ if(!ride||ride.drowning||ride.submergedInWater)return 0;
+ const f=Math.fround,q=ride.body.rotation(),up=f(1-2*(q.x*q.x+q.z*q.z));
+ if(up>=0)return 0;
+ const v=ride.body.linvel(),x=f(v.x/50),y=f(v.z/50),z=f(v.y/50);
+ const speed=f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
+ if(speed>=f(.05))return 0;
+ count+=up<-.5?2:1;
+ if(count>6&&ride.canBeDamaged){
+  ride.health=Math.min(ride.health,CAR_FIRE_HEALTH-1);
+  if(ride.engineStatus!==undefined){
+   ride.engineStatus=ENGINE_DAMAGE.burning;
+   ride.clearFireCreator?.();
+  }
+ }
+ return count;
+}

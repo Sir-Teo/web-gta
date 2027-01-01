@@ -65,6 +65,7 @@ test('minigun aim spins idle, held rounds play fire, and the empty weapon return
   return {spin:w.minigunSpin,speed:g.state().weapons.gunSpin,events:g.miniSounds as MiniSound[]};
  });
  await page.keyboard.up('ControlLeft');
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.weapons().inventory.selected)).not.toBe(38);
  await page.mouse.up({button:'right'});
  await info.attach('minigun.json',{body:JSON.stringify(dry),contentType:'application/json'});
  expect(dry).toMatchObject({speed:.45,spin:'idle'});

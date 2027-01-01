@@ -59,6 +59,7 @@ const setVarBit=(t:ScmThread,p:ScmParameter,bit:number,on:boolean)=>{
 const storeCarCharIsIn:ScmCommandHandler=(t,p,i)=>{
  const vehicle=world(t,i,'pedVehicle')(t.readInt(p[0]));
  requireAsset(vehicle!==undefined,'STORE_CAR_CHAR_IS_IN with a ped that is not in a vehicle throws in the source.');
+ if(t.usesMissionCleanup&&i.name==='STORE_CAR_CHAR_IS_IN')world(t,i,'storeMissionVehicle')(vehicle!);
  t.writeInt(p[1],vehicle!);
 };
 /** CRunningScript::HighlightImportantArea and CTheScripts::HighlightImportantArea (0x485E00): the box from `a` to `b`, its
@@ -3150,7 +3151,12 @@ const handlers:Record<string,ScmCommandHandler>={
  SWITCH_PED_ROADS_OFF:(t,p,i)=>{game(t,i).nodeSwitches.switchPedRoadsOffInArea(switchArea(vec(t,p,0),vec(t,p,3)),true,false);},
  SWITCH_PED_ROADS_BACK_TO_ORIGINAL:(t,p,i)=>{game(t,i).nodeSwitches.switchPedRoadsOffInArea(switchArea(vec(t,p,0),vec(t,p,3)),false,true);},
  // --- CPad (PadCommands.cpp is reversed). The pad state itself is the host's to fill each frame.
- IS_BUTTON_PRESSED:(t,p,i)=>{t.updateCompareFlag(game(t,i).pads.isPressed(t.readInt(p[0]),t.readInt(p[1])),negated(i));},
+ IS_BUTTON_PRESSED:(t,p,i)=>{
+  const pads=game(t,i).pads,pad=t.readInt(p[0]),button=t.readInt(p[1]),down=pads.isPressed(pad,button);
+  const action=pad===0&&button===BUTTON.leftShoulder1;
+  const answered=action&&pads.takePhoneTap(t);
+  t.updateCompareFlag(action&&t.name==='GFDATE'?pads.dateActionPressed(t,down):answered||down,negated(i));
+ },
  GET_PAD_STATE:(t,p,i)=>{t.writeInt(p[2],game(t,i).pads.state(t.readInt(p[0]),t.readInt(p[1])));},
  IS_PC_USING_JOYPAD:(t,_p,i)=>{t.updateCompareFlag(game(t,i).pads.controlMethod===CONTROLLER_JOYPAD,negated(i));},
  IS_MOUSE_USING_VERTICAL_INVERSION:(t,_p,i)=>{t.updateCompareFlag(game(t,i).pads.invertMouseY,negated(i));},
@@ -3264,7 +3270,7 @@ const handlers:Record<string,ScmCommandHandler>={
  LOAD_TEXTURE_DICTIONARY:(t,p,i)=>{game(t,i).introRectangles.loadDictionary(t.text(p[0]),t.usesMissionCleanup);},
  REMOVE_TEXTURE_DICTIONARY:(t,_p,i)=>{game(t,i).introRectangles.removeDictionary();},
  // --- TheCamera (CameraCommands.cpp is reversed, over routines that only set fields).
- SET_FIXED_CAMERA_POSITION:(t,p,i)=>{game(t,i).camera.setCamPositionForFixedMode(vec(t,p,0),vec(t,p,3));},
+ SET_FIXED_CAMERA_POSITION:(t,p,i)=>{game(t,i).camera.setCamPositionForFixedMode(vec(t,p,0),vec(t,p,3),t.name);},
  POINT_CAMERA_AT_POINT:(t,p,i)=>{
   const target=vec(t,p,0);
   // A target at or below minus a hundred means the ground under it.

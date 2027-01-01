@@ -1,3 +1,4 @@
+import {CAR_EXTINGUISHED_HEALTH,extinguishEngine} from './nativeCarDamage';
 import type {NativeOcclusion} from '../world/nativeOcclusion';
 import type {ObjectClearance} from './nativeObjectIntersection';
 import {scriptPlateText} from '../vehicle/nativeCarPlates';
@@ -36,7 +37,7 @@ import {loadFixedWorldBike} from '../assets/fixedWorldBike';
 import {WorldBike,PLAYABLE_BIKES} from './WorldBike';
 import {WEATHER_REGION,nativeWeatherRegion} from '../world/weatherRegion';
 import {rollDoorLock,rollAlarm,generatorFlags,parkedCarLimit,generatorInRange,GENERATOR_RANGE,GENERATOR_BOAT_VISIBLE_RANGE,GENERATOR_HEIGHT,GENERATE_EVEN_IF_CLOSE_FRAMES,GENERATOR_TAKEN_WAIT_MS,GENERATOR_PROCESS_MS} from '../assets/worldCarGenerators';
-import {populationCycleAt,pickPopulationCarModel,pickCarModelFromGroup,gangCarShare,dominantGang,copCarShare,dealerStreamingSlot,populationTargets} from '../assets/populationCycle';
+import {populationCycleAt,pickPopulationCarModel,pickCarModelFromGroup,gangCarShare,trafficGang,copCarShare,dealerStreamingSlot,populationTargets} from '../assets/populationCycle';
 import {CHEATS} from './nativeCheats';
 // StreamOneNewCar checks these independently: the last enabled group wins.
 const TRAFFIC_THEME_GROUPS=[['funhouse',33],['ninja',32],['fastTraffic',31],['cheapTraffic',30],['countryTraffic',3],['beachParty',4]] as const;
@@ -213,7 +214,7 @@ export class WorldFleet {
  /** The live members of the native vehicle pool, across all supported classes. */
  *nativeVehicles(){
   for(const vehicle of this.cars)if(!vehicle.disposed)yield{vehicle,automobile:true};
-  for(const vehicle of this.bikes)if(!vehicle.disposed)yield{vehicle,automobile:false};
+  for(const vehicle of this.bikes)if(!vehicle.disposed)yield{vehicle,automobile:vehicle.quad};
   for(const vehicle of this.boats)if(!vehicle.disposed)yield{vehicle,automobile:false};
   for(const vehicle of this.planes)if(!vehicle.disposed)yield{vehicle,automobile:true};
   for(const vehicle of this.trains)if(!vehicle.disposed)yield{vehicle,automobile:false};
@@ -292,13 +293,15 @@ export class WorldFleet {
  }
  /** CWorld::SetAllCarsCanBeDamaged (PC 0x5668F0, iOS 0x100276910): current valid pool entries only. */
  setAllCanBeDamaged(enabled:boolean){for(const {vehicle}of this.nativeVehicles())vehicle.canBeDamaged=enabled;}
- /** CVehicle::ExtinguishCarFire's represented health/burn state and the host's attached CFire.
-  * Full CDamageManager engine-status integration remains outside this host. */
+ /** CVehicle::ExtinguishCarFire also clears engine fire and its timer on automobiles. */
  extinguishVehicleFiresInArea(center:{x:number;y:number;z:number},radius:number,stopFire:(vehicle:object)=>void){
   for(const {vehicle,automobile}of this.nativeVehicles()){
    if(!vehicleInsideFireSphere(vehicle.car.body.translation(),center,radius))continue;
-   if(!vehicle.wrecked)vehicle.health=Math.max(300,Math.fround(vehicle.health));
-   if(automobile)(vehicle as WorldCar|WorldPlane).burnTimer=0;
+   if(!vehicle.wrecked)vehicle.health=Math.max(CAR_EXTINGUISHED_HEALTH,Math.fround(vehicle.health));
+   if(automobile){
+    extinguishEngine(vehicle);
+    (vehicle as WorldCar|WorldPlane|WorldBike).burnTimer=0;
+   }
    stopFire(vehicle);
   }
  }
@@ -383,16 +386,24 @@ export class WorldFleet {
     }
    }
   }
-  /** A traffic car: the popcycle's gang share of the zone's cars comes from the dominant gang's resident car with
-   * gang drivers (CCarCtrl::ChooseModel is a retail stub; the share is the m_NumGangs_Cars ratio, drawn per car),
-   * the rest from the civilian car groups. */
-  trafficPick():{modelId:number|undefined;gang?:number}{
+  dontCreateRandomGangMembers?:()=>boolean;
+  trafficGangModel(gang:number){
+   if(this.dontCreateRandomGangMembers?.())return;
+   const model=this.gangCarModel(gang);
+   if(model!==undefined&&!this.suppressedModels().has(model))return model;
+  }
+  /** Keep the browser's traffic share and single streamed car per gang.
+   * A failed gang draw skips this attempt before the civilian override. */
+  trafficGangPick(random:()=>number=Math.random){
    const row=this.popRow(),strengths=this.currentZone?.gangStrength;
-   if(row&&strengths&&Math.random()<gangCarShare(row,strengths,this.livePopulationType()??-1,this.currentZone?.dealerStrength)*this.populationCarTargetScale()){
-    const gang=dominantGang(strengths),modelId=gang>=0?this.gangCarModel(gang):undefined;
-    // A suppressed model is not in memory for the gang draw either, so that draw falls through to a civilian.
-    if(modelId!==undefined&&!this.suppressedModels().has(modelId))return {modelId,gang};
-   }
+   if(!row||!strengths||random()>=gangCarShare(row,strengths,this.livePopulationType()??-1,this.currentZone?.dealerStrength)*this.populationCarTargetScale())return;
+   if(this.dontCreateRandomGangMembers?.())return {modelId:undefined,gang:undefined};
+   const gang=trafficGang(strengths,random);
+   return {gang,modelId:this.trafficGangModel(gang)};
+  }
+  trafficPick(random:()=>number=Math.random):{modelId:number|undefined;gang?:number}{
+   const pick=this.trafficGangPick(random);
+   if(pick)return pick;
    const forced=this.forceRandomCarModel();
    return {modelId:forced===-1?this.civilianTrafficModel():forced};
   }
@@ -1520,6 +1531,7 @@ export class WorldFleet {
  }
  /** A generator whose own model is the hot-dog van made one (CCarGenerator::DoInternalProcessing adds its vendor). */
  onHotdogVan?:(car:WorldCar)=>void;
+ startFarmTraffic?:(car:WorldCar)=>boolean;
  removeTrafficCar(car:WorldCar){if(car.trafficOrigin&&this.cars.delete(car))car.dispose();}
  setGenerators(records:readonly WorldCarGenerator[]){
   // A restored script can remove or replace slots while their assets load.
@@ -1677,6 +1689,24 @@ export class WorldFleet {
   const above=this.spawnSurface(x,height,z,Math.abs((below??height-5)-height),1);
   return above===undefined?below:this.spawnSurface(x,above+.05,z,.1)??below;
  }
+ trafficBoatModels(){
+  const suppressed=this.suppressedModels();
+  return this.catalog?.carGroups[29]?.models.filter(id=>PLAYABLE_BOATS[id]&&!suppressed.has(id))??[];
+ }
+ /** Recheck placement after the model and textures arrive. */
+ async spawnTrafficBoat(modelId:number,position:RAPIER.Vector,heading:number,canPublish:()=>boolean){
+  const catalog=await this.catalogReady,assets=await catalog.load(modelId);
+  if(this.disposed||assets.vehicle.type!=='boat'||!this.slots.hasSpace()||!canPublish())return;
+  const boat=this.makeBoat(catalog,assets,position,heading);
+  boat.waterLevel=this.waterLevel;this.boats.add(boat);
+  return boat;
+ }
+ /** Recheck the water path and the pursuit budget after streaming the hull. */
+ async spawnPatrolBoat(position:RAPIER.Vector,heading:number,canPublish:()=>boolean){
+  const boat=await this.spawnTrafficBoat(430,position,heading,canPublish);
+  if(boat)boat.lawEnforcer=true;
+  return boat;
+ }
  async spawnBoat(modelId:number,x:number,z:number,heading:number){
   const catalog=await this.catalogReady,assets=await catalog.load(modelId);if(this.disposed)throw new Error('World fleet disposed.');
   if(!this.slots.hasSpace())throw new Error('Vehicle pool full.');
@@ -1717,16 +1747,20 @@ export class WorldFleet {
    // CCarGenerator::Process: the player took the car, so the generator waits a minute and until he is far away.
    if(car.occupied||car.disposed){
     this.generated.delete(car);
-    if(car.occupied){this.deferGenerator(id,GENERATOR_TAKEN_WAIT_MS);this.randomModels.delete(id);}
+    if(car.occupied){
+     if(car instanceof WorldCar)car.farmTraffic=false;
+     this.deferGenerator(id,GENERATOR_TAKEN_WAIT_MS);this.randomModels.delete(id);
+    }
     continue;
    }
    if(car.missionCar||car===this.remoteVehicle||'playersVehicle' in car&&car.playersVehicle)continue;
    if(car instanceof WorldPlane&&(car.entryBusy||car.ambientFlight||car.policeHeli))continue;
    if((car instanceof WorldBike||car instanceof WorldCar)&&this.keepConvoyVehicle?.(car))continue;
    // DoInternalProcessing (0x6c3500–35dc) gives boats and the water-based
-   // aircraft 255 units of extended removal range. Other parked vehicles
-   // retain the normal 170-unit threshold.
-   const extended=car instanceof WorldBoat||car.modelId===417||car.modelId===447||car.modelId===460?255:0;
+   // aircraft 255 units of extended removal range. A farm generator's
+   // roaming vehicle keeps that range until the player takes it.
+   const extended=car instanceof WorldBoat||car.modelId===417||car.modelId===447||car.modelId===460||
+    car instanceof WorldCar&&car.farmTraffic?255:0;
    const at=car.car.body.translation();
    if(!beyondVehicleRange(at.x-focus.x,at.z-focus.z,extended,frontZ,generation))continue;
    if(this.isVehicleOfInterest(car)||this.insideHideOutGarage?.(at)||!this.canChangePopulation(at,6)||this.vehicleOnScreen?.(car))continue;
@@ -1772,9 +1806,11 @@ export class WorldFleet {
   const body=this.sim.playerVehicleBody?.()??(occ&&!occ.disposed?occ.car.body:undefined);
   const vel=body?.linvel()??this.sim.playerVelocity();
   const live=new Set(this.generated.values()),speed={x:vel.x,y:-vel.z};
-  // CCarCtrl::NumParkedCars counts every vehicle a generator made, bikes, boats and aircraft too, and the spawns
+  // CCarCtrl::NumParkedCars includes bikes, boats and aircraft too, and the spawns
   // still loading stand for the cars they will be.
   const parkedLimit=parkedCarLimit(Math.floor(this.sim.timeMinutes/60)%24);let parked=this.generated.size+this.pendingGenerators.size;
+  // Generator ownership survives the change from PARKED to RANDOM.
+  for(const v of this.generated.keys())if(v instanceof WorldCar&&v.farmTraffic)parked--;
   const candidates=this.records.filter(record=>{
    if(this.pendingGenerators.has(record.id)||live.has(record.id))return false;
    if((record.position[2]<950)!==outside)return false;
@@ -1865,6 +1901,10 @@ export class WorldFleet {
     if(random&&!random.colours&&colours)random.colours=[colours[0],colours[1]];
     this.trackCar(car);this.registerGenerated(car,chosen,now);
     if(model===588&&car.modelId===588)this.onHotdogVan?.(car);
+    if(car.modelId===531||car.modelId===532){
+     const hour=Math.floor(this.sim.timeMinutes/60)%24;
+     if(hour>=7&&hour<=21&&this.startFarmTraffic?.(car))this.timing(chosen.id).waitUntilFarFromPlayer=true;
+    }
    }
   }catch(error){
    if(this.disposed)return;

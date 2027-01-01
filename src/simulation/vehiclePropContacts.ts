@@ -67,6 +67,52 @@ export function fixedImpactFrame(body:RAPIER.RigidBody,linear:V3,angular:V3,mass
  return {rotation,center:body.worldCom(),motion:{linear:velocity(linear),angular:velocity(angular),mass,turnMass,slowLimit}};
 }
 
+/** Physical.cpp:2952–2988. The solver already applied the normal
+ * impulse. Collect it across both bodies' shapes before adjusting the
+ * player lever and vertical force. Opposing overlap corrections cancel.
+ * Limit the adjustment to the incoming impact at the strongest point. */
+export class RoadRecoil {
+ private pairs=new Map<RAPIER.RigidBody,{net:Vector3;point?:V3;axis:Vector3;limit:number}|null>();
+ /** If the incoming point speeds cannot account for the penetration in
+  * one step, the pair was already embedded. Leave its separation to the
+  * solver, including reactions from the other shapes on the same pair. */
+ overlap(peer:RAPIER.RigidBody,depth:number,dt:number,point:V3,normal:V3,
+  a:PropMotion&{center:V3},b:PropMotion&{center:V3}){
+  if(depth<=0||this.pairs.get(peer)===null)return;
+  const speed=({move,turn,center}:PropMotion&{center:V3})=>{
+   const arm=new Vector3().subVectors(point,center);
+   return new Vector3().crossVectors(turn,arm).add(move).dot(normal);
+  };
+  if(depth>(speed(b)-speed(a))*dt)this.pairs.set(peer,null);
+ }
+ add(peer:RAPIER.RigidBody,normal:V3,impulse:number,point?:V3,limit=0){
+  let pair=this.pairs.get(peer);
+  if(pair===null)return;
+  if(!pair)this.pairs.set(peer,pair={net:new Vector3(),axis:new Vector3(),limit:0});
+  pair.net.addScaledVector(normal,impulse);
+  if(point&&limit>pair.limit){
+   pair.limit=limit;pair.point=point;pair.axis.copy(normal);
+  }
+ }
+ apply(body:RAPIER.RigidBody,player:boolean){
+  for(const pair of this.pairs.values()){
+   if(!pair?.point)continue;
+   const {net,axis,point,limit}=pair;
+   const amount=Math.min(limit,net.dot(axis));
+   if(!(amount>0))continue;
+   const force=axis.clone().multiplyScalar(amount);
+   const up=force.y;
+   if(axis.y<Math.fround(.7))force.y*=Math.fround(.3);
+   if(force.y!==up)body.applyImpulseAtPoint({x:0,y:force.y-up,z:0},point,true);
+   if(player){
+    // Scale the offset from the origin, before subtracting COM.
+    const shift=new Vector3().subVectors(point,body.translation()).multiplyScalar(Math.fround(.8)-1);
+    body.applyTorqueImpulse(shift.cross(force),true);
+   }
+  }
+ }
+}
+
 /** ApplyCollisionAlt (0x4a7d34–7ea8) accumulates linear and angular
  * changes separately. ProcessCollisionSectorList averages them across
  * successful points per building (0x4a3dc4–e38). Damage still uses the

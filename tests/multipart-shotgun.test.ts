@@ -2,6 +2,9 @@ import {readFileSync} from 'node:fs';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Matrix4,Vector3} from 'three';
 import {beforeAll,expect,test,vi} from 'vitest';
+import {readHandling} from '../src/assets/handling';
+import {prepareHandling} from '../src/simulation/nativeHandling';
+import {installNativeVehicleBody} from '../src/simulation/nativeVehicleBody';
 import {readCol} from '../src/assets/col';
 import {indexObjectData,readObjectData} from '../src/assets/objectData';
 import {ScmObjects} from '../src/engine/ScmObjects';
@@ -84,4 +87,31 @@ test.each(['player','NPC'])('%s shotgun pellets striking different shapes of car
   expect(health).toEqual([875,750,625,500,375,250,125,0]);
   expect(practice).toHaveBeenCalledTimes(shooter==='player'?8:0);
  }finally{rng.mockRestore();prop.dispose();gun.dispose();sim.dispose();}
+});
+
+test('one player shell damages each struck panel separately and stops training after the target dies',()=>{
+ const sim=new Simulation(),source=readCol(new Uint8Array(readFileSync('tests/fixtures/dragonff-collision-v3.col')))[0];
+ const handling=prepareHandling(readHandling('TEST 1000 2000 0 0 0 0 75 .8 .9 .5 5 180 24 10 R P 8 .6 0 35 1.2 .15 .02 .25 -.25 .5 0 .25 .7 12345 0 0 1 2 3').records[0],0);
+ const surface=source.spheres[0].surface;
+ source.mesh.indices=new Uint32Array();
+ source.spheres=[{center:[0,-.06,0],radius:.04,surface}];
+ source.boxes=[{min:[-1,-.05,-1],max:[1,.05,1],surface}];
+ const installed=installNativeVehicleBody(sim.world,source,handling,{position:{x:0,y:1.7,z:-4},rotation:{x:0,y:0,z:0,w:1}},{friction:.4,restitution:0});
+ const hits:string[]=[],vehicle={car:{body:installed.body},body:installed.body,nativeBody:handling.values,
+  tyresDontBurst:true,shootWindscreen:()=>false,wrecked:false,health:25,canBeDamaged:true,damage(amount:number,handle:number){
+   expect(amount).toBe(10);hits.push(installed.sources.get(handle)!.kind);
+   this.health=Math.max(0,this.health-amount);
+   return false;
+  }};
+ const gun=new WeaponSystem(sim,()=>undefined,()=>({cars:[vehicle],boats:[],bikes:[],planes:[]}) as any);
+ const origin={x:0,y:1.7,z:0},direction={x:0,y:0,z:-1},practice=vi.fn(),rng=vi.spyOn(Math,'random').mockReturnValue(.8);
+ try{
+  sim.world.step();
+  gun.installNative(data);gun.inventory.refill();gun.inventory.select(25);gun.aiming=true;
+  gun.muzzle=()=>origin;gun.onHit=practice;
+  expect(gun.fire({origin,direction})).toBe(true);
+  expect(hits).toEqual(['sphere',...Array(14).fill('box')]);
+  expect(practice).toHaveBeenCalledTimes(3);
+  expect(installed.body.linvel().z).toBeCloseTo(-3,4);
+ }finally{rng.mockRestore();gun.dispose();sim.dispose();}
 });

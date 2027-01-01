@@ -5,7 +5,7 @@ const sub=(a:Vec,b:Vec):Vec=>[f(a[0]-b[0]),f(a[1]-b[1]),f(a[2]-b[2])];
 const cross=(a:Vec,b:Vec):Vec=>[f(f(a[1]*b[2])-f(a[2]*b[1])),f(f(a[2]*b[0])-f(a[0]*b[2])),f(f(a[0]*b[1])-f(a[1]*b[0]))];
 const dot=(a:Vec,b:Vec)=>f(f(f(a[0]*b[0])+f(a[1]*b[1]))+f(a[2]*b[2]));
 export interface BoatFlapMotion {axes:CarAxes;moveSpeed:Vec;turnSpeed:Vec;centerOfMass:Vec}
-/** CBoat's CDoor, selected executable axis Z (the PC transcription instead names Y).
+/** CBoat's CDoor, axis Z in the PC boat.cpp constructor and the selected iOS executable.
  * Native velocities are units per 50 Hz step; Process is called once per PreRender. */
 export class NativeBoatFlap {
  readonly openAngle=f(Math.PI/10);readonly closedAngle=f(-Math.PI/10);

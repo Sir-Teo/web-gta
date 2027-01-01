@@ -1,5 +1,24 @@
 import { expect, test } from 'vitest';
-import { bikeFollowAngle, cameraGlance, glanceOrientation } from '../src/render/cameraLook';
+import { bikeFollowAngle, cameraGlance, glanceOrientation, walkingTurnSpeed } from '../src/render/cameraLook';
+
+test('walking camera swing uses the outdoor and indoor PEDCAM_SET rows in game steps', () => {
+  // The camera already trails due south. A one-radian change in facing
+  // at 5 m/s adds .01 or .03 rad per step before BetaSpeed smoothing.
+  const turn = (inside: boolean, speed: number, step: number) =>
+    walkingTurnSpeed(0, 0, 0, 1 - Math.PI, speed, inside, step);
+  expect(turn(false, 5, 1)).toBeCloseTo(.002, 8);
+  expect(turn(true, 5, 1)).toBeCloseTo(.006, 8);
+  expect(turn(false, 20, 2)).toBeCloseTo(.02 * (1 - .8 ** 2), 8);
+  expect(turn(true, 20, 2)).toBeCloseTo(.05 * (1 - .8 ** 2), 8);
+});
+
+test('walking turn wraps the trail, caps angular speed and skips the opposite heading', () => {
+  expect(walkingTurnSpeed(Math.PI - .01, 0, -Math.PI + .01, .01, 5, false, 1)).toBeCloseTo(.004, 8);
+  expect(walkingTurnSpeed(0, .04, 1, 0, 0, false, 1)).toBeCloseTo(.052, 8);
+  expect(walkingTurnSpeed(0, 0, 0, 0, 8, false, 1)).toBe(0);
+  expect(walkingTurnSpeed(0, .0001, 0, 0, 0, false, 1)).toBe(0);
+  expect(walkingTurnSpeed(0, .04, 1, 0, 0, false, 0)).toBe(.04);
+});
 
 test('vehicle look keys combine into rear view without affecting on-foot Q/E', () => {
   expect(cameraGlance(true, true, false, false)).toBe('left');

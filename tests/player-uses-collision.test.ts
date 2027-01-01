@@ -35,3 +35,25 @@ test('the player can walk through a pedestrian with collision off and keeps the 
   expect(approach(true)).toEqual({contact:true,grounded:true});
  }finally{sim.dispose();}
 });
+
+test('a dropped object blocks movement again after the ignored holder pair separates',()=>{
+ const sim=new Simulation();
+ try{
+  const world=sim.world;
+  world.createCollider(RAPIER.ColliderDesc.cuboid(10,.5,10).setTranslation(0,-.5,0));
+  const box=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,.925,0));
+  const collider=world.createCollider(RAPIER.ColliderDesc.cuboid(.3,.45,.3),box);
+  const approach=()=>{
+   sim.placePlayerFeet(0,.025,.625);sim.player.grounded=true;
+   world.step();
+   sim.step(1/60,{x:0,y:0,jump:false,sprint:false,cameraYaw:0,animationMotion:{x:0,z:-.08},animationMotionSpace:'world'});
+   return sim.lastMove.hits.includes(collider.handle);
+  };
+  expect(approach()).toBe(true);
+  const release=sim.ignoreBodyPair(box.handle,sim.playerBody.handle);
+  expect(approach()).toBe(false);
+  expect(sim.player.grounded).toBe(true);
+  release();
+  expect(approach()).toBe(true);
+ }finally{sim.dispose();}
+});

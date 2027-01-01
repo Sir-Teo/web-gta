@@ -41,6 +41,7 @@ test('the Idlewood Pay \'n\' Spray resprays a wanted car: door down, stars off, 
  const raised=(await spray(page)).doors[0];
  expect(raised.model.toLowerCase()).toBe('laespraydoor1');
  expect(Math.abs(raised.up.z)).toBeLessThan(.01);
+ expect(raised.collides).toBe(false);
  // Seen from ten units out in front of it, the camera turned onto it.
  await page.evaluate(d=>{const g=(window as any).__game,cx=2063.95,cy=-1831.435,dx=d.position.x-cx,dy=d.position.y-cy,l=Math.hypot(dx,dy),x=d.position.x+dx/l*10,y=d.position.y+dy/l*10;
   g.placePlayer(x,g.groundAt(x,-y,d.position.z+3)+.05,-y);g.render().yaw=Math.atan2(d.position.x-x,-d.position.y+y)+Math.PI;},raised);
@@ -53,6 +54,8 @@ test('the Idlewood Pay \'n\' Spray resprays a wanted car: door down, stars off, 
  // The door comes down on him.
  await expect.poll(async()=>(await spray(page)).doorState,{timeout:30000,intervals:[200]}).toBe(0);
  const shut=(await spray(page)).doors[0];expect(Math.abs(shut.up.z-1)).toBeLessThan(.01);
+ expect(shut.collides).toBe(true);
+ expect(raised.position.z-shut.position.z).toBeCloseTo(.48*raised.height,5);
  // SlideDoorClosed told the garage's door audio it was closing, every step, and then closed (at the door).
  const told=await page.evaluate(()=>(window as any).__game.state().audio.native?.garageDoors?.sprLAe);
  expect(told?.[161]).toBeGreaterThan(10);expect(told?.[162]).toBe(1);

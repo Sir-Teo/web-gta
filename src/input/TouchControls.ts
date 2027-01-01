@@ -1,6 +1,8 @@
 import type {GymCircle} from './GymCircle';
 import {TouchSprintJump} from './touchSprintJump';
 import {TouchBikeBalance} from './touchBikeBalance';
+import {TouchBetting} from './TouchBetting';
+import {TouchPoker} from './TouchPoker';
 import {fitTouchRows,type TouchBox} from './touchRows';
 import type {Input} from './Input';
 import {gyroLook} from './gyroAim';
@@ -200,7 +202,7 @@ interface ButtonSpec {label:string;code:string;className:string;toggle?:boolean;
  slot?:string;
  /** In these modes a finger held on it and moved turns the camera as the look drag does. */
  looksIn?:readonly TouchMode[];
- /** A single script pulse when the finger lifts, with no press or held action. */
+ /** A single script pulse when the original finger lifts over the button. */
  onRelease?:boolean;
  /** A tap, or a swipe to the right, presses `code` for a frame and a swipe to the left this code: the port's
   * SWIPE_RADIO_UP and _DOWN widgets, one place swiped either way, on the Radio button. */
@@ -294,8 +296,20 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // The arrows are the pad's d-pad, which a minigame reads too (scriptButtons).
  {action:'MENU_UP',label:'▲',code:'MenuUp',name:'Up'},{action:'MENU_DOWN',label:'▼',code:'MenuDown',name:'Down'},
  {action:'MENU_LEFT',label:'◀',code:'MenuLeft',name:'Left'},{action:'MENU_RIGHT',label:'▶',code:'MenuRight',name:'Right'},
+ {action:'BALL_START',label:'Challenge',code:'BallChallenge'},
+ {action:'BALL_END',label:'End challenge',code:'BallChallenge'},
+ {action:'BALL_TRICK1',label:'Trick 1',code:'BallTrick1'},
+ {action:'BALL_TRICK2',label:'Trick 2',code:'BallTrick2'},
+ {action:'BALL_EXIT',label:'Exit',code:'BallExit'},
+ {action:'BALL_SHOOT',label:'Shoot',code:'BallShoot'},
+ {action:'BALL_RUN',label:'Sprint',code:'ShiftLeft'},
  {action:'CASINO_LESS',label:'Bet −',code:'CasinoLess',name:'Decrease wager'},
  {action:'CASINO_MORE',label:'Bet +',code:'CasinoMore',name:'Increase wager'},
+ {action:'LIFT_FIRST',label:'Lift 1',code:'GymFirst'},
+ {action:'LIFT_SECOND',label:'Lift 2',code:'GymSecond'},
+ {action:'LIFT_EXIT',label:'End set',code:'MenuBack'},
+ {action:'WAGER_CONFIRM',label:'Place bet',code:'CasinoSelect'},
+ {action:'WAGER_EXIT',label:'Forfeit',name:'Forfeit wager',code:'MenuBack'},
  {action:'CASINO_EXIT',label:'Exit',code:'CasinoBack'},
  {action:'CASINO_DEAL',label:'Deal',code:'CasinoSelect'},
  {action:'CASINO_SPIN',label:'Spin',code:'CasinoSelect'},
@@ -308,6 +322,9 @@ const CONTEXT:readonly {action:string;label:string;code:string;name?:string;widg
  // giving way while the menu is up (the script holds the player still).
  // A dance or another rhythm game reading the left stick while the script holds CJ: the port's RHYTHM_UP, _DOWN, _LEFT
  // and _RIGHT widgets, a diamond under the right thumb, each pushing the stick full one way (the PC's movement keys).
+ {action:'DANCE_HOLD',label:'Hold to quit',code:'MenuBack'},
+ {action:'DANCE_BACK',label:'Back to dance',code:'MenuBack'},
+ {action:'DANCE_QUIT',label:'Quit',code:'MenuSelect'},
  {action:'RHYTHM_UP',label:'Up',code:'KeyW',widget:{className:'rhythm-up',icon:'up',art:'YellowArrow'}},{action:'RHYTHM_DOWN',label:'Down',code:'KeyS',widget:{className:'rhythm-down',icon:'down',art:'BlueArrow'}},
  {action:'RHYTHM_LEFT',label:'Left',code:'KeyA',widget:{className:'rhythm-left',icon:'left',art:'RedArrow'}},{action:'RHYTHM_RIGHT',label:'Right',code:'KeyD',widget:{className:'rhythm-right',icon:'right',art:'GreenArrow'}},
  {action:'MENU_BACK',label:'Back',code:'MenuBack',widget:{className:'store-cancel',icon:'close',art:'hud_x'}},{action:'MENU_SELECT',label:'Select',code:'MenuSelect',widget:{className:'store-accept',icon:'check',art:'hud_check'}},
@@ -339,6 +356,8 @@ const POINTER_END=['pointerup','pointercancel','lostpointercapture'] as const;
 const LOOK_GAIN=1.6;
 export class TouchControls {
  readonly element=document.createElement('div');
+ readonly betting=new TouchBetting(()=>this.buzz());
+ readonly poker=new TouchPoker(()=>this.buzz());
  private stickBase=document.createElement('div');
  private stickZone=document.createElement('div');
  /** The stick's travel in CSS pixels now (portStickTravel on this screen and mode). */
@@ -365,7 +384,8 @@ export class TouchControls {
  private mode?:TouchMode;
  /** A tablet takes the port's iPad layouts. */
  private readonly tablet=isTabletScreen();
- private safeArea?:DOMRectReadOnly;
+ private readonly pad=document.createElement('div');
+ private safeArea?:{width:number;height:number;viewportWidth:number;viewportHeight:number};
  private readonly gymRing=document.createElement('div');
  private readonly gymKnob=document.createElement('div');
  private gymPointer?:number;
@@ -393,7 +413,7 @@ export class TouchControls {
   // The lesson points to an example drag origin. Touches still start anywhere in PED_MOVE.
   const guide=document.createElement('div');guide.className='touch-stick-guide';guide.setAttribute('aria-hidden','true');
   stickZone.append(this.stickBase,guide);
-  const pad=document.createElement('div');pad.className='touch-buttons';
+  const pad=this.pad;pad.className='touch-buttons';
   for(const spec of BUTTONS){
    const button=document.createElement('button');button.type='button';button.className=`touch-button ${spec.className}`;button.dataset.code=spec.code;button.setAttribute('aria-label',spec.label);
    if(spec.code==='KeyC')this.crouchButton=button;
@@ -468,7 +488,7 @@ export class TouchControls {
    const button=document.createElement('button');button.type='button';button.dataset.code=code;button.hidden=true;
    if(widget){button.className=`touch-button ${widget.className} art`;button.innerHTML=touchWidgetArtHtml(widget.art);button.setAttribute('aria-label',label);}
    else{button.textContent=label;button.className='touch-button small';if(name)button.setAttribute('aria-label',name);}
-   if(action==='DROP_STINGER')this.releaseAction({label,code,className:'stinger'},button,options);
+   if(action==='DROP_STINGER')this.releaseAction({label,code,className:'stinger',onRelease:true},button,options);
    else button.addEventListener('pointerdown',e=>{
     e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
     // DESERT5 swaps the two course branches between PC and Android. On touch,
@@ -542,7 +562,7 @@ export class TouchControls {
    if(type==='pointerup')this.gym?.release();else this.gym?.reset();
    this.gymPointer=undefined;this.gymKnob.style.transform='';
   },options);
-  this.element.append(look,stickZone,ring,pad,top,context,this.steeringPopup,this.adjustBar);parent.append(this.element,rotate);
+  this.element.append(look,stickZone,ring,pad,top,context,this.poker.element,this.betting.element,this.steeringPopup,this.adjustBar);parent.append(this.element,rotate);
   // The HUD's weapon icon is the weapon button, as the mobile ports': a tap takes the next weapon (E) and a swipe to the
   // left the one before (Q), on foot.
   const slot=parent.querySelector<HTMLElement>('.weapon-slot');
@@ -630,7 +650,9 @@ export class TouchControls {
   // content box inside the pad's inset padding, never its moving children.
   const area=new ResizeObserver(([entry])=>{
    if(!entry.contentRect.width||!entry.contentRect.height)return;
-   this.safeArea=entry.contentRect;this.place();
+   const {width,height}=entry.contentRect;
+   this.safeArea={width,height,viewportWidth:innerWidth,viewportHeight:innerHeight};
+   this.place();
   });
   area.observe(pad);
   this.abort.signal.addEventListener('abort',()=>area.disconnect(),{once:true});
@@ -700,6 +722,19 @@ export class TouchControls {
   this.swipeCancels.get(element)?.();
   element.classList.remove('on');
  }
+ private rangeAttached=false;
+ /** Quitting the range leaves the HUD in foot mode. Release the shooter's
+  * inputs on that transition, but keep them across same-tick weapon swaps. */
+ setRangeAttached(attached:boolean){
+  if(this.rangeAttached===attached)return;
+  this.rangeAttached=attached;
+  if(attached)return;
+  for(const {spec,element} of this.buttons){
+   if(spec.className!=='aim'&&spec.className!=='fire')continue;
+   if(spec.toggle&&this.latched.delete(spec.code))this.input.cancel(spec.code);
+   this.releaseElement(element);
+  }
+ }
  /** On foot, through a scope, swimming, at the wheel, flying or watching a scene: the other modes' buttons are hidden,
   * and a latched aim is let go anywhere it cannot aim. */
  setSkydiving(active:boolean){
@@ -756,15 +791,22 @@ export class TouchControls {
   this.cancelSticks.set(button,()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}});
  }
  private readonly cancelSticks=new Map<HTMLButtonElement,()=>void>();
- /** TRAINS and STEAL5 read their widgets on release. Radio also accepts a left swipe to tune back. */
+ /** A captured pointer still targets the button after sliding off it. Only
+  * Radio accepts a swipe ending elsewhere, so hit-test the other releases. */
  private releaseAction(spec:ButtonSpec,button:HTMLButtonElement,options:AddEventListenerOptions){
   const fingers=new Map<number,{x:number;y:number}>();
+  const over=(e:PointerEvent)=>button.contains(document.elementFromPoint(e.clientX,e.clientY));
   this.swipeCancels.set(button,()=>{fingers.clear();button.classList.remove('on');});
-  button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
+  button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();
+   if(spec.onRelease&&fingers.size)return;
+   capture(button,e.pointerId);
    if(this.editing){this.drag(e,spec,button);return;}
    fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});button.classList.add('on');this.buzz();},options);
+  if(spec.onRelease)button.addEventListener('pointermove',e=>{
+   if(fingers.has(e.pointerId))button.classList.toggle('on',over(e));
+  },options);
   const up=(e:PointerEvent)=>{const from=fingers.get(e.pointerId);if(!from)return;fingers.delete(e.pointerId);if(!fingers.size)button.classList.remove('on');
-   if(e.type!=='pointerup'||button.hidden||this.element.hidden||this.keyboard)return;
+   if(e.type!=='pointerup'||button.hidden||this.element.hidden||this.keyboard||spec.onRelease&&!over(e))return;
    const dx=e.clientX-from.x,dy=e.clientY-from.y,reach=Math.max(16,button.getBoundingClientRect().width/3);
    const code=spec.swipeBack&&dx<=-reach&&Math.abs(dx)>Math.abs(dy)?spec.swipeBack:spec.code;this.input.hold(code);this.input.releaseAfterFrame(code,'touch',button);};
   for(const type of POINTER_END)button.addEventListener(type,up,options);
@@ -849,7 +891,8 @@ export class TouchControls {
  private showButtons(){
   this.element.dataset.steering=this.steering;
   const mode=this.mode??'foot';
-  const activity=mode==='vehicle'||this.element.dataset.activity==='casino'?this.element.dataset.activity:undefined;
+  const offered=this.element.dataset.activity;
+  const activity=mode==='vehicle'||offered==='cardio'||offered==='weights'||offered==='casino'||offered==='basketball'||offered==='dance'?offered:undefined;
   const scriptButtons=!!activity||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
   if(scriptButtons||this.editing)this.sprintJump.reset();
   const coach=mode==='vehicle'&&!this.editing&&this.coach;
@@ -875,7 +918,8 @@ export class TouchControls {
    // Adjusting, a layout's every button shows, the ones it offers only now and then too.
    // (The Hydraulics button rides on the radio's place, and is moved with it.)
    if(this.editing){element.hidden=(spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.steering&&spec.steering!==this.settings.steering||!!spec.carGun||!!spec.slot;continue;}
-   const hidden=activity==='wager'?!['Jump','Fire','Sprint','Pause'].includes(spec.label):
+   const hidden=activity==='cardio'?spec.className!=='pause'&&spec.className!=='gym-quit':
+    activity==='wager'||activity==='weights'?spec.className!=='pause':
     activity==='lowrider'?!['enter','hydraulics','pause'].includes(spec.className):
     scriptButtons||(spec.className==='next-station'?coach!=='next':!!coach&&spec.className!=='enter')||
     (spec.modes?!spec.modes.includes(mode):mode==='cutscene')||!!spec.contextual&&!this.offered.has(spec.className)||!!spec.steering&&spec.steering!==this.steering||!!spec.driver&&this.passenger||!!spec.givesWayTo&&this.offered.has(spec.givesWayTo);
@@ -888,8 +932,10 @@ export class TouchControls {
   }
  }
  /** The pad actions the help box and prompt name now: their context buttons show, the rest hide (let go if held). */
- setPrompts(actions:Iterable<string>,activity?:'wager'|'lowrider'|'casino',directionMenu=false){
-  const asked=new Set(actions);
+ setPrompts(actions:Iterable<string>,activity?:'wager'|'lowrider'|'casino'|'basketball'|'dance'|'weights'|'cardio',directionMenu=false){
+  const asked=new Set(activity==='weights'?['LIFT_FIRST','LIFT_SECOND','LIFT_EXIT']:
+   // GYMTREAD polls Up and Down, but only Left and Right change the level.
+   activity==='cardio'?['MENU_LEFT','MENU_RIGHT']:actions);
   this.courseChoice=directionMenu;
   this.grabOffered=asked.has('GRAB')&&!activity;
   // A script menu up (its arrows asked): the menu's own lines take taps, and its buttons move under the left thumb.
@@ -898,11 +944,9 @@ export class TouchControls {
   // A rhythm game's arrows stand where the pad's buttons do, which give way while they are up, as a menu's do.
   const rhythm=asked.has('RHYTHM_UP'),rhythmChanged=(this.element.dataset.rhythm==='on')!==rhythm;
   if(rhythmChanged){if(rhythm)this.element.dataset.rhythm='on';else delete this.element.dataset.rhythm;}
-  // The lowrider wager leaves CJ seated but reads the on-foot pad. The
-  // corresponding vehicle controls use different keys (notably Gas vs Sprint).
   // During LOWGAME only the hydraulic stick and Exit are used. The pedals
   // and steering controls would cover the approaching arrows.
-  if(menu||rhythm)activity=undefined;
+  if(menu||rhythm&&activity!=='dance')activity=undefined;
   const changed=this.element.dataset.activity!==activity;
   if(changed){
    if(activity){this.element.dataset.activity=activity;this.releaseStick();this.releaseLook();}
@@ -914,7 +958,7 @@ export class TouchControls {
     const label=asked.has('CANCEL_SUBMISSION')?'Cancel':'Mission';
     if(element.textContent!==label)element.textContent=label;
    }
-   const hidden=!!activity&&activity!=='casino'||!asked.has(action)||this.passenger&&action==='TOGGLE_SUBMISSIONS'||
+   const hidden=activity==='lowrider'||!asked.has(action)||this.passenger&&action==='TOGGLE_SUBMISSIONS'||
     !!this.coach&&(action==='VEHICLE_LOOKLEFT'||action==='VEHICLE_LOOKRIGHT');
    if(element.hidden===hidden)continue;element.hidden=hidden;
    if(hidden)this.releaseElement(element);
@@ -964,6 +1008,7 @@ export class TouchControls {
   this.input.cancel('AltLeft');
  }
  private releaseButtonsAndStick(){
+  this.poker.sync();this.betting.sync();
   this.releaseGym();
   this.sprintJump.reset();this.bikeBalance.reset();
   this.steeringPress=undefined;this.input.tilt=undefined;
@@ -984,6 +1029,16 @@ export class TouchControls {
   const file=portLayoutFile(innerWidth,innerHeight,this.tablet);
   if(this.element.dataset.layout!==file){this.element.dataset.layout=file;
    for(const [name,value] of Object.entries(portLayoutFrame(file)))document.documentElement.style.setProperty(name,String(value));}
+  // A new orientation can reach the input handlers before ResizeObserver
+  // supplies its content box. Never fit buttons to the previous viewport.
+  // Only read layout on a size change. The observer also handles inset-only
+  // changes and supplies fractional dimensions after layout.
+  if(this.safeArea&&(this.safeArea.viewportWidth!==innerWidth||this.safeArea.viewportHeight!==innerHeight)){
+   const pad=this.pad,style=getComputedStyle(pad);
+   const width=(pad.clientWidth||innerWidth)-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+   const height=(pad.clientHeight||innerHeight)-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
+   this.safeArea=width>0&&height>0?{width,height,viewportWidth:innerWidth,viewportHeight:innerHeight}:undefined;
+  }
   const {width,height}=this.safeArea??{width:innerWidth,height:innerHeight};
   // WIDGET_POSITION_THUMB_CIRCLE is a region in each default layout.
   const [cx,cy,radius]={

@@ -1,7 +1,31 @@
 import {test,expect} from 'vitest';
 import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../src/vehicle/nativeRacingCarCtrl';
-import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,physicsSteerLimit,findPathDirection,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
- isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,steerInEscort,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
+import {blockerShouldPursue,blockCrossingPedals,LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,physicsSteerLimit,findPathDirection,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
+ isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,steerInEscort,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,physicsForwardSpeed,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
+
+test('a blocker gives chase only above the outward planar speed cutoff',()=>{
+ const at={x:0,y:0};
+ expect(blockerShouldPursue(at,{x:0,y:-12},{x:1,y:-.05})).toBe(false);
+ expect(blockerShouldPursue(at,{x:0,y:-12},{x:1,y:-.05001})).toBe(true);
+ expect(blockerShouldPursue(at,{x:12,y:0},{x:-.5,y:0})).toBe(false);
+ expect(blockerShouldPursue(at,{x:0,y:0},{x:1,y:1})).toBe(false);
+ expect(blockerShouldPursue(at,{x:.0001,y:0},{x:.4,y:1})).toBe(false);
+});
+test('blocker predicts the crossing using both velocities and the player facing bias',()=>{
+ const crossing=(x:number,y:number,own=0,side=-.2,front=0)=>
+  blockCrossingPedals(car(0,0,own),{x:.8,y:0},{position:{x,y},forward:{x:1,y:0},moveSpeed:{x:side,y:front}});
+ // The extra 0.1 makes ten frames to the crossing. Both vehicles move north.
+ expect(crossing(1,3,.25,-.2,.5)).toEqual({accel:Math.fround(.55),brake:0,swerve:0,handbrake:false});
+ expect(crossing(1,30)).toMatchObject({accel:1,brake:0});
+ expect(crossing(1,-30,-.1)).toMatchObject({accel:-1,brake:0});
+ expect(crossing(-1,30)).toEqual({accel:0,brake:0,swerve:0,handbrake:false});
+ // Zero lateral speed takes the +0.01 fallback, never an infinite lead.
+ expect(crossing(-1,4,0,-.1,.01).accel).toBeCloseTo(.5);
+ expect(crossing(1,4,0,-.1,.01).accel).toBe(0);
+ expect(crossing(0,-9.5,.3)).toEqual({accel:0,brake:Math.fround(.95),swerve:0,handbrake:false});
+ expect(crossing(0,-9.51,.3)).toMatchObject({accel:0,handbrake:true});
+ expect(crossing(0,-30,.3)).toEqual({accel:0,brake:1,swerve:0,handbrake:true});
+});
 
 // A road running north (+y) with its link at the origin.
 const north=(y=0,laneOffset=.5):TravelLink=>({position:{x:0,y},forward:{x:0,y:1},laneOffset,navigationId:y});
@@ -108,10 +132,23 @@ test('a rammer turns in based on relative speed, and leads an opposing car by it
  const self={position:{x:1.8,y:-3},forward:{x:0,y:1,z:0},halfWidth:1,moveSpeed:{x:0,y:.3,z:0}};
  const suspect={forward:self.forward,right:{x:1,y:0},halfWidth:1,moveSpeed:self.moveSpeed};
  const input={seed:3,car:self,player:{x:0,y:0}};
- expect(ramPlayerCloseTarget({...input,playerVehicle:suspect})).toEqual({target:{x:1.8,y:0},turn:undefined});
+ expect(ramPlayerCloseTarget({...input,playerVehicle:suspect})).toEqual({target:{x:Math.fround(1.8),y:0},turn:undefined});
  expect(ramPlayerCloseTarget({...input,playerVehicle:{...suspect,moveSpeed:{x:0,y:.1,z:0}}}).turn).toBe('left');
  const headOn=ramPlayerCloseTarget({...input,seed:128,playerVehicle:{...suspect,forward:{x:0,y:-1,z:0},moveSpeed:{x:0,y:-.3,z:0}}});
- expect(headOn.target).toEqual({x:0,y:-.006});
+ expect(headOn.target).toEqual({x:0,y:Math.fround(-.006)});
+});
+
+test('ram alignment, relative height speed and turn distance use native float boundaries',()=>{
+ const car={position:{x:2001.8,y:-3.5},forward:{x:0,y:1,z:0},halfWidth:1,moveSpeed:{x:0,y:0,z:0}};
+ const v={forward:car.forward,right:{x:1,y:0},halfWidth:1,moveSpeed:{x:0,y:0,z:.125}};
+ const input={seed:3,car,player:{x:2000,y:0},playerVehicle:v};
+ const atThreshold=ramPlayerCloseTarget({...input,playerVehicle:{...v,forward:{x:Math.sqrt(.75),y:.50000001,z:0}}});
+ expect(atThreshold.target.x).toBe(Math.fround(2000-125/160));
+ expect(ramPlayerCloseTarget(input).turn).toBeUndefined();
+ const at=(y:number)=>ramPlayerCloseTarget({...input,car:{...car,position:{x:2001.8,y}}});
+ expect(at(-3.49999999).turn).toBeUndefined();
+ expect(at(-3.4999997).turn).toBe('left');
+ expect(at(-3.4999997).target.x).toBe(Math.fround(2001.8));
 });
 
 test('lanes sit to the right of travel: half a lane on two-way roads, spread about the line on one-way roads',()=>{
@@ -564,4 +601,25 @@ test('a cruise jam clock can cross the game millisecond wrap',()=>{
  const recovery=carAIJam(state,{...jamInput,now:7,previousNow:6,seed:0,collisionAgeMs:501});
  expect(recovery).toEqual({action:'reverse',ms:400,horn:false,avoidCars:true});
  expect(state).toMatchObject({timeToStartMission:2007,timeSwitchedToRealPhysics:7});
+});
+
+test('reverse turns apply three-quarter gas while rolling and use all three speed components',()=>{
+ const f=Math.fround,follow={swerve:.23,accel:1,brake:.1,handbrake:true};
+ const moveSpeed={x:0,y:.3,z:.4},forwardSpeed=physicsForwardSpeed(moveSpeed,{x:0,y:1,z:0});
+ const limit=f(f(.9)-.5);
+ for(const action of ['reverseLeft','reverseRight'] as const){
+  const sign=action==='reverseLeft'?1:-1;
+  expect(tempActionPedals(action,0,{moveSpeed,forwardSpeed,follow})).toEqual({swerve:sign*limit,accel:-.75,brake:0,handbrake:false});
+  expect(tempActionPedals(action,2500,{moveSpeed:{x:-1,y:0,z:0}}).swerve).toBe(sign*f(.2));
+  expect(tempActionPedals(action,2500,{moveSpeed:{x:0,y:0,z:0}}).swerve).toBe(sign*f(.7));
+ }
+});
+
+test('ordinary and straight reverse brake above their respective forward float thresholds even on a slope',()=>{
+ const forward={x:0,y:.8,z:.6},follow={swerve:-.32,accel:1,brake:1,handbrake:true};
+ const speed=(z:number)=>physicsForwardSpeed({x:.4,y:.05,z},forward);
+ expect(speed(.099999994)).toBe(Math.fround(.1));
+ expect(tempActionPedals('reverseStraight',0,{follow,forwardSpeed:speed(.099999994)})).toEqual({swerve:0,accel:-.5,brake:0,handbrake:false});
+ expect(tempActionPedals('reverseStraight',0,{follow,forwardSpeed:speed(.1)})).toMatchObject({swerve:0,accel:0,brake:.5});
+ expect(tempActionPedals('reverse',0,{follow,forwardSpeed:speed(.1)})).toEqual({swerve:.32,accel:0,brake:.5,handbrake:false});
 });

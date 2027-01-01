@@ -26,6 +26,22 @@ export function attachedDiveFootprint(v:VehicleFootprint,z:number):V3[]{
   {x:sub(mx,lx),y:sub(my,ly),z:f(z)},{x:sub(px,lx),y:sub(py,ly),z:f(z)}];
 }
 
+function sidePlane(p:V3,corners:readonly V3[],side:1|3){
+ const start=corners[side-1],end=corners[side],edge=normal(sub(end.x,start.x),sub(end.y,start.y));
+ const outward={x:edge.y,y:f(-edge.x),z:0};
+ return {outward,distance:sub(dot(outward,p),dot(outward,start))};
+}
+
+/** PC PedGeometryAnalyser.cpp:1151–1168. Test the signed distances
+ * from the projected sides. A ped between the sides takes the closer
+ * one. Equal distances select plane 3. */
+export function computeMoveDirToAvoidEntity(p:V3,corners:readonly V3[]):V3{
+ const left=sidePlane(p,corners,1);
+ if(left.distance>0)return left.outward;
+ const right=sidePlane(p,corners,3);
+ return right.distance>0||right.distance>=left.distance?right.outward:left.outward;
+}
+
 /** CPedGeometryAnalyser::IsEntityBlockingTarget, retaining the original PC radius comparison. */
 export function vehicleBlocksPedTarget(point:V3,vehicle:VehicleFootprint,boundRadius:number,targetRadius:number){
  const {position}=vehicle;
@@ -51,8 +67,7 @@ export function attachedDiveDirection(p:V3,v:AttachedDiveVehicle):V3{
  const corners=attachedDiveFootprint(v,p.z),side=attachedDiveHitSide(p,corners),dirs=[v.forward,neg(v.right),neg(v.forward),v.right];
  let chosen=side;
  if((side===0||side===2)&&dot(dirs[side],v.moveSpeed)>0){
-  const distance=(i:number)=>{const start=corners[(i+3)%4],end=corners[i],edge=normal(sub(end.x,start.x),sub(end.y,start.y)),n={x:edge.y,y:f(-edge.x),z:0};return Math.abs(add(dot(n,p),f(-dot(n,start))));};
-  chosen=distance(1)<distance(3)?1:3;
+  chosen=Math.abs(sidePlane(p,corners,1).distance)<Math.abs(sidePlane(p,corners,3).distance)?1:3;
  }
  const dir=dirs[chosen];return {x:f(dir.x),y:f(dir.y),z:f(dir.z)};
 }

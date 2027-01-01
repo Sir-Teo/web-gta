@@ -18,9 +18,15 @@ test('the script pops, damages and fixes a car’s doors, panels and tyres',asyn
   w.fixVehicleDoor(c,0);r.repaired=w.isCarDoorDamaged(c,0);
   w.popVehicleDoor(c,2,true);r.popped=d.doors[2];
   w.damageVehicleDoor(c,3);r.damaged=d.doors[3];r.askDamaged=w.isCarDoorDamaged(c,3);r.askOk=w.isCarDoorDamaged(c,4);
+  w.damageVehicleDoor(c,3);r.secondDoor=d.doors[3];
   w.fixVehicleDoor(c,3);r.fixed=d.doors[3];
   w.popVehiclePanel(c,5,false);r.panel=d.panels[5];w.fixCarPanel(c,5);r.panelFixed=d.panels[5];
-  w.damageVehiclePanel(c,0);r.wing=d.panels[0];
+  w.setVehicleCanBeVisiblyDamaged(c,false);
+  w.damageVehiclePanel(c,0);w.damageVehicleDoor(c,3);
+  r.protected=[d.panels[0],d.lights[0],d.doors[3]];
+  w.setVehicleCanBeVisiblyDamaged(c,true);
+  w.damageVehiclePanel(c,0);r.wing=[d.panels[0],d.lights[0]];
+  w.damageVehiclePanel(c,0);r.secondWing=d.panels[0];
   w.burstVehicleTyre(c,1);r.burst=[w.vehicleTyreIsBurst(c,1),w.vehicleTyreIsBurst(c,0),w.vehicleTyreIsBurst(c,4)];
   w.fixCarTyre(c,1);r.fixedTyre=w.vehicleTyreIsBurst(c,4);
   w.setVehiclePetrolTankWeakpoint(c,false);r.weak=entity.petrolTankIsWeakPoint;
@@ -31,7 +37,7 @@ test('the script pops, damages and fixes a car’s doors, panels and tyres',asyn
   return r;
  },car);
  expect(out).toMatchObject({bonnet:[1,true,false],repaired:false,scriptOpen:[false,false,false,true,false,false]});
- expect(out).toMatchObject({popped:4,damaged:2,askDamaged:true,askOk:false,fixed:0,panel:3,panelFixed:0,wing:2,burst:[true,false,true],fixedTyre:false,weak:false,bootOpen:true});
+ expect(out).toMatchObject({popped:4,damaged:2,askDamaged:true,askOk:false,fixed:0,panel:3,panelFixed:0,wing:[1,true],secondWing:2,secondDoor:3,protected:[0,false,0],burst:[true,false,true],fixedTyre:false,weak:false,bootOpen:true});
  // Two radians a second about native z is the renderer's y.
  expect((out.spin as number[])[1]).toBeCloseTo(2,3);
  expect(errors).toEqual([]);

@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect,test,vi} from 'vitest';
+import {nextLiftButton} from '../src/ui/nativeGymCounters';
 import * as gxt from '../src/assets/gxt';
 import {readImgEntry,readImgIndex} from '../src/assets/img';
 import {ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
@@ -68,4 +69,24 @@ test('a rejected counter cannot replace a lift, and a split pair never borrows a
  expect(mission.onscreenDisplay(true)?.counters.map(c=>c.key)).toEqual(['GYM1_2']);
  timer.init();register(11);
  expect(mission.onscreenDisplay(true)?.counters.map(c=>c.key)).toEqual(['GYM1_1','GYM1_2']);
+});
+
+test.each(machines)('$name follows the live alternating latch until either row clears',async machine=>{
+ const {timer,register}=await fixture(machine);
+ const t=register(machine.first);
+ expect(timer.gymOwner).toBe(t);
+ for(const [state,button] of [[0,'first'],[1,'second'],[2,'second'],[3,'first'],[0,'first']] as const){
+  t.locals.setInt32(4*(machine.name==='gymbench'?26:20),state,true);
+  expect(nextLiftButton(t)).toBe(button);
+ }
+ timer.clearCounter(machine.reps);
+ expect(timer.gymOwner).toBeUndefined();
+ const again=register(machine.first);
+ // The power row still belongs to the previous owner.
+ expect(timer.gymOwner).toBeUndefined();
+ timer.interrupt(t);
+ timer.interrupt(again);
+ register(machine.first);
+ timer.clearCounter(7272);
+ expect(timer.gymOwner).toBeUndefined();
 });

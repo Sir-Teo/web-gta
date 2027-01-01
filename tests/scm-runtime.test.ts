@@ -165,3 +165,36 @@ test('script, sleeping thread, HUD and roof timers use the same whole frame mill
  expect([runtime.missionLocals.getInt32(128,true),thread.locals.getInt32(132,true),
   globals.getInt32(4,true),upsideDownCars.cars[0].time]).toEqual([12,12,12,12]);
 });
+
+test.each([
+ ['LOWR','LOW_37',true],['SWEET6','S6_37',true],
+ ['LOWR','OTHER',false],['SWEET6','LOW_37',false],['OTHER','S6_37',false],
+] as const)('%s cleanup only clears its own wager prompt (%s)',(name,key,clears)=>{
+ const runtime=new ScmRuntime(new Uint8Array(op(0x4e)));
+ runtime.start(0,[],{mission:true}).thread.name=name;
+ const {help,messages}=runtime.game;
+ help.set(key,false,true,false,messages);
+ help.blocked=()=>true;
+ runtime.process(0,0);
+ expect(help.message).toBe(clears?'':key);
+ expect(help.permanent).toBe(!clears);
+ expect(help.toPrint).toBe(clears?'':key);
+});
+
+test('STUNT offers Skip only while the mission overview accepts Cross',()=>{
+ const runtime=new ScmRuntime(new Uint8Array(512));
+ const t=runtime.start(128,[],{base:128,mission:true}).thread;
+ t.name='STUNT';
+ runtime.game.widescreenOn=true;
+ expect(runtime.stuntSkipOffered).toBe(false);
+ t.locals.setInt32(80*4,1,true);
+ expect(runtime.stuntSkipOffered).toBe(true);
+ t.locals.setInt32(58*4,1,true);
+ expect(runtime.stuntSkipOffered).toBe(false);
+ t.locals.setInt32(58*4,0,true);
+ runtime.game.widescreenOn=false;
+ expect(runtime.stuntSkipOffered).toBe(false);
+ runtime.game.widescreenOn=true;
+ t.name='OTHER';
+ expect(runtime.stuntSkipOffered).toBe(false);
+});

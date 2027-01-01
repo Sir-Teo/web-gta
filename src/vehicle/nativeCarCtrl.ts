@@ -6,7 +6,8 @@ import {WindowsCrtRandom} from '../core/WindowsCrtRandom';
  * In the pinned gta-reversed (0076f9017b4aeef7433957ac2bd8b6988e9df166) SteerAICarWithPhysics,
  * SteerAICarWithPhysicsFollowPath, PickNextNodeRandomly, FindMaximumSpeedForThisCarInTraffic,
  * SlowCarDownForOtherCar and TestCollisionBetween2MovingRects are all retail stubs. This follows their Vice City
- * ancestors (reVC CarCtrl.cpp), with SA's own pieces where they are known:
+ * ancestors (reVC CarCtrl.cpp) where SA details are missing. Use the matching PC source
+ * and iOS instructions for the behaviors identified below:
  * - CCarCtrl::FindMaxSteerAngle is reversed: clamp(0.9 − |move speed|, 0.2, 0.7).
  * - LANE_WIDTH is 5.4 in SA: CCarPathLink::OneWayLaneOffset divides the path width by 16 × 5.4
  *   (0.011574074). VC's lane width is 5. The two-way offset of half a lane is VC's; SA's function (0x44DB00)
@@ -52,7 +53,7 @@ export function physicsLanePoint(link:TravelLink,lane:number,bias=0):V2{
  const f=Math.fround,offset=f(f(f(lane+f(link.laneOffset))*PHYSICS_LANE_WIDTH)+bias);
  return {x:f(f(link.position.x)+f(offset*f(link.forward.y))),y:f(f(link.position.y)-f(offset*f(link.forward.x)))};
 }
-function physicsPlanarLength(x:number,y:number){
+export function physicsPlanarLength(x:number,y:number){
  const f=Math.fround;
  return f(Math.sqrt(f(f(x*x)+f(y*y))));
 }
@@ -185,6 +186,16 @@ export function physicsSteerLimit(speed:number){
 export function physicsMoveMagnitude(x:number,y:number,z:number){
  const f=Math.fround;
  return f(Math.sqrt(f(f(f(x*x)+f(y*y))+f(z*z))));
+}
+/** The reverse thresholds compare a float dot product, including the slope. */
+export function physicsForwardSpeed(v:V3,forward:V3){
+ const f=Math.fround;
+ return f(f(f(f(v.x)*f(forward.x))+f(f(v.y)*f(forward.y)))+f(f(v.z)*f(forward.z)));
+}
+/** Native vector subtraction rounds the components before measuring length. */
+export function physicsDistance(a:V3,b:V3){
+ const f=Math.fround;
+ return physicsMoveMagnitude(f(f(a.x)-f(b.x)),f(f(a.y)-f(b.y)),f(f(a.z)-f(b.z)));
 }
 function cruiseHeadingMultiplier(target:number,forward:number){
  const f=Math.fround,headingError=Math.max(0,f(Math.abs(nativeRadianDelta(target,forward))-f(MIN_ANGLE_FOR_SPEED_LIMITING)));
@@ -503,7 +514,7 @@ export function slowCarDownForPeds(car:{position:V3;forward:V3;right:V3;moveSpee
 
 /** CAutoPilot temporary actions a cruising car can be given. */
 export type CarRecoveryAction='reverse'|'reverseLeft'|'reverseRight';
-export type TempAction='headOn'|'wait'|'brake'|'swerveStop'|CarRecoveryAction|'handbrakeStraight';
+export type TempAction='handbrakeTurnLeft'|'handbrakeTurnRight'|'boost'|'reverseStraight'|'headOn'|'wait'|'brake'|'swerveStop'|CarRecoveryAction|'handbrakeStraight';
 /** CCarAI::MakeWayForCarWithSiren (0x41D660, reversed) for one random car against one car sounding its siren:
  * a car more than 0.8 inside the siren's line of travel that faces along it (or nearly straight against it)
  * swerves and stops for 2.5 s (TEMPACT_SWIRVELEFT_STOP; the right-hand variant, taken by cars facing the siren,
@@ -538,15 +549,27 @@ export function swirvePedals(right:boolean,remainingMs:number):Pedals{
 export const SWIRVE_STOP_WAIT_MS=4000;
 /** CCarCtrl::SteerAICarWithPhysics for a temporary action. TEMPACT_WAIT holds the brake at 0.2, TEMPACT_BRAKE at 1;
  * `swerveStop` is TEMPACT_SWIRVELEFT_STOP. */
-export function tempActionPedals(action:TempAction,remainingMs:number,o:{follow?:Pedals;forwardSpeed?:number;angle?:number;dt?:number}={}):Pedals{
+export function tempActionPedals(action:TempAction,remainingMs:number,o:{follow?:Pedals;forwardSpeed?:number;moveSpeed?:V3;angle?:number;dt?:number}={}):Pedals{
+ if(action==='boost')return {swerve:o.angle??0,accel:1,brake:0,handbrake:false};
+ if(action==='handbrakeTurnLeft'||action==='handbrakeTurnRight')return {swerve:action==='handbrakeTurnLeft'?1:-1,accel:0,brake:0,handbrake:true};
  if(action==='headOn')return headOnCollisionPedals(o.angle??0,o.dt??0,remainingMs<0);
  if(action==='wait')return {swerve:0,accel:0,brake:.2,handbrake:false};
  if(action==='brake')return {swerve:0,accel:0,brake:1,handbrake:false};
- // TEMPACT_HANDBRAKESTRAIGHT (VC; the SA steerer is a stub): wheel straight, no pedals, the handbrake on.
+ // TEMPACT_HANDBRAKESTRAIGHT: wheel straight, no pedals, the handbrake on.
  if(action==='handbrakeStraight')return {swerve:0,accel:0,brake:0,handbrake:true};
- // TEMPACT_REVERSE: the mission's own steer, mirrored, backing at half gas (braking first while still rolling forward).
- if(action==='reverse'||action==='reverseLeft'||action==='reverseRight'){
-  const rolling=(o.forwardSpeed??0)>.04,swerve=action==='reverseLeft'?1:action==='reverseRight'?-1:-(o.follow?.swerve??0);
+ // PC carctrl.cpp:5193–5214, iOS 0x100198a24–0x100198ad4. A reversing turn
+ // applies gas immediately. The wheel limit uses total speed, even in a slide.
+ if(action==='reverseLeft'||action==='reverseRight'){
+  const f=Math.fround,v=o.moveSpeed;
+  const speed=v?physicsMoveMagnitude(f(v.x),f(v.y),f(v.z)):Math.abs(f(o.forwardSpeed??0));
+  const limit=physicsSteerLimit(speed);
+  return {swerve:action==='reverseLeft'?limit:-limit,accel:-.75,brake:0,handbrake:false};
+ }
+ // Only ordinary reverse mirrors mission steering. The straight action
+ // accepts a larger forward speed before braking (iOS 0x10019887c, 0x100198bb4).
+ if(action==='reverse'||action==='reverseStraight'){
+  const straight=action==='reverseStraight',swerve=straight?0:-(o.follow?.swerve??0);
+  const rolling=Math.fround(o.forwardSpeed??0)>Math.fround(straight?.1:.04);
   return {swerve,accel:rolling?0:-.5,brake:rolling?.5:0,handbrake:false};
  }
  return swirvePedals(false,remainingMs);
@@ -644,14 +667,70 @@ export function steerInEscort(car:FollowPathCar,station:V2,leaderForward:V2,lead
  }
  return targetPedals(move,desired,swerve,false);
 }
-/** MISSION_BLOCKPLAYER_CLOSE's target, SteerAICarWithPhysicsTryingToBlockTarget (re3; SA's own steering is unreversed):
- * the player's spot a CARAI second of his speed ahead, the speed capped at MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING (0.13 a
- * frame). Within DISTANCE_TO_SWITCH_FROM_BLOCK_TO_STOP (5) of it the car goes to BLOCKPLAYER_HANDBRAKESTOP, which
- * brakes with the handbrake on and goes back to blocking beyond DISTANCE_TO_SWITCH_FROM_STOP_TO_BLOCK (10) of the player. */
-export const BLOCK_TO_STOP_DISTANCE=5,STOP_TO_BLOCK_DISTANCE=10;
-export function blockPlayerTarget(player:V2,playerSpeed:V2):V2{
- const l=Math.hypot(playerSpeed.x,playerSpeed.y),f=l>.13?.13/l:1;
- return {x:player.x+playerSpeed.x*f*GAME_SPEED_TO_CARAI_SPEED,y:player.y+playerSpeed.y*f*GAME_SPEED_TO_CARAI_SPEED};
+/** MISSION_APPROACHPLAYER_CLOSE (PC carctrl.cpp:5510–5548). No target means
+ * full service brake. The original front test uses the X delta twice. */
+export function approachPlayerTarget(position:V3,player:V3,vehicle?:{forward:V2;right:V3}):V3|undefined{
+ const f=Math.fround;
+ if(physicsDistance(position,player)<10)return;
+ if(!vehicle)return player;
+ const dx=f(f(position.x)-f(player.x)),{forward,right}=vehicle;
+ if(f(f(dx*f(forward.x))+f(dx*f(forward.y)))<=0)return player;
+ const side=(offset:number)=>({
+  x:f(f(player.x)+offset*f(right.x)),y:f(f(player.y)+offset*f(right.y)),z:f(f(player.z)+offset*f(right.z)),
+ });
+ const first=side(4),second=side(-4);
+ return physicsDistance(position,first)<physicsDistance(position,second)?first:second;
+}
+function planarProjection(v:V2,axis:V2){
+ const f=Math.fround;
+ return f(f(f(v.x)*f(axis.x))+f(f(v.y)*f(axis.y)));
+}
+/** PC carai.cpp:1122–1134, iOS 0x1001890c0. The delta points from the blocker to the player. */
+export function blockerShouldPursue(position:V2,player:V2,speed:V2){
+ const f=Math.fround,x=f(f(player.x)-f(position.x)),y=f(f(player.y)-f(position.y));
+ const length=Math.max(f(.001),physicsPlanarLength(x,y));
+ return planarProjection(speed,{x:f(x/length),y:f(y/length)})>f(.05);
+}
+/** PC carctrl.cpp:7111–7170. Stay on the car's line and match the player's
+ * projected crossing along it. The right and forward axes can tilt independently. */
+export function blockCrossingPedals(car:FollowPathCar,right:V2,player:{position:V2;moveSpeed:V2;forward:V2}):Pedals{
+ const f=Math.fround;
+ const unit=(v:V2)=>{
+  const x=f(v.x),y=f(v.y),length=physicsPlanarLength(x,y);
+  return length?{x:f(x/length),y:f(y/length)}:{x:1,y:0};
+ };
+ const side=unit(right),front=unit(car.forward3);
+ const offset={x:f(f(player.position.x)-f(car.position.x)),y:f(f(player.position.y)-f(car.position.y))};
+ const bias=(speed:number,facing:number)=>f(f(speed)+f(f(.1)*f(facing)));
+ const motion={x:bias(player.moveSpeed.x,player.forward.x),y:bias(player.moveSpeed.y,player.forward.y)};
+ const lateral=planarProjection(motion,side)||f(.01);
+ const time=f(-planarProjection(offset,side)/lateral);
+ const pedals={accel:0,brake:0,swerve:0,handbrake:false};
+ if(time<0)return pedals;
+ const own=planarProjection(car.moveSpeed,front);
+ const crossing=f(planarProjection(offset,front)+f(time*planarProjection(motion,front)));
+ const demand=f(f(crossing-f(time*own))*f(.1));
+ if(demand<0&&own>0){
+  pedals.brake=Math.min(1,-demand);
+  pedals.handbrake=pedals.brake>f(.95);
+ }else pedals.accel=Math.max(-1,Math.min(1,demand))||0;
+ return pedals;
+}
+/** PC carctrl.cpp:7001–7055. Block the predicted point, then hold until the actual target moves away.
+ * Keep the intermediate velocity, world coordinates and squared distances at the game's float precision. */
+export const BLOCK_TO_STOP_DISTANCE=5,STOP_TO_BLOCK_DISTANCE=10,MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING=.13;
+export function blockPlayerTarget(target:V2,speed:V2):V2{
+ const f=Math.fround,vx=f(speed.x),vy=f(speed.y),length=physicsPlanarLength(vx,vy),cap=f(MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING);
+ const scale=length>cap?f(cap/length):1;
+ return {x:f(f(target.x)+f(f(vx*scale)*GAME_SPEED_TO_CARAI_SPEED)),y:f(f(target.y)+f(f(vy*scale)*GAME_SPEED_TO_CARAI_SPEED))};
+}
+export function blockDistanceSquared(position:V2,target:V2){
+ const f=Math.fround,dx=f(f(target.x)-f(position.x)),dy=f(f(target.y)-f(position.y));
+ return f(f(dx*dx)+f(dy*dy));
+}
+export function blockHandbrake(stopped:boolean,position:V2,target:V2){
+ const d2=blockDistanceSquared(position,target);
+ return stopped?d2<=STOP_TO_BLOCK_DISTANCE**2:d2<BLOCK_TO_STOP_DISTANCE**2;
 }
 /** MISSION_RAMPLAYER_CLOSE's target in PC SA's SteerAICarWithPhysics_OnlyMission: a car on an odd seed that runs with the
  * player's car (forward dot above 0.5) lines up beside it, on the side seed bit 2 picks, and turns into it
@@ -659,16 +738,27 @@ export function blockPlayerTarget(player:V2,playerSpeed:V2):V2{
 export function ramPlayerCloseTarget(o:{seed:number;player:V2;car:{position:V2;forward:V3;halfWidth:number;moveSpeed:V3};
  playerVehicle?:{forward:V3;right:V2;halfWidth:number;moveSpeed:V3}}):{target:V2;turn?:'left'|'right'}{
  const v=o.playerVehicle;if(!v)return {target:{...o.player}};
- const alignment=dot(v.forward,o.car.forward)+v.forward.z*o.car.forward.z;
+ const f=Math.fround,a=v.forward,b=o.car.forward;
+ const alignment=f(f(f(f(a.x)*f(b.x))+f(f(a.y)*f(b.y)))+f(f(a.z)*f(b.z)));
  if(o.seed&1&&alignment>.5){
-  const side=(v.halfWidth+o.car.halfWidth-.2)*(o.seed&2?1:-1),target={x:o.player.x+v.right.x*side,y:o.player.y+v.right.y*side};
-  const relative=Math.hypot(v.moveSpeed.x-o.car.moveSpeed.x,v.moveSpeed.y-o.car.moveSpeed.y,v.moveSpeed.z-o.car.moveSpeed.z);
-  const close=Math.hypot(o.car.position.x-target.x,o.car.position.y-target.y)<12*relative+2;
+  const width=f(f(f(v.halfWidth)+f(o.car.halfWidth))-f(.2)),side=o.seed&2?width:-width;
+  const target={x:f(f(o.player.x)+f(f(v.right.x)*side)),y:f(f(o.player.y)+f(f(v.right.y)*side))};
+  const relative=physicsDistance(v.moveSpeed,o.car.moveSpeed);
+  const distance=f(Math.sqrt(blockDistanceSquared(o.car.position,target)));
+  const close=distance<f(f(12*relative)+2);
   return {target,turn:close?o.seed&2?'left':'right':undefined};
  }
- const shift=((o.seed&0xff)-128)/160;
- const lead=Math.max(0,-alignment)*.02;
- return {target:{x:o.player.x+v.right.x*shift+v.moveSpeed.x*lead,y:o.player.y+v.right.y*shift+v.moveSpeed.y*lead}};
+ const shift=(o.seed&0xff)-128,lead=f(alignment*f(-.02));
+ const coordinate=(position:number,right:number,speed:number)=>{
+  const offset=f(f(f(right)*f(.00625))*shift),at=f(f(position)+offset);
+  return alignment<0?f(at+f(f(speed)*lead)):at;
+ };
+ return {target:{x:coordinate(o.player.x,v.right.x,v.moveSpeed.x),y:coordinate(o.player.y,v.right.y,v.moveSpeed.y)}};
+}
+/** MISSION_RAMPLAYER_CLOSE, PC carctrl.cpp:5453–5459. The suspect's
+ * horizontal speed determines whether a passenger is asked to speak. */
+export function pursuitPassengerWarning(lawEnforcer:boolean|undefined,moveSpeed:V2){
+ return !!lawEnforcer&&physicsPlanarLength(Math.fround(moveSpeed.x),Math.fround(moveSpeed.y))>Math.fround(.4);
 }
 /** TEMPACT_TURNLEFT and TURNRIGHT: full lock at full gas. */
 export const turnPedals=(turn:'left'|'right'):Pedals=>({swerve:turn==='left'?1:-1,accel:1,brake:0,handbrake:false});

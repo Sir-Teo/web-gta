@@ -102,9 +102,13 @@ test('a burning cruiser makes its living crew exit and flee even without pedestr
     if(candidate===car)g.__cruiserFireEvents.push(a.getCharHighestPriorityEvent(driver));
    };
    const crowd=g.pedestrians(),hear=crowd.hearSoundQuiet.bind(crowd);
+   // A borrowed ScriptRider calls the front passenger seat 0. Compare the
+   // underlying population seats so a second sound from the driver cannot pass.
+   const crew=[p.scriptDriverInSeat(car),p.scriptPassengerInSeat(car,0,true)];
+   if(!crew[0]||!crew[1]||crew[0]===crew[1])throw Error('Missing distinct patrol seats');
    crowd.nearestNode=()=>undefined;g.__cruiserDoorSounds=[];
-   crowd.hearSoundQuiet=(event:{source:{car?:unknown;seat?:number|'driver'};level:number})=>{
-    if(event.source.car===car)g.__cruiserDoorSounds.push([event.source.seat==='driver'?0:event.source.seat,event.level]);
+   crowd.hearSoundQuiet=(event:{source:{car?:unknown;populationSeat?:unknown};level:number})=>{
+    if(event.source.car===car)g.__cruiserDoorSounds.push([crew.indexOf(event.source.populationSeat??event.source),event.level]);
     hear(event);
    };
    g.__burningCruiser=car;car.health=249;
@@ -288,8 +292,12 @@ for(const zoneExit of [false,true])test(`a city motorcycle patrol dismounts ${zo
   const target=g.weapons().seatedPeds(true,bike.body.handle).find((seat:any)=>seat.car===bike);
   g.missionForProfiling().runtime.game.disableCopBikes=true;
   const ready=p.patrolMotorcycle();
-  // Keep the suspect at a controlled planar distance from the live patrol,
-  // without teleporting through the streaming boundaries.
+  // After the patrol has driven on its own, hold it upright on its road.
+  // Otherwise it can fall at the curb while a slow browser samples the siren.
+  bike.body.setLinvel({x:0,y:0,z:0},true);
+  bike.body.setAngvel({x:0,y:0,z:0},true);
+  bike.body.setEnabledTranslations(false,false,false,true);
+  bike.body.setEnabledRotations(false,false,false,true);
   const traffic=g.traffic();
   traffic.realPoliceBikeTarget=traffic.policeBikeTarget;
   traffic.policeBikeTarget=()=>{const p=bike.body.translation();return {wanted:1,chase:true,footSpeed:0,position:{x:p.x+24,y:p.y,z:p.z}};};
@@ -326,16 +334,49 @@ for(const zoneExit of [false,true])test(`a city motorcycle patrol dismounts ${zo
      traffic.beforeStep(1/60);
      return {...bike.autopilot.native};
     };
-    return {standing:sample(0),moving:sample(-5)};
+    const standing=sample(0),moving=sample(-5);
+    const driver=traffic.motorcycleDrivers.find((d:any)=>d.bike===bike);
+    const vehicle={speed:0,upsideDown:false,rotation:{x:0,y:0,z:0,w:1}};
+    traffic.policeBikeTarget=()=>({wanted:1,chase:true,position:{x:p.x+8,y:p.y,z:p.z},footSpeed:0,vehicle});
+    driver.pursuit.stoppedMs=19984;
+    const closeBrake=sample(0);
+    const waiting={...driver.pursuit};
+    vehicle.speed=.05;
+    sample(0);
+    const resumed={...driver.pursuit};
+    const spot={x:p.x-1,y:p.y,z:p.z-15};
+    traffic.policeBikeTarget=()=>({wanted:1,chase:true,position:spot,footSpeed:0,vehicle});
+    const rightSide=sample(0);
+    // Face the target the other way. The centre of the car lies left of the bike.
+    vehicle.rotation={x:0,y:1,z:0,w:0};
+    const centre=sample(0);
+    const overtaking={speed:.8,moveSpeed:{x:0,y:.8,z:0},rotation:{x:0,y:0,z:0,w:1},upsideDown:false};
+    traffic.policeBikeTarget=()=>({wanted:1,chase:true,position:{x:p.x,y:p.y,z:p.z+14},footSpeed:0,vehicle:overtaking});
+    const prev=driver.temp;
+    try{
+     const boost=sample(0),boostSpeed=-body.linvel().z;
+     body.setLinvel({x:0,y:0,z:-26},true);
+     overtaking.rotation={x:0,y:1,z:0,w:0};
+     overtaking.moveSpeed.y=-.8;
+     const turn=sample(0);
+     return {standing,moving,waiting,closeBrake,resumed,rightSide,centre,boost,boostSpeed,turn};
+    }finally{driver.temp=prev;}
    }finally{
     traffic.policeBikeTarget=target;g.sim.playerVelocity=playerVelocity;
     body.setRotation(rotation,true);body.setLinvel(velocity,true);
    }
   });
+  expect(controls.rightSide.steerAngle*controls.centre.steerAngle).toBeLessThan(0);
+  expect(controls.closeBrake).toMatchObject({steerAngle:0,gas:0,brake:1,handbrake:false});
+  expect(controls.waiting).toEqual({mission:'close',stoppedMs:20000});
+  expect(controls.resumed).toEqual({mission:'close',stoppedMs:0});
   expect(controls.standing).toMatchObject({gas:0,handbrake:false});
   expect(controls.standing.brake).toBeCloseTo(.05,4);
   expect(controls.moving).toMatchObject({brake:0,handbrake:false});
   expect(controls.moving.gas).toBeCloseTo(.2,4);
+  expect(controls.boost).toMatchObject({gas:1,steerAngle:0,brake:0,handbrake:false});
+  expect(controls.boostSpeed).toBeCloseTo(11*50/60+.5,4);
+  expect(controls.turn).toMatchObject({gas:0,steerAngle:-1,brake:0,handbrake:true});
  }
  await page.evaluate(()=>{
   const g=(window as any).__game,traffic=g.traffic(),bike=[...g.fleet().bikes].find((b:any)=>b.modelId===523&&b.ambientRider) as any;
@@ -351,7 +392,6 @@ for(const zoneExit of [false,true])test(`a city motorcycle patrol dismounts ${zo
    if(args[3]===bike&&args[5]?.pedType==='COP')g.__mountedPoliceSource=args[5];
    return direct(...args);
   };
-  bike.body.setEnabledTranslations(false,false,false,true);
  });
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.traffic().snapshot().motorcycles.find((bike:any)=>bike.modelId===523)?.mountedShots??0),{timeout:15000}).toBeGreaterThan(0);
  expect(await page.evaluate(()=>{
@@ -370,6 +410,7 @@ for(const zoneExit of [false,true])test(`a city motorcycle patrol dismounts ${zo
   bike.body.setLinvel({x:0,y:0,z:0},true);
   bike.body.setAngvel({x:0,y:0,z:0},true);
   bike.body.setEnabledTranslations(true,true,true,true);
+  bike.body.setEnabledRotations(true,true,true,true);
   const p=bike.body.translation(),at={x:p.x+5,y:p.y,z:p.z},center={...at,y:at.y+.9};
   g.sim.player.position=at;
   g.sim.playerBody.setTranslation(center,true);

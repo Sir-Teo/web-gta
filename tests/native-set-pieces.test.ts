@@ -31,12 +31,24 @@ test('quick cars need two stars in a vehicle heading toward their spawn point', 
  expect(all(s(),world({wanted:1,inVehicle:true,playerSpeed:[-1,-1]}))).toEqual([]);
 });
 
-test.each([SET_PIECE.onePed,SET_PIECE.twoPeds,SET_PIECE.twoCarsQuickBeforeHit,SET_PIECE.twoCarsQuick])('set piece %s only blocks below-threshold players inside a vehicle',type=>{
- const run=(wanted:number,inVehicle:boolean)=>all(new NativeSetPieces([piece(type)]),world({wanted,inVehicle,playerSpeed:[-1,-1]}));
- const threshold=type===SET_PIECE.onePed||type===SET_PIECE.twoPeds?1:2;
- expect(run(0,true)).toEqual([]);
- expect(run(0,false)).toHaveLength(1);
- expect(run(threshold,true)).toHaveLength(1);
+test.each([SET_PIECE.onePed,SET_PIECE.twoPeds,SET_PIECE.twoCarsSlow,SET_PIECE.twoCarsMedium,
+ SET_PIECE.oneCarQuick,SET_PIECE.oneCarMedium,SET_PIECE.twoCarsQuickBeforeHit,SET_PIECE.twoCarsQuick])(
+ 'set piece %s requires both its wanted level and transport mode',type=>{
+ const driving=[SET_PIECE.oneCarQuick,SET_PIECE.oneCarMedium,SET_PIECE.twoCarsQuickBeforeHit,SET_PIECE.twoCarsQuick].some(v=>v===type);
+ for(const inVehicle of [false,true])for(const wanted of [0,1,2,6]){
+  const s=new NativeSetPieces([piece(type)]);
+  expect(all(s,world({wanted,inVehicle,playerSpeed:[-1,-1]}))).toHaveLength(
+   inVehicle===driving&&wanted>=(driving?2:1)?1:0);
+ }
+});
+test('a quick pair can dispatch just the second car and uses a strict four-second cooldown',()=>{
+ const s=new NativeSetPieces([piece(SET_PIECE.twoCarsQuickBeforeHit)]);
+ const drive=world({player:[20,20,0],wanted:2,inVehicle:true,playerSpeed:[1,1]});
+ const [dispatch]=all(s,drive);
+ expect(dispatch.kind==='cars'&&dispatch.cars.map(c=>c.spawn)).toEqual([[30,30]]);
+ s.generated(0,true,10000);
+ expect(all(s,{...drive,timeMs:14000})).toEqual([]);
+ expect(all(s,{...drive,timeMs:14001})).toHaveLength(1);
 });
 
 test('CSetPieces::Update checks an eighth of the pieces each frame', () => {

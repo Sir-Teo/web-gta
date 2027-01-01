@@ -132,11 +132,12 @@ test('range instructions describe touch target switching and latched aiming with
 test('lowrider help names the hydraulic stick and gives a timing cue for the drag',()=>{
  const text=new NativeText(pc);
  text.loadMissionText('SWEET6');
- const hints=()=>['S6_36','S6_41','S6_39'].map(key=>gxtHudText(text.get(key)));
+ const hints=()=>['S6_36','S6_37','S6_41','S6_39'].map(key=>gxtHudText(text.get(key)));
  const keyboard=hints();
  setTouchText(TOUCH_GXT_TEXT);
  useTouchControlNames(true);
  expect(hints()).toEqual(['Drag HYDRAULICS to tilt the car. Tap MISSION to hop.',
+  'Tap Bet − or Bet + to change your wager. Hold to repeat.',
   'Tap HYDRAULICS to raise or lower the car.',
   'When an arrow reaches the circle, drag HYDRAULICS in that direction.']);
  useTouchControlNames(false);
@@ -398,6 +399,16 @@ test('the Stinger hint names the release widget and keeps physical fire controls
  setControlNaming({keys:false,pad:'xbox'});expect(help()).toContain('B');
 });
 
+test('the weight set explains alternating lift buttons and quitting only on touch',()=>{
+ const text=new NativeText(pc);
+ const hints=()=>['GYM1_36','GYM1_37','GYM1_25'].map(key=>text.get(key));
+ const keys=hints();
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(hints()).toEqual([expect.stringContaining('Lift 1 and Lift 2'),expect.stringContaining('Lift 1 and Lift 2'),expect.stringContaining('End set')]);
+ useTouchControlNames(false);
+ expect(hints()).toEqual(keys);
+});
+
 test('cardio controls explain the circle and quit widget only on touch',()=>{
  const text=new NativeText(pc);setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
  expect(text.get('GYM1_40')).toContain('in circles');
@@ -416,4 +427,47 @@ test('POOL2 offers the quit icon for touch placement and aiming while physical c
   setControlNaming({keys:true});expect(text.get(key)).toMatch(/Hold to quit/i);
   setControlNaming({keys:false,pad:'playstation'});expect(text.get(key)).toMatch(/Hold to quit/i);
  }
+});
+
+test('only repeat challenge touch help describes forfeiting the wager',()=>{
+ const text=new NativeText(pc);text.loadMissionText('LOWR');
+ const keys=text.get('LOW_37');
+ expect(keys).toContain('~k~~VEHICLE_ENTER_EXIT~');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ expect(text.get('LOW_37')).toContain('Forfeit loses your wager');
+ expect(text.get('LOW_26')).toContain('drag HYDRAULICS');
+ text.loadMissionText('SWEET6');
+ expect(text.get('S6_37')).not.toContain('Forfeit');
+ useTouchControlNames(false);text.loadMissionText('LOWR');
+ expect(text.get('LOW_37')).toBe(keys);
+});
+
+test('Los Sepulcros names the contextual Recruit button without requesting Follow and Stay',()=>{
+ const text=new NativeText(pc);text.loadMissionText('SWEET7');
+ const original=text.get('TWAR660');
+ expect(original).toContain('~k~~GROUP_CONTROL_FWD~');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ const prompt=gxtHudText(text.get('TWAR660'));
+ expect(prompt).toContain('tap AIM');
+ expect(prompt).toContain('Tap Recruit');
+ expect(controlsNamedIn(prompt)).toEqual(['PED_LOCK_TARGET']);
+ // The later orders still have both group buttons.
+ expect(controlsNamedIn(gxtHudText(text.get('TWAR661')))).toEqual(['GROUP_CONTROL_BWD','GROUP_CONTROL_FWD']);
+ setControlNaming({keys:true});expect(text.get('TWAR660')).toBe(original);
+ setControlNaming({keys:false,pad:'playstation'});expect(text.get('TWAR660')).toBe(original);
+});
+
+test('Just Business distinguishes aiming and looking back from the one passenger Fire button',()=>{
+ const text=new NativeText(pc);text.loadMissionText('SMOKE4');
+ const keys=['DGS1_64','DGS1_65'],original=keys.map(k=>text.get(k));
+ expect(original[1]).toContain('~k~~VEHICLE_FIREWEAPON_ALT~');
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);
+ const [aim,rear]=keys.map(k=>gxtHudText(text.get(k)));
+ expect(aim).toContain('Drag on the right');
+ expect(aim).toContain('Hold FIRE');
+ expect(controlsNamedIn(aim)).toEqual(['PED_FIREWEAPON']);
+ expect(rear).toContain('Hold LOOK BACK');
+ expect(controlsNamedIn(rear)).toEqual(['VEHICLE_LOOKBEHIND']);
+ setControlNaming({keys:true});expect(keys.map(k=>text.get(k))).toEqual(original);
+ setControlNaming({keys:false,pad:'playstation'});expect(keys.map(k=>text.get(k))).toEqual(original);
 });

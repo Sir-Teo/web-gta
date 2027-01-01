@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('gang turf sends the dominant gang\'s resident car into traffic with gang drivers',async({page})=>{
+test('a gang traffic draw uses the selected gang\'s resident car and driver',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const [{WorldFleet},{Simulation},{loadWorldRoadMaterials},{gangCarShare},{GANG_CAR_GROUP_BASE},{THREE,RAPIER}]=await Promise.all(['/src/simulation/WorldFleet.ts','/src/simulation/Simulation.ts','/src/assets/worldRoadMaterials.ts','/src/assets/populationCycle.ts','/src/simulation/nativePedRoster.ts','/tests/fixtures/native-render-dependencies.ts'].map(p=>import(/* @vite-ignore */ p)));
@@ -18,16 +18,20 @@ test('gang turf sends the dominant gang\'s resident car into traffic with gang d
    fleet.streamGangCars(1<<1);
    const row=fleet.popRow();const share=gangCarShare(row,strengths);
    const groveCars=catalog.carGroups[GANG_CAR_GROUP_BASE+1].models as number[];
-   const picks=Array.from({length:400},()=>fleet.trafficPick());
+   // A zero PC roll selects the empty first slot even in a
+   // Families-only zone. With no Ballas car loaded this skips creation.
+   const empty=fleet.trafficPick(()=>0);
+   const picks=Array.from({length:400},()=>fleet.trafficPick()).filter(p=>p.modelId!==undefined);
    const gangPicks=picks.filter((p:any)=>p.gang===1);
    const models=new Set(gangPicks.map((p:any)=>p.modelId));
    const resident=fleet.gangCarModel(1);
    fleet.forceRandomCarModel=()=>459;const forcedPicks=Array.from({length:400},()=>fleet.trafficPick());
    const forcedCivilians=[...new Set(forcedPicks.filter((p:any)=>p.gang===undefined).map((p:any)=>p.modelId))];
    const forcedGangs=[...new Set(forcedPicks.filter((p:any)=>p.gang===1).map((p:any)=>p.modelId))];
-   return {forcedCivilians,forcedGangs,share,gangCount:gangPicks.length,models:[...models],groveCars,resident,otherGang:picks.some((p:any)=>p.gang!==undefined&&p.gang!==1),snapshot:fleet.snapshot().gangCars};
+   return {empty,forcedCivilians,forcedGangs,share,gangCount:gangPicks.length,models:[...models],groveCars,resident,otherGang:picks.some((p:any)=>p.gang!==undefined&&p.gang!==1),snapshot:fleet.snapshot().gangCars};
   }finally{fleet.dispose();sim.dispose();}
  });
+ expect(result.empty.gang).toBe(0);expect(result.empty.modelId).toBeUndefined();
  expect(result.share).toBeGreaterThan(0);
  // The gang share is drawn per car: 400 draws land near share*400.
  expect(Math.abs(result.gangCount-result.share*400)).toBeLessThan(60);

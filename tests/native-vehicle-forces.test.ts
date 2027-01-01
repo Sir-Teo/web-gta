@@ -158,8 +158,28 @@ async function nativeRoad(hz:number,meshRoad=false){
     const result=controller.stepPlayer(1/hz,{...input,...c,resolveWheel:resolve},latch,options);latch=result.alreadySkidding;world.step();
     expect(body.translation().y).toBeGreaterThan(.45);expect(body.translation().y).toBeLessThan(.8);return result;
   };
-  return {body,controller,c,step,resolveWheel,floor,source,dispose:()=>controller.dispose()};
+  return {body,controller,c,step,resolveWheel,floor,source,gravity:input.gravity,dispose:()=>controller.dispose()};
 }
+test('disabling vehicle collision clears live wheel rays until the script restores collision',async()=>{
+  const rig=await nativeRoad(60);
+  try{
+    const contacts=()=>Object.values(rig.step().sampled.geometry).filter(Boolean).length;
+    expect(contacts()).toBe(4);
+    rig.gravity.applyGravity=false;
+    expect(contacts()).toBe(4);
+    rig.gravity.usesCollision=false;
+    for(let i=0;i<5;i++){
+      const {sampled}=rig.step();
+      for(const wheel of NATIVE_CAR_WHEELS){
+        expect(sampled.geometry[wheel]).toBeUndefined();
+        expect(sampled.wheels[wheel]).toBeUndefined();
+        expect(sampled.compression[wheel]).toBe(1);
+      }
+    }
+    rig.gravity.usesCollision=true;
+    expect(contacts()).toBe(4);
+  }finally{rig.dispose();}
+});
 test('a vehicle step resolves each mesh contact once and refreshes its material on the next step',async()=>{
   const rig=await nativeRoad(60,true);
   const cast=vi.spyOn(rig.floor,'castRayAndGetNormal');

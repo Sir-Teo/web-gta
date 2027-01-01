@@ -32,9 +32,38 @@ test('ApplyDamage uses native group multipliers, the windscreen factor and the 1
  expect(applyComponentDamage(d,COMPONENT.windscreen,100,()=>0)).toBeUndefined();expect(applyComponentDamage(d,COMPONENT.windscreen,101,()=>0)).toEqual({kind:'panel',index:4,state:1});expect(d.lights).toEqual([false,false,false,false]);
  expect(applyComponentDamage(d,COMPONENT.doorRR,47,()=>0)).toEqual({kind:'door',index:5,state:DAMSTATE.damaged});expect(applyComponentDamage(d,COMPONENT.bonnet,107,()=>0)).toBeUndefined();
 });
+test('road impacts choose the wing on the struck side and keep the centre clear',()=>{
+ const hit=(localDir:number,dirDotRight=0,intensity=100)=>{
+  const d=createCarDamage();
+  applyCollisionComponents(d,COLLISION_COMPONENT.bumpFront,intensity,1600,{localDir,dirDotRight},()=>{throw Error('road impact rolled weapon damage');});
+  return d;
+ };
+ expect(hit(0).panels).toEqual([0,0,0,0,0,1,0]);
+ for(const sign of [-1,1]){
+  const side=sign<0?[true,false]:[false,true];
+  expect(hit(sign*.7).lights.slice(0,2)).toEqual([false,false]);
+  expect(hit(sign*.71).lights.slice(0,2)).toEqual(side);
+  expect(hit(sign*.6,-sign*.6,560).lights.slice(0,2)).toEqual([false,false]);
+  expect(hit(sign*.6,-sign*.6,561).lights.slice(0,2)).toEqual(side);
+  expect(hit(sign*.6,sign*.6,561).lights.slice(0,2)).toEqual([false,false]);
+ }
+ expect(hit(0,0,480).doors[0]).toBe(DAMSTATE.ok);
+ expect(hit(0,0,481).doors[0]).toBe(DAMSTATE.damaged);
+});
+
+test('a bullet can spread damage to the bonnet on one of four rolls after denting the bumper',()=>{
+ const hit=(roll:number)=>{
+  const d=createCarDamage();
+  applyCollisionComponents(d,COLLISION_COMPONENT.bumpFront,96,1600,{localDir:0,dirDotRight:0},()=>roll,true);
+  return d.doors[0];
+ };
+ expect(hit(.249)).toBe(DAMSTATE.damaged);
+ expect(hit(.25)).toBe(DAMSTATE.ok);
+});
+
 test('front bumper hits spread to wings and bonnet like VehicleDamage, and health loss uses native divisors',()=>{
  const d=createCarDamage();d.panels[5]=DAMSTATE.damaged;const changes=applyCollisionComponents(d,COLLISION_COMPONENT.bumpFront,700,1600,{localDir:.8,dirDotRight:0},()=>0);
- expect(changes.map(c=>`${c.kind}:${c.index}`)).toEqual(['panel:5','panel:1','door:0','panel:4']);
+ expect(changes.map(c=>`${c.kind}:${c.index}`)).toEqual(['panel:5','door:0','panel:1','panel:4']);
  expect(collisionHealthLoss({intensity:26,mass:1600,collisionDamageMultiplier:.5,playerVehicle:false,hitByPlayerVehicle:false})).toBe(0);
  const base=(500-1600/1500*25)*.5*.6;expect(collisionHealthLoss({intensity:500,mass:1600,collisionDamageMultiplier:.5,playerVehicle:true,hitByPlayerVehicle:false})).toBeCloseTo(base/2,5);
  expect(collisionHealthLoss({intensity:500,mass:1600,collisionDamageMultiplier:.5,playerVehicle:false,hitByPlayerVehicle:true})).toBeCloseTo(base/1.5,5);expect(collisionHealthLoss({intensity:500,mass:1600,collisionDamageMultiplier:.5,playerVehicle:false,hitByPlayerVehicle:false})).toBeCloseTo(base/4,5);

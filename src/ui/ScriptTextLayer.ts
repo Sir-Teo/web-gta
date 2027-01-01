@@ -1,3 +1,4 @@
+import {placeBeatDisplay} from './touchBeatDisplay';
 import {placeRaceDisplay} from './touchRaceDisplay';
 import {placeTattooPreview} from './touchTattooPreview';
 import type {PortLayoutFile} from '../input/TouchControls';
@@ -54,6 +55,9 @@ class Pass{
  }
  private drawText(context:CanvasRenderingContext2D,line:ScmIntroTextLine,text:string,sx:number,sy:number,fonts?:NativeScriptFonts){
    if(scriptTextSuppressed(text))return;
+   // VIDPOK's shared style enables centring at +33677. The cash line
+   // explicitly switches to right alignment at +27171, anchored at x=565.
+   if((line.key==='VP16'||line.key==='VP18')&&line.rightJustify&&line.centred)line={...line,centred:false};
    if(fonts?.draw(context,line,text,sx,sy))return;
    const cell=10*line.scale.y*sy;if(!(cell>0)||!text)return;
    const stretch=Math.min(3,Math.max(.25,WIDTH_RATIO*line.scale.x*sx/cell));
@@ -91,11 +95,12 @@ export class ScriptTextLayer{
  /** `beforeFade` goes where CHud::Draw's layer is (under the fade), the other over it. */
  constructor(beforeFade:HTMLElement,afterFade:HTMLElement){beforeFade.before(this.before.canvas);afterFade.after(this.after.canvas);}
  /** Once a frame: the lines and boxes the scripts left this frame, or none to clear both passes. */
- draw(frame:{lines:readonly ScmIntroTextLine[];count:number;rectangles:readonly ScmIntroRectangle[];rectangleCount:number;tattooLayout?:PortLayoutFile;raceLayout?:PortLayoutFile;sprites?:readonly (ScmSpriteBinding|undefined)[]}|undefined,resolve:Resolve,width:number,height:number,ratio=1){
+ draw(frame:{lines:readonly ScmIntroTextLine[];count:number;rectangles:readonly ScmIntroRectangle[];rectangleCount:number;beatLayout?:boolean;tattooLayout?:PortLayoutFile;raceLayout?:PortLayoutFile;sprites?:readonly (ScmSpriteBinding|undefined)[]}|undefined,resolve:Resolve,width:number,height:number,ratio=1){
   if(frame?.sprites)this.sprites?.setBindings(frame.sprites);
   for(const [pass,beforeFade] of [[this.before,true],[this.after,false]] as const){
    const lines=frame?frame.lines.slice(0,frame.count).filter(l=>l.key&&l.drawBeforeFade===beforeFade).map(line=>({line,text:resolve(line.key,line.number1,line.number2)})):[];
    const rectangles=frame?frame.rectangles.slice(0,frame.rectangleCount).filter(r=>r.drawBeforeFade===beforeFade):[];
+   if(frame?.beatLayout&&frame.sprites)placeBeatDisplay(rectangles,frame.sprites,width,height);
    if(frame?.raceLayout)placeRaceDisplay(lines,rectangles,frame.raceLayout,width,height);
    if(frame?.tattooLayout)placeTattooPreview(rectangles,frame.tattooLayout,width,height);
    const headers=rectangles.map(r=>r.type===RECT_TEXT&&r.header?resolve(r.header,-1,-1):'');

@@ -7,7 +7,7 @@ import {requireAsset} from '../assets/binary';
 import {decodeScmInstructions,readScmHeader} from '../assets/scm';
 import {readProtectionPickupGlobals} from '../assets/scmPickups';
 import {isPedBrain} from './ScmScriptBrains';
-import {ScmGameState} from './ScmGameState';
+import {involvesMissionPedType,ScmGameState} from './ScmGameState';
 import {ScmThread,type ScmWorldCommands} from './ScmThread';
 import {UnsupportedScmCommand,type MissingWorldAdapter} from './scmErrors';
 
@@ -117,11 +117,38 @@ export class ScmRuntime {
   return false;
  }
  hasNamedThread(name:string,missionOnly=false){
+  return this.namedThread(name,missionOnly)!==undefined;
+ }
+ namedThread(name:string,missionOnly=false){
   for(let slot=this.head;slot;slot=slot.next){
    const t=slot.thread;
-   if(t.name===name&&(!missionOnly||t.base>0))return true;
+   if(t.name===name&&(!missionOnly||t.base>0))return t;
   }
-  return false;
+ }
+ /** MAIN +191991 offers Action before +192420 advances the ring count.
+  * Only the shared incoming-call loop should receive a tap from this help.
+  * These are the instructions following its four WAITs. */
+ ringingPhone(){
+  if(!/^ANSWER[0-5]?$/.test(this.game.help.message)||this.globals.byteLength<5660||
+     this.globals.getInt32(5656,true)!==0)return;
+  for(let slot=this.head;slot;slot=slot.next){
+   const t=slot.thread;
+   if(!t.base&&!t.terminated&&(t.ip===192038||t.ip===192843||t.ip===193157||t.ip===192527))return t;
+  }
+ }
+ /** GFDATE +32978 signals a normal return and +33037 releases bit 1.
+  * GFAGNT needs two passes to start the fade (+143073) and apply the
+  * result (+143472). A new mission between them jumps to +152230,
+  * skipping the fade or the score. Treat this as a pending script
+  * command until GFAGNT consumes the result at +150106. */
+ dateResultPending(){
+  if(this.globals.byteLength<1564)return false;
+  const flags=this.globals.getUint32(1560,true);
+  if(!(flags&(1<<21))||flags&2)return false;
+  const agent=this.namedThread('GFAGNT');
+  if(!agent||agent.terminated)return false;
+  const stage=agent.locals.getInt32(0,true),step=agent.locals.getInt32(4,true);
+  return stage===1&&step===2||stage===2&&step===0;
  }
  /** The first local of an external ped script holds its owner. Check the
   * live threads directly so an arrival need not copy the entire list. */
@@ -211,8 +238,12 @@ export class ScmRuntime {
  currentThread?:ScmThread;
  /** CMissionCleanup::Process runs on retirement of a mission thread. The host releases
   * the mission's peds, cars and objects and restores the camera. */
- private missionCleanUp(){
+ private missionCleanUp(thread:ScmThread){
   const g=this.game;
+  // LOWR's Triangle branch at 437231 bypasses CLEAR_HELP. On exit
+  // remove only that mission's permanent wager, even during a fade.
+  if(g.help.permanent&&(thread.name==='LOWR'&&g.help.message==='LOW_37'||
+    thread.name==='SWEET6'&&g.help.message==='S6_37'))g.help.resetForRecovery();
   // CMissionCleanup::Process prefix (iOS 0x1001ca0bc): consume a mission's outstanding fade-out.
   // Death/arrest owns its restart fade; otherwise Fade(0.5, 1) and clear only the pad's player-safe bit.
   if(g.scriptHasFadedOut){
@@ -255,12 +286,20 @@ export class ScmRuntime {
   g.sequences.cleanUpMissionSequences();g.decisionMakers.cleanUpMissionMakers();
   if(g.introRectangles.missionDictionary)g.introRectangles.removeDictionary();
   this.world?.missionCleanUp?.();
+  // CMissionCleanup::Process (iOS 0x1001caa40–0x1001caccc) removes
+  // mission types from all five lists, then empties their own lists.
+  // ped.dat has no such edges, so the script edits cover every pair.
+  for(const [key,[from,to]] of g.pedRelationships){
+   if(!involvesMissionPedType(from,to))continue;
+   for(let id=0;id<5;id++)this.world?.clearRelationship?.(id,from,to);
+   g.pedRelationships.delete(key);
+  }
  }
  private retire(slot:Slot){
   if(slot.retired)return false;slot.retired=true;
   try{
    // TERMINATE_THIS_SCRIPT on a mission script processes the mission's cleanup list.
-   if(slot.thread.usesMissionCleanup)this.missionCleanUp();
+   if(slot.thread.usesMissionCleanup)this.missionCleanUp(slot.thread);
    // ShutdownThisScript's sketch: an external thread gives its file's user count back.
    if(slot.thread.isExternal){
     const scripts=this.game.streamedScripts,index=scripts.indexOfMemory(slot.thread.scriptSpace);
@@ -291,6 +330,13 @@ export class ScmRuntime {
  saveForPause(source:string){
   if(!this.onPauseSave||this.game.alreadyRunningAMissionScript||this.missionRunning)return;
   this.onPauseSave(source.toUpperCase());
+ }
+ /** STUNT's overview polls Cross at +386 after one released sample
+  * (L80). L58 closes the window when either start path runs. */
+ get stuntSkipOffered(){
+  if(!this.game.widescreenOn||this.game.cutscene.running)return false;
+  const stunt=this.namedThread('STUNT',true);
+  return !!stunt&&stunt.locals.getInt32(58*4,true)===0&&stunt.locals.getInt32(80*4,true)===1;
  }
  /** The published TRAINS loop returns to WAIT 0 at +48 after polling
   * Cross. Its fade and arrival waits do not offer the mobile skip button. */

@@ -504,6 +504,21 @@ test.each([25,22,undefined])('both sides blocked during the alternate approach s
  expect(rider.arrested).toBe(false);
 });
 
+test('an arrest approach keeps its corner route to the opposite door until the path clears',async()=>{
+ const {cop,crowd,tick,blockDoor}=await setup();
+ const {x,z}=cop.actor.player.position;
+ crowd.placeScriptedPed(cop,{x:x-2,y:0,z});
+ blockDoor('left');
+ const plan=vi.spyOn(crowd,'carDoorRoute');
+ tick(4);
+ const task=cop.order?.kind==='arrestPed'&&cop.order.door;
+ expect(task).toMatchObject({phase:'approach',side:'right'});
+ const route=plan.mock.results[0]?.value;
+ expect(route?.points.length).toBeGreaterThan(1);
+ expect(plan.mock.calls[1]?.[3]===route).toBe(true);
+ expect(plan.mock.results[1]?.value===route).toBe(true);
+});
+
 test('starting with both approaches obstructed does not select a weapon',async()=>{
  const {cop,crowd,tick,blockDoor}=await setup();
  const select=vi.fn(()=>({type:25,ammo:6,rounds:1,reload:0}));
@@ -764,4 +779,59 @@ test('armed pullout eligibility counts the two nearest pursuit slots in 3D and r
  b.actor.player.position.y=target.y;
  roster.delete(a);roster.add(a);
  expect(eligible()).toBe(true);
+});
+
+test.each([0,31])('an officer with weapon %i targets the suspect’s boat until the suspect disembarks',async weapon=>{
+ const {crowd,cop,first,tick,restoreOnFoot}=await setup();
+ crowd.resolveScriptArrestRider=()=>undefined;
+ crowd.resolveArrestCraft=h=>h===7?first:undefined;
+ if(weapon)crowd.giveWeapon(cop,weapon,42);
+ const select=vi.fn(()=>({type:22,ammo:10}));
+ crowd.selectArrestWeapon=select;
+ tick(3);
+ const order=cop.order;
+ if(order?.kind!=='arrestPed')throw Error('Lost seated suspect');
+ expect(order.attack?.car===first).toBe(true);
+ expect(order.attack?.melee).toBe(false);
+ expect(order.door).toBeUndefined();
+ expect(cop.weaponType).toBe(weapon||22);
+ expect(select).toHaveBeenCalledTimes(weapon?0:1);
+ if(!weapon)expect(select).toHaveBeenCalledWith(cop,true);
+ crowd.resolveArrestCraft=()=>undefined;
+ await restoreOnFoot();
+ tick(3);
+ expect(order.attack).toBeUndefined();
+ expect(cop.order===order).toBe(true);
+});
+
+test('a suspect boarding during foot combat only requests a stored weapon',async()=>{
+ const {crowd,cop,first,tick}=await setup();
+ crowd.resolveScriptArrestRider=()=>undefined;
+ crowd.resolveScriptPed=()=> 'player';
+ tick();
+ const select=vi.fn(()=>({type:25,ammo:8}));
+ crowd.selectArrestWeapon=select;
+ crowd.resolveArrestCraft=()=>first;
+ tick(2);
+ expect(select).toHaveBeenCalledWith(cop,false);
+ expect(cop.order?.kind==='arrestPed'&&cop.order.attack?.car===first).toBe(true);
+});
+
+test.each([true,false])('a rifle officer outside the pursuit roster sees a driver already seated: %s',async seated=>{
+ const {crowd,cop,first,tick}=await setup();
+ const seatedRider=crowd.resolveScriptArrestRider;
+ crowd.giveWeapon(cop,31,45);
+ if(!seated){
+  crowd.resolveScriptArrestRider=()=>undefined;
+  crowd.resolveScriptPed=()=> 'player';
+  tick();
+  crowd.resolveScriptPed=()=>undefined;
+  crowd.resolveScriptArrestRider=seatedRider;
+ }
+ tick(3);
+ const o=cop.order;
+ if(o?.kind!=='arrestPed')throw Error('Lost driver');
+ expect(o.attack?.car===first).toBe(!seated);
+ expect(o.door?.car===first).toBe(seated);
+ expect(cop.weaponType).toBe(31);
 });

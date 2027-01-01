@@ -77,7 +77,11 @@ export class NativeRaycastVehicle {
     requireAsset(Number.isFinite(seconds)&&seconds>0&&seconds<=.06&&Math.abs(seconds-this.world.timestep)<1e-8,'Native vehicle timestep must match the world and be within 60 ms.');
     const timeStep=Math.fround(seconds*50),c=this.rays.controller;
     const ghostRoad=options.ghostRoadHeight;
-    if(ghostRoad===undefined)c.updateVehicle(seconds,undefined,VEHICLE_COLLISION_GROUPS,collider=>collider.parent()?.handle!==this.body.handle&&(options.filter?.(collider)??true));
+    // CPhysical::ProcessCollision skips the suspension lines with UsesCollision
+    // clear. Rapier's wheel rays are independent of the body's colliders. Still
+    // refresh them with an empty mask to discard contacts from the previous step.
+    const groups=input.gravity?.usesCollision===false?0:VEHICLE_COLLISION_GROUPS;
+    if(ghostRoad===undefined)c.updateVehicle(seconds,undefined,groups,collider=>collider.parent()?.handle!==this.body.handle&&(options.filter?.(collider)??true));
     const hover=ghostRoad===undefined?options.hover:undefined;
     const planeChassis=hover||ghostRoad!==undefined?sampleNativeChassis(this.body):undefined;
     const forwardSpeed=planeChassis?.forwardSpeed??sampleNativeForwardSpeed(this.body);

@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { Scene } from 'three';
+import { Group, Scene } from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { WORLD_STALL_MS } from '../src/assets/downloadStall';
-import { CutscenePlayer } from '../src/render/CutscenePlayer';
+import { readDff } from '../src/assets/dff';
+import { CutscenePlayer, bindCutsceneMember } from '../src/render/CutscenePlayer';
 
 const manifest = () => Response.json({ cutscenes: { recovery: { bundle: { file: 'recovery.csb' }, track: 42 } } });
 const player = () => new CutscenePlayer(new Scene(), 'https://example.test/world/', 'https://example.test/', async () => undefined);
@@ -156,4 +157,51 @@ test('a cached catalog missing a scene holds its owner and reloads the catalog o
     expect(scene.decision).toBeUndefined();
     expect(scene.retry()).toBe(false);
   } finally { scene.dispose(); }
+});
+
+test('a date keeps its added cast across retry and places every member at the final camera offset',async()=>{
+  const data=readFileSync('public/play/cuts/date5b.csb');
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(manifest()).mockImplementation(async()=>new Response(data)));
+  const world=new Scene(),scene=new CutscenePlayer(world,'https://example.test/world/','https://example.test/',async()=>undefined);
+  const member=vi.spyOn(scene as unknown as {member(model:string,anim:string):Promise<unknown>},'member')
+    .mockImplementation(async(model,anim)=>({model,group:new Group(),frames:1,dispose:vi.fn(),anim}));
+  const added=[{object:'gangrl3',anim:'gfriend'}];
+  try {
+    await scene.whenReady();
+    member.mockRejectedValueOnce(new Error('transfer failed'));
+    scene.begin('recovery',false,added);
+    added.length=0;
+    await vi.waitFor(()=>expect(scene.decision).toBe('cast'));
+    expect(scene.retry()).toBe(true);
+    await vi.waitFor(()=>expect(scene.scriptState).toBe('loaded'));
+    expect(member.mock.calls.filter(([model,anim])=>model==='gangrl3'&&anim==='gfriend')).toHaveLength(2);
+    expect(scene.castFrames().at(-1)).toBe('gangrl3:1');
+    const point={x:445,y:-14,z:1001};
+    expect(scene.start(point)).toBe(true);
+    point.x=0;
+    scene.update(0.02,1,vi.fn(),vi.fn());
+    expect(scene.camera?.offset).toEqual({x:445,y:-14,z:1001});
+    expect(world.children).toHaveLength(8);
+    for(const child of world.children)expect(child.position.toArray()).toEqual([445,1002,14]);
+    scene.begin('recovery');
+    await vi.waitFor(()=>expect(scene.scriptState).toBe('loaded'));
+    expect(scene.castFrames()).not.toContain('gangrl3:1');
+    expect(scene.start()).toBe(true);
+    expect(scene.camera?.offset.y).toBeCloseTo(-60.839);
+  } finally { scene.dispose(); }
+});
+
+test.each([['burg_pa','gfpiz1'],['burg_ga','gfpiz2']])('%s takes its start position without rotating the tray', (name,anim)=>{
+  const model=readDff(new Uint8Array(readFileSync('tests/fixtures/dragonff-skin.dff')));
+  const root=new Group();
+  root.rotation.x=-Math.PI/2;
+  const rotation=root.quaternion.clone();
+  const track={name:anim,boneId:-1,frameType:4,times:new Float32Array([0,12]),
+    rotations:new Float32Array([0,1,0,0,0,1,0,0]),translations:new Float32Array([-2,-.75,-1,-2,-.75,-1])};
+  const clip={name:anim,flags:0,duration:12,tracks:[track]};
+  expect(bindCutsceneMember(name,model,root,clip)).toBeUndefined();
+  expect(root.position.toArray()).toEqual([-2,-1,.75]);
+  expect(root.quaternion.equals(rotation)).toBe(true);
+  expect(()=>bindCutsceneMember('another',model,root,clip)).toThrow();
+  expect(()=>bindCutsceneMember(name,model,root,{...clip,tracks:[]})).toThrow();
 });

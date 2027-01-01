@@ -12,10 +12,13 @@ import {EVENT} from '../src/ped/nativeDecisionMaker';
 import {publishedArchiveEntry} from './publishedArchiveEntry';
 
 beforeAll(async()=>{await RAPIER.init();});
-async function character(){
+function cycle(group:string){
  const pack=readIfp(new Uint8Array(readFileSync('public/play/world/files/animations/ped.ifp')));
  const groups=readPedAnimGroups(readFileSync('public/play/world/files/data/animgrp.dat','utf8'));
- const loco=pedLocomotion(pack,groups.get('man')!);
+ return pedLocomotion(pack,groups.get(group)!);
+}
+async function character(){
+ const loco=cycle('man');
  return {model:readDff(await publishedArchiveEntry('male01.dff')),textures:[],
   convention:'san-andreas-ped' as const,clip:loco.walk.clip,track:loco.walk.track!,...loco};
 }
@@ -23,8 +26,48 @@ async function character(){
 vi.mock('../src/assets/worldPedestrians',()=>({openWorldPedestrians:async()=>{
  const assets=await character();
  return {character:()=>assets,characterSpeeds:()=>assets.speeds,characterStats:()=>({attack:1,defend:1,pedType:'CIVMALE'}),
-  animations:{},stealth:{},decisionMakers:[],acquaintances:new Map(),areas:new Map()};
+  walkcycleLocomotion:cycle,animations:{},stealth:{},decisionMakers:[],acquaintances:new Map(),areas:new Map()};
 }}));
+
+test('SMOKE2 changes the active gang run clock and its physical stride together',async()=>{
+ const sim=new Simulation(),crowd=new WorldPedestrians(sim,new Scene(),'',()=>undefined);
+ onTestFinished(()=>{crowd.dispose();sim.dispose();});
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(4,.5,30).setTranslation(0,-1.425,0));
+ const p=(await crowd.spawnScripted('MALE01',{x:0,y:-.9,z:-4},Math.PI))!;
+ sim.world.step();
+ p.collisionWait=undefined;
+ const dt=1/60,tick=()=>{crowd.beforeStep(dt,[]);sim.world.step();crowd.afterStep();};
+ const go=(moveState:number)=>crowd.giveOrder(p,{kind:'goToPoint',x:0,y:25,z:-.9,moveState,radius:.5,moveStateRadius:2,seconds:10});
+ go(6);
+ for(let i=0;i<60;i++)tick();
+ expect(crowd.isPlayingAnim(p,'RUN_civi')).toBe(true);
+ expect(crowd.setAnimGroup(p,'gang1')).toBe(true);
+ expect(crowd.isPlayingAnim(p,'RUN_civi')).toBe(false);
+ expect(crowd.isPlayingAnim(p,'RUN_GANG1')).toBe(true);
+ const duration=cycle('gang1').run.clip.duration;
+ expect(crowd.animTotalTime(p,'run_gang1')).toBeCloseTo(duration*1000);
+ expect(crowd.animProgress(p,'run_gang1')).toBe(0);
+ for(const speed of [1.5,1.2,0,1]){
+  crowd.setAnim(p,'RUN_gang1',{speed});
+  crowd.setAnim(p,'SPRINT_CIVI',{speed:3});
+  const time=p.view.snapshot().seconds,z=p.body.translation().z;
+  for(let i=0;i<6;i++)tick();
+  expect(p.view.snapshot().seconds-time).toBeCloseTo(.1*speed,6);
+  expect(z-p.body.translation().z).toBeCloseTo(.1*p.gait*speed,2);
+ }
+ crowd.setAnim(p,'run_gang1',{progress:.95,speed:1.5,playing:false});
+ tick();
+ expect(crowd.animProgress(p,'run_gang1')).toBeCloseTo(.95);
+ crowd.setAnim(p,'run_gang1',{playing:true});
+ for(let i=0;i<4;i++)tick();
+ expect(crowd.animProgress(p,'run_gang1')).toBeCloseTo(.95+.1/duration-1);
+ go(7);tick();
+ expect(crowd.isPlayingAnim(p,'sprint_panic')).toBe(true);
+ expect(crowd.animProgress(p,'run_gang1')).toBeUndefined();
+ go(6);tick();
+ expect(crowd.isPlayingAnim(p,'run_gang1')).toBe(true);
+ expect(p.view.snapshot().playbackSpeed).toBe(1);
+});
 
 test('a paired WALK rate advances only that association and expires before a new action',async()=>{
  const view=new NativeCharacter(await character());

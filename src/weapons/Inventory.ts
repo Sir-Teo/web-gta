@@ -3,7 +3,7 @@ import {usesTargetingButton} from './nativeFirstPerson';
 import {fightingStyleCombo} from '../simulation/nativeMelee';
 import {CHEATS} from '../simulation/nativeCheats';
 import {WEAPONS,weaponById} from './catalog';
-import {WEAPON_FLAG,hasWeaponFlag,nativeShotDelayMs,nativeWeaponInfo,nativeWeaponReloadMs,playerWeaponSkill,weaponHasSkills,type NativeWeaponData,type WeaponSkill} from './weaponData';
+import {WEAPON_FLAG,hasWeaponFlag,nativeShotDelayMs,nativeWeaponInfo,nativeWeaponReloadMs,playerWeaponSkill,weaponHasSkills,weaponUsedWithoutAmmo,type NativeWeaponData,type WeaponSkill} from './weaponData';
 /** CWeaponInfo::GetSkillStatIndex: the micro SMG and Tec-9 share STAT_MACHINE_PISTOL_SKILL. */
 export const skillStatWeapon=(id:number)=>id===32?28:id;
 const reserveFor=(clip:number,reloadable:boolean)=>reloadable?Math.max(clip*8,24):0;
@@ -17,6 +17,7 @@ function scopeTimeLeft(remaining:number,from:number,to:number){
 export class WeaponInventory {
  constructor(private readonly removeGoggles?:(kind:'nightvision'|'infrared')=>void){}
  selected=0;reloading=0;shots=0;
+ private pendingCycle?:number;
  /** CPed::m_nFightingStyle and m_nAllowedAttackMoves for the player, which GIVE_MELEE_ATTACK_TO_CHAR sets at the gyms:
   * CPlayerPed starts on STYLE_GRAB_KICK (15) with every move (15). */
  fightingStyle=15;allowedAttackMoves=15;
@@ -172,8 +173,8 @@ export class WeaponInventory {
   }else if(slot===10)return true;
   else total+=Math.max(0,Math.floor(ammo));
   // Android 6f9a00–4c stores total ammo independently of clip capacity.
-  // Night vision, thermal goggles and the parachute share slot 11 with zero-sized clips.
-  if(magazine||id===44||id===45||id===46){
+  // The switch scan also reads totals on zero-sized clips, including melee weapons.
+  if(id!==0){
    total=Math.min(99999,total);
    a.clip=Math.min(magazine,total);a.reserve=total-a.clip;
   }
@@ -188,6 +189,7 @@ export class WeaponInventory {
  }
  select(id:number){
   if(!weaponById(id))return false;
+  this.pendingCycle=undefined;
   // Choosing a weapon (the arsenal, a cheat, the script) means holding it.
   this.owned.add(id);
   if(id===this.selected)return true;
@@ -220,6 +222,7 @@ export class WeaponInventory {
  private finishReload(){const a=this.ammo.get(this.selected)!,n=Math.min(this.magazine()-a.clip,a.reserve);a.clip+=n;a.reserve-=n;this.duration=0;}
  /** A replacement starts with a fresh CWeapon and no pending shot or reload. */
  private releaseWeapon(id:number){
+  if(this.selected===id||this.pendingCycle===id)this.pendingCycle=undefined;
   this.firingUntil.delete(id);
   if(id===44||id===45)this.removeGoggles?.(id===44?'nightvision':'infrared');
   this.owned.delete(id);this.ammo.set(id,{clip:0,reserve:0});
@@ -263,15 +266,44 @@ export class WeaponInventory {
  }
  /** Busted/Wasted: CPed::ClearWeapons removes everything but plain fists. */
  strip(){this.driveByState=undefined;for(const w of WEAPONS)if(w.id!==0)this.releaseWeapon(w.id);this.owned.clear();this.owned.add(0);this.select(0);this.reloading=0;this.cooldowns.clear();this.stashedReloads.clear();}
- /** Weapon cycling over the weapons held, in slot order (CPlayerPed::ProcessWeaponSwitch is unreversed; the slot
-  * model is CPed's). */
- cycle(delta:number){
+ private hasAmmo(id:number){
+  const a=this.ammo.get(id)!;
+  return a.clip+a.reserve>0;
+ }
+ /** CPlayerPed::ProcessWeaponSwitch (PC matching PlayerPed.cpp). The automatic scan
+  * reads the total even for melee weapons. Only manual cycling uses HasWeaponAmmoToBeUsed.
+  * The native throwable exclusions compare slot indices to type IDs 16–18, outside 0–12. */
+ emptyWeaponReplacement(fireHeld:boolean){
+  const info=this.info();
+  if(!info||info.fire==='melee'||this.hasAmmo(this.selected)||this.selected===38&&fireHeld)return;
+  const start=this.selected===40&&this.inSlot(8)===39?8:info.slot-1;
+  for(let slot=start;slot>0;slot--){
+   const id=this.inSlot(slot);
+   if(id!==undefined&&this.hasAmmo(id))return id;
+  }
+  return this.inSlot(0)??0;
+ }
+ /** ProcessWeaponSwitch records the choice on the button edge, even when the
+  * current UseGun task is firing or reloading. An explicit selection supersedes it. */
+ finishCycle(){
+  if(this.pendingCycle!==undefined)this.select(this.pendingCycle);
+ }
+ cycle(delta:number,defer=false){
   // CPed keeps one CWeapon per slot: brass knuckles take slot 0 in place of bare fists (CPed::GiveWeapon initialises the
   // slot's weapon as the new type), so the fists are not a stop of their own while the knuckles are held.
   const fistSlot=this.slotOf(0),knuckles=[...this.owned].some(o=>o!==0&&this.slotOf(o)===fistSlot);
   const held=WEAPONS.filter(w=>this.owned.has(w.id)&&!(w.id===0&&knuckles)).map(w=>w.id).sort((a,b)=>(this.slotOf(a)??0)-(this.slotOf(b)??0)||a-b);
-  if(!held.length)return;const i=held.indexOf(this.selected);
-  this.select(held[((i<0?0:i)+delta%held.length+held.length)%held.length]);
+  if(!held.length||!delta)return;
+  let index=Math.max(0,held.indexOf(this.selected));
+  for(let n=0;n<held.length;n++){
+   index=(index+Math.sign(delta)+held.length)%held.length;
+   const id=held[index];
+   if(!this.native||weaponUsedWithoutAmmo(id)||this.hasAmmo(id)){
+    this.pendingCycle=id;
+    if(!defer)this.finishCycle();
+    return;
+   }
+  }
  }
  refill(){for(const w of WEAPONS){this.owned.add(w.id);const clip=this.magazine(w.id);this.ammo.set(w.id,{clip,reserve:this.native?reserveFor(clip,this.reloadable(w.id)):w.reload?w.magazine*8:0});}this.reloading=0;this.stashedReloads.clear();}
  reload(){const a=this.ammo.get(this.selected)!;if(this.reloading||!this.reloadable(this.selected)||a.clip>=this.magazine()||a.reserve<=0)return false;this.duration=this.reloadDuration;this.reloading=this.duration;return true;}

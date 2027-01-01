@@ -67,6 +67,42 @@ test('script peds get into a script car as passenger and driver',async({page})=>
  expect(errors).toEqual([]);
 });
 
+test('automatic passengers prefer a free door and reject a vehicle in the doorway',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),entry=g.carEntry(),p=g.sim.player.position;
+  const id=m.vehicles.create(492,{x:p.x+10,y:-p.z,z:p.y},0);
+  await m.vehicles.whenSettled(id);
+  const car=m.vehicles.entity(id);
+  m.runtime.world.freezeVehiclePosition(id,true);
+  await entry.clips.load(car.animGroup);
+  const front=car.worldPoint(entry.seatDoorPoint(car,0));
+  const choose=(onlyFront=false)=>entry.nearestPassengerSeat(car,front,(seat:number)=>!onlyFront||seat===0);
+  const initial=choose(),saved={car:entry.car,phase:entry.phase,side:entry.side};
+  let busy,queue;
+  try{
+   entry.car=car;entry.phase='open';entry.side='right';
+   busy=choose();queue=choose(true);
+  }finally{Object.assign(entry,saved);}
+  const {CAR_SOLVER_GROUPS}=await import('/src/simulation/solverGroups.ts' as string);
+  const world=g.sim.world,body=world.createRigidBody(g.RAPIER.RigidBodyDesc.fixed().setTranslation(front.x,front.y,front.z));
+  try{
+   world.createCollider(g.RAPIER.ColliderDesc.ball(.2).setSolverGroups(CAR_SOLVER_GROUPS),body);
+   const frame=g.gameFrame();
+   while(g.gameFrame()===frame)await new Promise(requestAnimationFrame);
+   return {initial,busy,queue,blocked:choose(true)??null,other:choose()};
+  }finally{world.removeRigidBody(body);}
+ });
+ expect(result.initial).toBe(0);
+ expect(result.queue).toBe(0);
+ expect([1,2]).toContain(result.busy);
+ expect(result.blocked).toBeNull();
+ expect([1,2]).toContain(result.other);
+});
+
 for(const scenario of ['wait','timeout','unloaded'] as const)test(`script passenger at a busy door, ${scenario}`,async({page})=>{
  const timed=scenario!=='wait';
  test.setTimeout(120000);
@@ -107,10 +143,18 @@ for(const scenario of ['wait','timeout','unloaded'] as const)test(`script passen
    else entry.side='left';
    crowd.beforeStep(1/60,[]);
    await Promise.resolve();
-   return {waits,ride:m.peds.rideOf(rider)};
+   return {waits,claimed:crowd.entryDoorInUse(vehicle,entry.dragDoor(vehicle,0).door),ride:m.peds.rideOf(rider)??null};
   }finally{Object.assign(entry,saved);}
  },{...made,timed,scenario});
- expect(result).toEqual({waits:true,ride:{vehicle:made.car,seat:0}});
+ const seated={vehicle:made.car,seat:0};
+ if(timed)expect(result).toEqual({waits:true,claimed:false,ride:seated});
+ else{
+  // Once the door becomes available the passenger must take ownership
+  // immediately, then play the clips before occupying the seat.
+  expect(result).toEqual({waits:true,claimed:true,ride:null});
+  await expect.poll(()=>page.evaluate(rider=>(window as any).__game.missionForProfiling().peds.rideOf(rider),made.rider),
+   {timeout:12000}).toEqual(seated);
+ }
 });
 
 test('a passenger can reach the door when a standing pedestrian is in the way',async({page})=>{
@@ -226,8 +270,14 @@ test('an ambulance passenger walks round a wall before reaching the door',async(
   const p=(window as any).__game.missionForProfiling().peds.entity(rider);
   return p?.walkRound?.phase==='follow'&&!!p.walkRound.route.route.length;
  },rider,{timeout:6000});
- await expect.poll(()=>page.evaluate(rider=>(window as any).__game.missionForProfiling().peds.rideOf(rider),rider),
-  {timeout:9500}).toEqual({vehicle:car,seat:0});
+ // Keep the same boarding budget in simulation time even on a slow renderer.
+ const result=await page.evaluate(async rider=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),start=g.gameTimeMs();
+  while(!m.peds.rideOf(rider)&&g.gameTimeMs()-start<9500)await new Promise(requestAnimationFrame);
+  return {ride:m.peds.rideOf(rider),elapsed:g.gameTimeMs()-start,position:m.runtime.world.pedPosition(rider)};
+ },rider);
+ expect(result,JSON.stringify(result)).toMatchObject({ride:{vehicle:car,seat:0}});
+ expect(result.elapsed).toBeLessThanOrEqual(9500);
 });
 
 test('the player and an NPC must reach the floor of the ambulance door before boarding',async({page})=>{

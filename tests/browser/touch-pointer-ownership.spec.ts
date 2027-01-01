@@ -1,3 +1,4 @@
+import { hudPointer } from './hudPointer';
 import { expect, test } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
@@ -74,6 +75,34 @@ test('focus loss cancels held gestures and permits a fresh stick and aim gesture
   expect(states).toEqual({ afterBlur: { movement: 0, aim: false, highlighted: false }, fresh: { movement: 1, aim: true, highlighted: true } });
 });
 
+test('leaving the shooting stand releases touch aim and fire without canceling the gamepad', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { input, controls } = (window as any).touchOwnership;
+    const aim = controls.element.querySelector('.touch-button.aim');
+    const fire = controls.element.querySelector('.touch-button.fire');
+    const send = (element: HTMLElement, type: string, pointerId: number) =>
+      element.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId, bubbles: true }));
+    const read = () => [input.heldBy('MouseAim', 'touch'), input.heldBy('ControlLeft', 'touch'),
+      aim.classList.contains('on'), fire.classList.contains('on')];
+    controls.setRangeAttached(true);
+    send(aim, 'pointerdown', 1);
+    send(aim, 'pointerup', 1);
+    send(fire, 'pointerdown', 2);
+    input.hold('ControlLeft', 'gamepad');
+    controls.setRangeAttached(true);
+    const mounted = read();
+    controls.setRangeAttached(false);
+    send(fire, 'pointerup', 2);
+    const outside = read(), pad = input.down('ControlLeft');
+    input.release('ControlLeft', 'gamepad');
+    send(aim, 'pointerdown', 3);
+    controls.setRangeAttached(false);
+    return { mounted, outside, pad, fresh: read() };
+  });
+  expect(result).toEqual({ mounted: [true, true, true, true], outside: [false, false, false, false],
+    pad: true, fresh: [true, false, true, false] });
+});
+
 test('hidden controls cancel an unfinished radio swipe and weapon hold', async ({ page }) => {
   await page.clock.install();
   const states = await page.evaluate(() => {
@@ -99,6 +128,114 @@ test('hidden controls cancel an unfinished radio swipe and weapon hold', async (
   const final = await page.evaluate(() => (window as any).touchOwnership.calls.arsenal);
   expect(states).toEqual({ staleRadio: false, calls: 0 });
   expect(final).toBe(0);
+});
+
+test('the three range scores clear the sight and status on landscape phones', async ({ page }) => {
+  await page.evaluate(async () => {
+    const path = '/src/ui/Hud.ts', { Hud } = await import(path);
+    const { controls } = (window as any).touchOwnership;
+    document.documentElement.classList.add('touch');
+    const hud = new Hud(document.body, document.querySelector('canvas'), document.createElement('section'));
+    hud.element.append(controls.element);
+    controls.setOffered(['range-cancel']);
+    hud.missionTimers({ counters: ['Booth1', 'Carl', 'Booth2'].map(label =>
+      ({ label, type: 0, text: '19', value: 19, colour: [172, 203, 241] })) });
+  });
+  for (const [width, height] of [[568, 320], [667, 375], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.locator('.mission-timers').evaluate(scores => {
+      const box = scores.getBoundingClientRect();
+      const status = document.querySelector('.status')!.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, gap: status.left - box.right };
+    });
+    expect(layout.top).toBeGreaterThan(0);
+    expect(layout.bottom).toBeLessThan(height * .4 - 20);
+    expect(layout.gap).toBeGreaterThan(0);
+  }
+});
+
+test('sliding off Quit cancels the release, and sliding back on restores it', async ({ page, browserName }) => {
+  await page.evaluate(() => (window as any).touchOwnership.controls.setOffered(['range-cancel']));
+  const quit = page.getByRole('button', { name: 'Quit shooting range' });
+  const box = (await quit.boundingBox())!;
+  const inside = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const outside = { ...inside, x: inside.x - box.width * 2 };
+  const pointer = await hudPointer(page, browserName);
+  const back = () => page.evaluate(() => (window as any).touchOwnership.input.scriptDown('MenuBack'));
+  await pointer.down(inside.x, inside.y);
+  await expect(quit).toHaveClass(/\bon\b/);
+  expect(await back()).toBe(false);
+  await pointer.move(outside.x, outside.y);
+  await expect(quit).not.toHaveClass(/\bon\b/);
+  await pointer.up();
+  expect(await back()).toBe(false);
+  await pointer.down(inside.x, inside.y);
+  await pointer.move(outside.x, outside.y);
+  await pointer.move(inside.x, inside.y);
+  await expect(quit).toHaveClass(/\bon\b/);
+  await pointer.up();
+  expect(await back()).toBe(true);
+  await page.evaluate(() => (window as any).touchOwnership.input.finishScriptFrame());
+  expect(await back()).toBe(false);
+  await pointer.detach();
+});
+
+test('only the original finger can confirm a release and radio swipes can finish outside', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { input, controls } = (window as any).touchOwnership;
+    const gesture = (name: string) => {
+      const button = controls.element.querySelector('.touch-button.' + name + ':not([hidden])');
+      const box = button.getBoundingClientRect();
+      return (type: string, id: number, outside = false) => button.dispatchEvent(new PointerEvent(type, {
+        pointerType: 'touch', pointerId: id, bubbles: true,
+        clientX: box.x + box.width * (outside ? -1 : .5), clientY: box.y + box.height / 2,
+      }));
+    };
+    controls.setOffered(['pool-quit']);
+    const quit = gesture('pool-quit');
+    quit('pointerdown', 1);
+    quit('pointerdown', 2);
+    quit('pointerup', 2);
+    const second = input.scriptDown('PoolQuit');
+    input.finishScriptFrame();
+    // The last coordinates matter even when the browser coalesced the move.
+    quit('pointerup', 1, true);
+    const outside = input.scriptDown('PoolQuit');
+    controls.setMode('vehicle');
+    controls.setOffered(['radio']);
+    const radio = gesture('radio');
+    radio('pointerdown', 3);
+    radio('pointerup', 3, true);
+    return { second, outside, previous: input.scriptDown('RadioBack'), next: input.scriptDown('KeyN') };
+  });
+  expect(result).toEqual({ second: false, outside: false, previous: true, next: false });
+});
+
+test('a hidden release button loses its press and a fresh tap still works', async ({ page }) => {
+  for (const [name, code] of [['Stinger', 'DropStinger'], ['Confirm export', 'ConfirmExport']]) {
+    await page.evaluate(code => {
+      const { controls } = (window as any).touchOwnership;
+      controls.setMode(code === 'DropStinger' ? 'vehicle' : 'cutscene');
+      controls.setPrompts(code === 'DropStinger' ? ['DROP_STINGER'] : []);
+      controls.setOffered(['export-confirm']);
+    }, code);
+    const button = page.getByRole('button', { name, exact: true });
+    const stale = await button.evaluate((el, code) => {
+      const { controls, input } = (window as any).touchOwnership;
+      const box = el.getBoundingClientRect();
+      const send = (type: string) => el.dispatchEvent(new PointerEvent(type, {
+        pointerId: 1, pointerType: 'touch', clientX: box.x + box.width / 2, clientY: box.y + box.height / 2,
+      }));
+      send('pointerdown');
+      controls.setVisible(false);
+      controls.setVisible(true);
+      send('pointerup');
+      return input.scriptDown(code);
+    }, code);
+    expect(stale).toBe(false);
+    await button.tap();
+    expect(await page.evaluate(code => (window as any).touchOwnership.input.scriptDown(code), code)).toBe(true);
+  }
 });
 
 test('a second weapon-icon finger does not orphan the first hold timer', async ({ page }) => {
@@ -159,7 +296,7 @@ test('canceling a loader drag clears its axis and unconsumed keypad press', asyn
  expect(states).toEqual({ before: { axis: 1, held: true }, after: { axis: undefined, held: false, pressed: false } });
 });
 
-test('the accelerator releases when its pointer capture ends before the finger lifts', async ({ page }) => {
+test('the accelerator releases when its pointer capture ends before the finger lifts', async ({ page, browserName }) => {
   await page.evaluate(() => (window as any).touchOwnership.controls.setMode('vehicle'));
   const gas = page.getByRole('button', { name: 'Gas', exact: true });
   await gas.evaluate(button => {
@@ -167,26 +304,26 @@ test('the accelerator releases when its pointer capture ends before the finger l
     button.addEventListener('lostpointercapture', () => { button.dataset.captureLost = 'true'; });
   });
   const box = (await gas.boundingBox())!;
-  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
-  const session = await page.context().newCDPSession(page);
-  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const pointer = await hudPointer(page, browserName);
+  await pointer.down(point.x, point.y);
   try {
-    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, x: point.x - 2 }] });
+    await pointer.move(point.x - 2, point.y);
     await expect(gas).toHaveAttribute('data-capture', /\d+/);
     const pedals = () => page.evaluate(() => (window as any).touchOwnership.input.vehiclePedals());
     expect(await pedals()).toEqual({ accelerate: 1, reverse: 0 });
 
     await page.keyboard.down('w');
     await gas.evaluate(button => button.releasePointerCapture(Number(button.dataset.capture)));
-    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, x: 420, y: 180 }] });
+    await pointer.move(420, 180);
     await expect(gas).toHaveAttribute('data-capture-lost', 'true');
     expect(await pedals()).toEqual({ accelerate: 1, reverse: 0 });
     await page.keyboard.up('w');
     expect(await pedals()).toEqual({ accelerate: 0, reverse: 0 });
     await expect(gas).not.toHaveClass(/\bon\b/);
   } finally {
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await session.detach();
+    await pointer.up();
+    await pointer.detach();
   }
 });
 
@@ -506,24 +643,24 @@ test('refreshing the pause menu during motion permission keeps the pending choic
   expect(result).toEqual({ shown: 'tilt', checked: true, steering: 'tilt', gyro: true });
 });
 
-test('the seated wager exposes the three on-foot pad actions and restores vehicle controls', async ({ page }) => {
+test('the seated wager uses script-only buttons and restores vehicle controls', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 667, height: 375 });
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { controls } = (window as any).touchOwnership;
+    const path = '/src/input/lowriderControls.ts';
+    const { lowriderWagerActions } = await import(path);
     controls.setMode('vehicle');
     controls.setOffered(['hydraulics']);
-    controls.setPrompts(['PED_JUMPING', 'PED_FIREWEAPON', 'PED_SPRINT', 'VEHICLE_LOOKLEFT', 'VEHICLE_LOOKRIGHT'], 'wager');
+    controls.setPrompts(lowriderWagerActions('S6_37'), 'wager');
   });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  for (const name of ['Gas', 'Brake', 'H-brake', 'Hydraulics', 'Steer left', '◀ Look', 'Look ▶'])
+  for (const name of ['Gas', 'Brake', 'H-brake', 'Hydraulics', 'Steer left', '◀ Look', 'Look ▶', 'Jump', 'Fire', 'Sprint', 'Forfeit wager'])
     await expect(button(name)).toBeHidden();
-  const session = await page.context().newCDPSession(page);
-  for (const [name, field] of [['Jump', 'square'], ['Fire', 'circle'], ['Sprint', 'cross']]) {
+  const pointer = await hudPointer(page, browserName);
+  for (const [name, field] of [['Increase wager', 'square'], ['Decrease wager', 'circle'], ['Place bet', 'cross']]) {
     const box = await button(name).boundingBox();
     expect(box).toBeTruthy();
-    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
-      { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2, id: 1 },
-    ] });
+    await pointer.down(box!.x + box!.width / 2, box!.y + box!.height / 2);
     const value = await page.evaluate(async field => {
       const padsPath = '/src/engine/ScmPads.ts', statePath = '/src/input/nativePadState.ts';
       const { ScmPads } = await import(padsPath), { updateScriptPad } = await import(statePath);
@@ -531,11 +668,12 @@ test('the seated wager exposes the three on-foot pad actions and restores vehicl
       updateScriptPad(pads, (window as any).touchOwnership.input, 'thirdPerson', false, false, false);
       return pads.pads[0][field];
     }, field);
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await pointer.up();
     expect(value).toBe(255);
   }
+  await pointer.detach();
   await page.evaluate(() => (window as any).touchOwnership.controls.setPrompts(['VEHICLE_LOOKLEFT', 'VEHICLE_LOOKRIGHT'], 'lowrider'));
-  for (const name of ['Gas', 'Steer left', 'Fire', 'Sprint', '◀ Look', 'Look ▶']) await expect(button(name)).toBeHidden();
+  for (const name of ['Gas', 'Steer left', 'Fire', 'Sprint', '◀ Look', 'Look ▶', 'Increase wager', 'Decrease wager', 'Place bet']) await expect(button(name)).toBeHidden();
   for (const name of ['Hydraulics', 'Exit']) await expect(button(name)).toBeVisible();
   await page.evaluate(() => (window as any).touchOwnership.controls.setPrompts(['VEHICLE_LOOKLEFT', 'VEHICLE_LOOKRIGHT']));
   for (const name of ['Gas', 'Brake', 'Hydraulics', '◀ Look', 'Look ▶']) await expect(button(name)).toBeVisible();
@@ -586,14 +724,22 @@ test('only successive taps on the same Sprint or Swim button jump', async ({ pag
 test('the first steering choice leaves the drive-by buttons clear on small phones', async ({ page }) => {
   for (const [width, height, buttonScale] of [[844,390,1], [568,320,1], [480,270,1.3], [375,320,1.3], [390,844,1]]) {
     await page.setViewportSize({ width, height });
-    await page.evaluate(buttonScale => {
+    const brake = await page.evaluate(buttonScale => {
       const { controls } = (window as any).touchOwnership;
       controls.apply({ ...controls.settings, steeringChosen: false, buttonScale });
       controls.setMode('vehicle');
       controls.setPrompts(['VEHICLE_LOOKLEFT', 'VEHICLE_LOOKRIGHT']);
       controls.setOffered(['enter', 'radio', 'nitro']);
       controls.setVisible(true);
+      // Read the first layout synchronously. A later ResizeObserver pass
+      // can otherwise hide a stale landscape hit target in portrait.
+      const pedal = document.querySelector('.touch-controls [aria-label="Brake"]:not([hidden])')!;
+      const { right, top, bottom } = pedal.getBoundingClientRect();
+      return { right, top, bottom };
     }, buttonScale);
+    expect(brake.right).toBeLessThanOrEqual(width);
+    expect(brake.top).toBeGreaterThan(height * .65);
+    expect(brake.bottom).toBeLessThanOrEqual(height);
     const popup = page.getByRole('dialog', { name: 'Choose steering' });
     await expect(popup).toBeVisible();
     const blocked = await popup.evaluate(choice => {

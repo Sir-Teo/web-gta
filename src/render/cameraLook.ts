@@ -1,4 +1,24 @@
+import { angleDelta, clamp } from '../core/math';
+
 export type CameraGlance = 'none' | 'left' | 'right' | 'behind';
+
+/** CCam::Process_FollowPed_SA, ordinary stick movement with no manual look.
+ * The offset angles point from the ped towards the eye. BetaSpeed is in
+ * radians per 20 ms game step and the host supplies metres per second. */
+export function walkingTurnSpeed(yaw: number, previous: number, trail: number, heading: number,
+  speed: number, inside: boolean, step: number) {
+  if (step <= 0) return previous;
+  const difference = angleDelta(trail, heading + Math.PI);
+  if (Math.abs(difference) < 170 * Math.PI / 180) {
+    const swing = Math.min(1, step * (inside ? .3 : .1) * speed / 50);
+    const limit = step * (inside ? .05 : .02);
+    trail += clamp(difference * swing, -limit, limit);
+  }
+  const target = clamp(angleDelta(yaw, trail) / Math.max(1, step), -.1, .1);
+  const weight = .8 ** step;
+  const turn = (1 - weight) * target + weight * previous;
+  return Math.abs(turn) < .0001 ? 0 : turn;
+}
 
 /** Supported CCoronas camera-look bits; native GetLookDirection()==0 has no current browser mode. */
 export function coronaLookMask(glance:CameraGlance) {

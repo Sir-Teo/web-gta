@@ -67,10 +67,19 @@ test('leaving a drifting helicopter slows it until the pilot can step out (CanPe
  sim.player.position={x:0,y:200,z:0};plane.interact();plane.rotorSpeed=.22;plane.body.setLinvel({x:5,y:0,z:0},true);
  try{
   const before=plane.leaveMode();plane.exitPending=true;
-  for(let i=0;i<180&&plane.leaveMode()==='wait';i++){plane.beforeStep(1/60,{throttle:0,pitch:0,roll:0,rudder:0,brake:false});sim.world.step();plane.afterStep();}
-  return {before,after:plane.leaveMode()};
+  const speed=[];
+  for(let i=0;i<180&&plane.leaveMode()==='wait';i++){
+   plane.beforeStep(1/60,{throttle:0,pitch:0,roll:0,rudder:0,brake:false},undefined,i%2===1);
+   sim.world.step();
+   // Same incoming drift on both substeps. A 30 Hz leave check
+   // subtracts .016 * (50/30) native units per frame at this speed.
+   if(i<2)plane.body.setLinvel({x:5,y:0,z:0},true);
+   plane.afterStep();
+   if(i<2)speed.push(plane.body.linvel().x);
+  }
+  return {before,after:plane.leaveMode(),speed};
  }finally{plane.dispose();sim.dispose();}
- });expect(result).toEqual({before:'wait',after:'step'});
+ });expect(result).toEqual({before:'wait',after:'step',speed:[5,expect.closeTo(5-40/30,5)]});
 });
 test('a burning helicopter the player sets down blows up at once only when its fire started in the air (crash and burn)',async({page})=>{
  test.setTimeout(120000);await page.goto('/models.html');const result=await page.evaluate(async()=>{

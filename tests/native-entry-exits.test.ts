@@ -422,3 +422,26 @@ test('leaving the Johnson House wardrobe restores the house stack and street map
   expect(manager.stack).toEqual([]);expect(manager.enteredBy).toBeUndefined();
  }
 });
+
+test('a food date commits the door and area but leaves teleporting to the script',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const door=enex.pool.find(e=>e.name==='FDCHICK'&&e.area===0)!;
+ const ped={position:entryExitPosition(door),canStartMission:true};
+ enex.setNamedFlag(door.name,ENEX.FOOD_DATE,true);
+ const {spawn}=enex.update(ped,18)!;
+ expect(spawn.area).toBe(9);
+ expect(enex.finishStep(false)).toEqual({fade:.5});
+ expect(enex.finishStep(true)).toBeUndefined();
+ expect(enex.finishStep(false)).toBe('food-date');
+ enex.arrived();
+ expect(enex.enteredBy).toBe(door);
+ expect(enex.stack).toEqual([spawn]);
+ expect(spawn.flags&ENEX.ENTERED_WITHOUT_EXIT).toBe(0);
+ expect(enex.update(ped,18)).toBeUndefined();
+ enex.clearStack();
+ enex.setNamedFlag(door.name,ENEX.FOOD_DATE,false);
+ for(let i=0;i<2;i++)enex.update({position:[0,0,0],canStartMission:true},18);
+ expect(enex.update(ped,18)?.spawn).toBe(spawn);
+ enex.finishStep(false);
+ expect(enex.finishStep(false)).toBe('teleport');
+});

@@ -355,3 +355,87 @@ test('scripted cancellation releases the driver door to a waiting pursuit office
  expect(result).toMatchObject({owner:{phase:'open',arrested:false},waiting:{side:'left',phase:'waitForDoor'},
   busy:true,released:true,status:7,opening:{side:'left',officer:result.waiting?.officer},arrested:true});
 });
+
+test('06E4 outside the pursuit roster attacks the car when CJ boards during foot combat',async({page})=>{
+ test.setTimeout(90000);
+ const {actor,car}=await stage(page,{approach:true});
+ const result=await page.evaluate(async({actor,car})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const officer=m.peds.entity(actor),vehicle=m.vehicles.entity(car);
+  w.clearPedTasks(actor);
+  w.warpPedFromCarToCoord(1,2510,-1680,13.5);
+  const frame=()=>new Promise(requestAnimationFrame);
+  const start=g.gameTimeMs();
+  g.__doorAttempt.start();
+  while(!officer.order?.footCombat&&g.gameTimeMs()-start<2500)await frame();
+  if(!officer.order?.footCombat)throw Error('Expected an arrest on foot');
+  const order=officer.order;
+  w.warpPedIntoCar(1,car);
+  const health=vehicle.health,boarded=g.gameTimeMs();
+  while(vehicle.health===health&&!order.door&&g.gameTimeMs()-boarded<6000)await frame();
+  return {same:officer.order===order,attacking:order.attack?.car===vehicle,door:!!order.door,
+   weapon:officer.weaponType,damage:health-vehicle.health,driver:w.vehicleDriver(car),skipped:m.snapshot().skipped};
+ },{actor,car});
+ console.log('Boarding during arrest',result);
+ expect(result).toMatchObject({same:true,attacking:true,door:false,weapon:22,driver:1,skipped:[]});
+ expect(result.damage).toBeGreaterThan(0);
+});
+
+test('after CJ boards, only the two closest armed street officers approach the car door',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,crowd=g.pedestrians();
+  const id=m.vehicles.create(492,{x:2501,y:-1680,z:-100},0);
+  await m.vehicles.whenSettled(id);
+  const car=m.vehicles.entity(id);
+  await g.carEntry().clips.load(car.animGroup);
+  const frame=()=>new Promise(requestAnimationFrame);
+  const ready=g.gameTimeMs()+6000;
+  while(!car.wheelGround.some(Boolean)&&g.gameTimeMs()<ready)await frame();
+  const centre=car.body.translation();
+  g.placePlayer(centre.x-3,centre.y,centre.z);
+  g.sim.playerCanBeDamaged=false;
+  const cops:any[]=[];
+  for(const [dx,dz] of [[-8,2],[-12,-2],[-17,8]]){
+   const x=centre.x+dx,z=centre.z+dz;
+   const officer=await crowd.spawnOfficer('lapd1',22,{x,y:g.groundAt(x,z,centre.y+5)+.05,z},0);
+   const cop=crowd.people.find((p:any)=>p.id===officer);
+   if(!cop)throw Error('Missing officer');
+   cops.push(cop);
+  }
+  g.setWantedLevel(3);
+  const start=g.gameTimeMs();
+  while(!cops.every(p=>crowd.pursuers.has(p)&&crowd.pursuitDoors.has(p)&&p.copWeapon==='pistol')){
+   if(g.gameTimeMs()-start>3500)throw Error('The three armed officers did not join the foot pursuit');
+   await frame();
+  }
+  w.warpPedIntoCar(1,id);
+  const boarded=g.gameTimeMs();
+  while(g.gameTimeMs()-boarded<300)await frame();
+  const sample=()=>cops.map(p=>{
+   const task=crowd.pursuitDoors.get(p);
+   return {chasing:crowd.pursuers.has(p),door:task?.door?.car===car,attack:task?.attackVehicle===car};
+  });
+  const first=sample(),x=centre.x+3,z=centre.z;
+  // Move the third officer closer than both openers. An active
+  // DestroyCar task should not rerun the foot-combat selection.
+  crowd.placeScriptedPed(cops[2],{x,y:g.groundAt(x,z,centre.y+5),z});
+  const moved=g.gameTimeMs();
+  while(g.gameTimeMs()-moved<250)await frame();
+  const close=sample()[2],eligible=crowd.canPullOccupant(cops[2]);
+  w.warpPedFromCarToCoord(1,2510,-1680,13.5);
+  const left=g.gameTimeMs();
+  while(g.gameTimeMs()-left<250)await frame();
+  return {first,eligible,close,released:sample()[2]};
+ });
+ console.log('On boarding',result);
+ expect(result.first).toEqual([{chasing:true,door:true,attack:false},{chasing:true,door:true,attack:false},
+  {chasing:true,door:false,attack:true}]);
+ expect(result.eligible).toBe(true);
+ expect(result.close).toEqual(result.first[2]);
+ expect(result.released).toEqual({chasing:true,door:false,attack:false});
+});

@@ -285,6 +285,10 @@ export function scriptedPedOrder(task:ScmScriptedTask,world:ScriptedTaskWorld):S
   // Keep both extraction flags for the association. Blend-in still takes effect at once.
   case 'playAnim':return {kind:'playAnim',file:task.animationFile,name:task.animationName,loop:task.loop,keepLastFrame:task.keepLastFrame,
    ...(task.lockX&&{lockX:true}),...(task.lockY&&{lockY:true}),
+   // A one-shot NON_INTERRUPTABLE with no deadline finishes on the clip.
+   // Keep the association visible through its fade so the next script tick
+   // can read the end even when two physics slices crossed it (DANCE +5529).
+   ...(!task.interruptable&&!task.loop&&!task.keepLastFrame&&task.time<=0&&{finishFade:true}),
    seconds:task.time>0?task.time/1000:Number.POSITIVE_INFINITY,...task.interruptable?{}:{uninterruptable:true}};
   case 'lookAtPed':return world.ped(task.target)?{kind:'lookAt',target:task.target,seconds:lookSeconds(task.time,Infinity)}:undefined;
   case 'clearLookAt':return {kind:'clearLookAt'};

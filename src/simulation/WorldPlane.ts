@@ -1,3 +1,4 @@
+import {exitCheckSeconds,slowForExit} from './nativeVehicleExitSpeed';
 import {recordPedestrianHit,type PedestrianHit,type PedestrianRecord} from './vehiclePedContact';
 import {PED_MASS} from '../combat/nativeCarPedHit';
 import type {NativeCollisionSource} from './nativeCollision';
@@ -12,7 +13,7 @@ import type {AircraftImpactFrame} from './AircraftImpactFrame';
 import {strongestAircraftFrameImpact,type AircraftDamageRecord,type AircraftImpactMotion} from './nativeAircraftImpact';
 import {resolveVehicleProps,type VehicleProp,type PropMotion} from './vehiclePropContacts';
 import {componentVelocityAt} from './movingContact';
-import {collisionHealthLoss} from './nativeCarDamage';
+import {ENGINE_DAMAGE,collisionEngineDamage,collisionHealthLoss} from './nativeCarDamage';
 import type {Vec3} from '../core/math';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {NativePoliceHeliAim} from './nativePoliceHeliAim';
@@ -143,7 +144,9 @@ export class WorldPlane extends DrivableVehicle {
  onBurnExplosion?:(position:{x:number;y:number;z:number},byPlayer:boolean)=>void;
  /** +0xb58 supplies the fire's creator. A delayed weapon blast has its
   * own reference (+0x668), as does the last weapon hit (+0x698). */
+ engineStatus=0;
  private fireByPlayer=false;
+ clearFireCreator(){this.fireByPlayer=false;}
  random:()=>number=Math.random;
  /** Below 250 health and not sinking: on fire. */
  get burning(){return (this.health>0||this.crashing)&&this.health<250&&!this.drowning;}
@@ -189,7 +192,9 @@ export class WorldPlane extends DrivableVehicle {
   this.health=Math.max(0,this.health-amount);
   // InflictDamage (0x6db768, 0x6db95c–998) stores the fire source only
   // on a nonlethal weapon hit that crosses below 250.
-  if(weapon!==undefined&&prior>=250&&this.health>0&&this.health<250)this.fireByPlayer=byPlayer===true;
+  if(weapon!==undefined&&prior>=250&&this.health>0&&this.health<250){
+   this.engineStatus=ENGINE_DAMAGE.burning;this.fireByPlayer=byPlayer===true;
+  }
   if(this.health>0)return false;
   if(weapon!==51)return this.destroyed(byPlayer===true);
   this.bombTimerMs=blastBombTimerMs();this.bombDetonatedByPlayer=byPlayer===true;
@@ -229,7 +234,7 @@ export class WorldPlane extends DrivableVehicle {
    this.aiPlanePilot()!.mission=MISSION_PLANE_CRASH_AND_BURN;
    return false;
   }
-  this.explosionByPlayer=byPlayer;this.wreckedStatus=true;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.throttle=0;
+  this.explosionByPlayer=byPlayer;this.wreckedStatus=true;this.engineStatus=ENGINE_DAMAGE.destroyed;this.engineRunning=false;this.health=0;this.bombTimerMs=0;this.throttle=0;
   vehicleDestroyed.report?.('aircraft',this);
   if(this.playersVehicle){this.occupied=false;this.playerPassengerSeat=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.vehicleOccupantDied();}
   return true;
@@ -341,7 +346,8 @@ export class WorldPlane extends DrivableVehicle {
    const prior=this.health;
    this.health=loss>=prior&&prior>=1?1:Math.max(0,prior-loss);
    // CAutomobile::VehicleDamage 0x6a5580–c4 sets the source on ignition.
-   if(prior>=250&&this.health<250){this.fireByPlayer=hitByPlayerVehicle;this.burnTimer=0;}
+   collisionEngineDamage(this);
+   if(prior>=250&&this.health<250)this.fireByPlayer=hitByPlayerVehicle;
   }
  }
  /** Its audio entity's m_IsHelicopterDisabled (DISABLE_HELI_AUDIO): the helicopter makes no sound while set. */
@@ -866,16 +872,6 @@ export class WorldPlane extends DrivableVehicle {
   }
   /** A leave the pilot asked for while the aircraft was too fast to step out and too slow to jump. */
   exitPending=false;
-  /** CVehicle::CanPedJumpOutCar (0x6D2030) for planes and helicopters, called each frame the leave task waits: the
-   * turn speed eases by a tenth, and the move speed by a tenth while it is above 0.008 x time step x 10 units a frame,
-   * then by a fixed 0.016 x time step, so a drifting aircraft settles and the pilot can step out. */
-  private slowForExit(dt:number){
-   // The tenth is taken once per game frame (30 fps), unscaled; the fixed branch is timestep-scaled.
-   const ts=dt*50,tenth=Math.pow(.9,dt*30),w=this.body.angvel(),v=this.body.linvel(),speed=Math.hypot(v.x,v.y,v.z)/50;
-   this.body.setAngvel({x:w.x*tenth,y:w.y*tenth,z:w.z*tenth},true);
-   const k=speed*speed/100>(ts*.008)**2?tenth:Math.max(0,1-ts/Math.max(speed,1e-6)*.016);
-   this.body.setLinvel({x:v.x*k,y:v.y*k,z:v.z*k},true);
-  }
   /** '' when the player may leave, otherwise the refusal reason. */
   exitCheck(){
    if(this.sim.player.health<=0)return '';
@@ -1063,6 +1059,7 @@ export class WorldPlane extends DrivableVehicle {
   // The two pedestrian queries precede the input update. Retain their
   // previous pose independently of the vehicle solver and prop callbacks.
   if(this.modelId===592)this.lastPedestrianAngle=this.movingComponent.angle;
+  this.exitCheckDt=exitCheckSeconds(dt,gameFrameDue);
   this.stepAircraft(dt,input,wheelLight,gameFrameDue);
   if(this.modelId!==592)return;
   // The shared impact frame skips held and attached bodies. Standalone
@@ -1351,6 +1348,7 @@ export class WorldPlane extends DrivableVehicle {
   if(result.blowUp&&this.destroyed())this.pendingExplosion=true;
  }
  private stepDt=1/60;
+ private exitCheckDt=1/60;
  /** CAutomobile::ProcessCarOnFireAndExplode (Android 0x6a4174–4208, 0x6a4548–45a0).
   * Counter 2 advances at one fifth speed except on RC vehicles. Past 5000 ms it calls
   * BlowUpCar. A burning aircraft nobody flies that is not an RC toy
@@ -1408,7 +1406,7 @@ export class WorldPlane extends DrivableVehicle {
   if(this.modelId===592)this.resolveRampContacts();
   if(stepBombTimer(this,this.stepDt*50))destroyed=this.destroyed(this.bombDetonatedByPlayer);
   if(!this.occupied)this.exitPending=false;
-  else if(this.exitPending&&this.leaveMode()==='wait')this.slowForExit(this.stepDt);
+  else if(this.exitPending&&this.exitCheckDt&&this.leaveMode()==='wait')slowForExit(this.body,this.exitCheckDt);
   if(this.rotorDamageRecord){
    if(this.rotorImpactMotion)this.rotorDamageRecord=strongestAircraftFrameImpact(this.sim.world,this.body,this.rotorImpactMotion,
     this.handling.values,this.drowning,this.physical.sources,this.rotorDamageRecord);

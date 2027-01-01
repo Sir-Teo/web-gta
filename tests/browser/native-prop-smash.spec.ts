@@ -164,3 +164,37 @@ test('a grenade uses the hydrant mass immediately and its resting position on a 
  expect(second.distance).toBeGreaterThan(.75);
  check(second);
 });
+
+test('the combine can break both adjoining mesh panels at the barn in one approach',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ // The seam between the two DYN_MESH_2 placements is near X -987.
+ // The header is wider than one panel. The second contact must survive
+ // removal of the first, including when both happen on one physics step.
+ await page.evaluate(()=>(window as any).__game.placePlayer(-987,77,1578));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,s=g.state();
+  return s.player.grounded&&!s.terrainHold&&s.objectKinds.includes('dummy')&&
+   Math.abs(s.player.position.x+987)<3&&g.sim.collisionLoaded(-987,1601);
+ });
+ const id=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const h=m.vehicles.create(532,{x:-987,y:-1578,z:77.4},180);
+  await m.vehicles.whenSettled(h);
+  w.warpPedIntoCar(1,h);
+  w.setVehicleHeading(h,180);
+  w.setVehicleForwardSpeed(h,15);
+  return h;
+ });
+ await page.keyboard.down('KeyW');
+ try{
+  await expect.poll(()=>page.evaluate(h=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+   const panels=g.smashedProps().filter((p:any)=>p.model==='dyn_mesh_2'&&Math.abs(p.position[1]+1601.5)<.3);
+   return {broken:[-984.43,-989.48].map(x=>panels.some((p:any)=>Math.abs(p.position[0]-x)<.1)),
+    driver:w.pedVehicle(1)===h,past:w.vehiclePosition(h).y < -1607,faults:g.state().subsystemFaults};
+  },id),{timeout:9500}).toEqual({broken:[true,true],driver:true,past:true,faults:[]});
+ }finally{await page.keyboard.up('KeyW');}
+});

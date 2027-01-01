@@ -1,7 +1,9 @@
 import {describe,expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
+import {scmOpcode} from '../src/engine/scmOpcodes';
 import {ScmGameState} from '../src/engine/ScmGameState';
+import {ScmRuntime} from '../src/engine/ScmRuntime';
 import {BUTTON,BUTTON_ORDER,CONTROLLER_JOYPAD,ScmPads} from '../src/engine/ScmPads';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 
@@ -62,6 +64,93 @@ describe('the pad a script reads',()=>{
   game.pads.set(pad,BUTTON_ORDER[button],255);
   const pressed=threadAt(bytes,instruction.offset,game);runOne(pressed);
   expect(pressed.condition).toBe(!negated);
+ });
+
+ test('a touch while the ringtone loads answers the same call once without holding the release check',()=>{
+  const {runtime:r}=ScmRuntime.load(file()),{pads,help,messages}=r.game;
+  const call=r.start(192038).thread;
+  call.name='MOB_LA1';
+  expect(r.ringingPhone()).toBeUndefined();
+  help.set('ANSWER',false,true,false,messages);
+  expect(r.ringingPhone()).toBe(call);
+  pads.stepPhoneTap(r.ringingPhone(),true);
+  call.ip=192843;
+  for(let i=0;i<12;i++)pads.stepPhoneTap(r.ringingPhone(),false);
+  const other=threadAt(file(),193009,r.game);
+  runOne(other);
+  expect(other.condition).toBe(false);
+  expect(pads.state(0,BUTTON.leftShoulder1)).toBe(0);
+  call.ip=193157;
+  pads.stepPhoneTap(r.ringingPhone(),false);
+  call.ip=193307;runOne(call);
+  expect(call.condition).toBe(true);
+  expect(pads.phoneTapPending).toBe(false);
+  call.ip=192603;runOne(call);
+  expect(call.condition).toBe(false);
+  call.ip=192527;
+  expect(r.ringingPhone()).toBe(call);
+  new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset).setInt32(5656,2,true);
+  expect(r.ringingPhone()).toBeUndefined();
+ });
+
+ test.each(['closed','new call','pause','pad reset','mission cleanup'])('a pending answer is discarded on %s',reason=>{
+  const pads=new ScmPads(),call={};
+  pads.stepPhoneTap(call,true);
+  switch(reason){
+   case 'closed':pads.stepPhoneTap(undefined,false);break;
+   case 'new call':pads.stepPhoneTap({},false);break;
+   case 'pause':pads.justOutOfFrontEnd=true;pads.stepPhoneTap(call,false);pads.justOutOfFrontEnd=false;break;
+   case 'pad reset':pads.clear(0);break;
+   case 'mission cleanup':pads.resetMissionButtons();break;
+  }
+  expect(pads.takePhoneTap(call)).toBe(false);
+ });
+
+ test('only the date that offered Action can read a short touch on its next L1 poll',()=>{
+  const game=new ScmGameState(),pads=game.pads,op=scmOpcode('IS_BUTTON_PRESSED');
+  const bytes=Uint8Array.of(op,op>>8,4,0,4,BUTTON.leftShoulder1);
+  const date=threadAt(bytes,0,game),other=threadAt(bytes,0,game);
+  date.name='GFDATE';
+  const read=(t:ScmThread)=>{t.ip=0;runOne(t);return t.condition;};
+  pads.stepDateAction(date,0,true);
+  expect(read(date)).toBe(false);
+  expect(pads.dateActionOffered).toBe(true);
+  pads.stepDateAction(date,0,true);
+  for(let i=1;i<17;i++)pads.stepDateAction(date,0,false);
+  expect(read(other)).toBe(false);
+  expect(pads.state(0,BUTTON.leftShoulder1)).toBe(0);
+  expect(read(date)).toBe(true);
+  expect(pads.dateActionOffered).toBe(false);
+  expect(read(date)).toBe(false);
+  expect(pads.reads(0,BUTTON.leftShoulder1)).toBe(5);
+  pads.set(0,'leftShoulder1',255);
+  expect(read(other)).toBe(true);
+  expect(read(date)).toBe(true);
+ });
+
+ test('changing weapons cannot replay a buffered gift as another interaction',()=>{
+  const pads=new ScmPads(),date={};
+  pads.dateActionPressed(date,false);
+  pads.stepDateAction(date,14,true);
+  pads.stepDateAction(date,0,false);
+  pads.stepDateAction(date,14,false);
+  expect(pads.dateActionPressed(date,false)).toBe(false);
+ });
+
+ test.each(['expired','vehicle entry','new date','pause','pad reset','mission cleanup'])('a pending date tap is discarded on %s',reason=>{
+  const pads=new ScmPads(),date={};
+  pads.dateActionPressed(date,false);
+  pads.stepDateAction(date,0,true);
+  switch(reason){
+   case 'expired':for(let i=0;i<17;i++)pads.stepDateAction(date,0,false);break;
+   case 'vehicle entry':pads.stepDateAction(undefined,0,false);break;
+   case 'new date':pads.stepDateAction({},0,false);break;
+   case 'pause':pads.justOutOfFrontEnd=true;pads.stepDateAction(date,0,false);pads.justOutOfFrontEnd=false;break;
+   case 'pad reset':pads.clear(0);break;
+   case 'mission cleanup':pads.resetMissionButtons();break;
+  }
+  expect(pads.dateActionOffered).toBe(false);
+  expect(pads.dateActionPressed(date,false)).toBe(false);
  });
 
  test('the options the script can ask about answer from the pad state',()=>{

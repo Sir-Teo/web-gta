@@ -14,6 +14,8 @@ export const HEAD_EFFECTOR_OFFSET:readonly [number,number,number]=[0,0.05,0];
  * had been authored, ±80°, ±35° and ±25° round the animated pose. */
 export const HEAD_INFO=boneInfo(5)!;
 export interface LookAtTask {
+ /** Preserve a script's explicit target when an ambient look is offered. */
+ scripted?:boolean;
  /** CTaskSimpleIKChain: the end time, the blend target and the time it is reached, the current blend, and whether
   * the task is blending out. */
  endTime:number;targetBlend:number;targetTime:number;blend:number;blendMs:number;blendingOut:boolean;

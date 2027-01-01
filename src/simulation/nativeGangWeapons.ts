@@ -1,7 +1,7 @@
 /* CGangs (gta-reversed ead3051): each gang's three weapon choices. CGangs::Initialise sets the defaults; the script's
  * SET_GANG_WEAPONS overrides them (main.scm's MAIN gives the Families a Desert Eagle, an MP5 and a knife as the reward
- * for spraying all hundred tags; RYDER2 hands them a pistol and a Tec-9). CPopulation::AddPed hands a third of the gang members it spawns a random one of
- * the choices that are not unarmed (CGangInfo::GetRandomWeapon). Weapon ids are eWeaponType. */
+ * for spraying all hundred tags; RYDER2 hands them a pistol and a Tec-9). CPopulation::AddPed draws by slot separately from
+ * CGangInfo::GetRandomWeapon. Weapon ids are eWeaponType. */
 export const WEAPON_UNARMED=0;
 /** By eGangID: Ballas, Grove (Families), Vagos, Rifa, Da Nang Boys, Mafia, Triad, Aztecas, two unused. */
 export const DEFAULT_GANG_WEAPONS:readonly (readonly [number,number,number])[]=[
@@ -25,5 +25,15 @@ export function randomGangWeapon(gang:number,random:()=>number){
  if(!choices.length)return WEAPON_UNARMED;
  return choices[Math.min(choices.length-1,Math.floor(random()*choices.length))];
 }
-/** CPopulation::AddPed's CGeneral::RandomBool(33): whether a spawned gang member draws a weapon at all. */
-export function gangMemberArmed(random:()=>number){return random()*100<GANG_WEAPON_CHANCE;}
+// CGeneral::GetRandomNumberInRange(0,100) uses a 15-bit sample.
+const percent=(random:()=>number)=>Math.floor(Math.floor(random()*32768)*100/32768);
+export function gangMemberArmed(random:()=>number){return percent(random)<GANG_WEAPON_CHANCE;}
+/** PC Population.cpp:1194-1244. AddPedInCar goes through the same
+ * constructor. Slot thresholds depend on the last configured weapon. */
+export function populationGangWeapon(gang:number,random:()=>number,ninja=false){
+ if(ninja&&gang===6)return 8; // GANG7 always takes the katana.
+ if(!gangMemberArmed(random))return WEAPON_UNARMED;
+ const [first,second,third]=gangWeapons(gang),roll=percent(random);
+ if(third)return roll<33?first:roll<66?second:third;
+ return second&&roll>=50?second:first;
+}

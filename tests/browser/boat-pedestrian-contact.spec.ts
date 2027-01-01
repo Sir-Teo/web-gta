@@ -66,16 +66,16 @@ for(const {name,player,swim,speed} of [
    };
   });
  },{...handles,swim,speed});
- console.log('Dinghy contact',JSON.stringify(result));
- expect(result.start).toMatchObject({model:473,mass:800,grounded:!swim,swimming:swim,health:100});
+ expect(result.start).toMatchObject({model:473,mass:800,grounded:!swim,swimming:swim});
+ expect(result.start.health).toBeCloseTo(player?125.18:100,3);
  expect(result.start.overlap).toBeLessThan(swim?-.02:-.05);
  if(speed===2){
-  expect(result).toMatchObject({health:100,weapon:-1,source:false});
+  expect(result).toMatchObject({health:result.start.health,weapon:-1,source:false});
   expect(result.push).toBeLessThan(0);
  }else{
   expect(result).toMatchObject({weapon:49,source:true});
   // The same 30-point ram is scaled by CJ's 0.33 or STAT_SENSIBLE_GUY's 1.1.
-  expect(result.health).toBeCloseTo(100-30*(player ? .33 : 1.1),4);
+  expect(result.start.health-result.health).toBeCloseTo(30*(player ? .33 : 1.1),4);
   expect(result.push).toBeLessThan(-3);
  }
  if(swim){

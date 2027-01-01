@@ -1,13 +1,13 @@
 import {pathDirection} from '../assets/pathDirection';
 import {PATH_NODE_SEARCH_BLOCK,type PathAddress,type PathArea,type PathNode,type NavigationNode} from '../assets/pathNodes';
-import {oneWayLaneOffset,type TravelLink} from '../vehicle/nativeCarCtrl';
+import {oneWayLaneOffset,pickNextNodeRandomly,type NextCandidate,type PickingVehicle,type TravelLink} from '../vehicle/nativeCarCtrl';
 import {resolveSignalNavigation} from '../world/nativeSignalStop';
 import {distToLineSqr,findNthNodeClosestToCoors} from './nativeScriptCarNodes';
 export interface TrafficLink {from:PathNode;to:PathNode;navigation:NavigationNode;navigationAddress:PathAddress;start:{x:number;z:number};end:{x:number;z:number};length:number;dx:number;dz:number;
  /** Autopilot's incoming link when the browser uses a loaded segment for physical support. */
  approachReference?:{from:PathAddress;navigationAddress:PathAddress|null;travelSign:1|-1};
 }
-const roadNodeAllowed=(node:PathNode,closed:boolean)=>node.kind==='vehicle'&&!node.water&&(closed||!node.switchedOff&&!node.dontWander);
+const roadNodeAllowed=(node:PathNode,closed:boolean,water=false)=>node.kind==='vehicle'&&!!node.water===water&&(closed||!node.switchedOff&&!node.dontWander);
 /** `closed` also admits switched-off and don't-wander nodes, which only keep random traffic out (mission cars still use them). */
 export function trafficLinks(areas:ReadonlyMap<number,PathArea>,from:PathNode,closed=false):TrafficLink[]{
  const area=areas.get(from.address.area);if(!area)return [];
@@ -20,15 +20,37 @@ export function trafficLinks(areas:ReadonlyMap<number,PathArea>,from:PathNode,cl
  return links;
 }
 /** Random driving walks the full native neighbour list and skips unavailable links as it reaches them. */
-export function trafficJunctionLinks(areas:ReadonlyMap<number,PathArea>,from:PathNode){
+export function trafficJunctionLinks(areas:ReadonlyMap<number,PathArea>,from:PathNode,water=false){
  const area=areas.get(from.address.area);
- if(!area||!roadNodeAllowed(from,true))return [];
- return Array.from({length:from.linkCount},(_,i)=>trafficLinkAt(areas,area,from.baseLink+i,from,true));
+ if(!area||!roadNodeAllowed(from,true,water))return [];
+ return Array.from({length:from.linkCount},(_,i)=>trafficLinkAt(areas,area,from.baseLink+i,from,true,water));
 }
-function trafficLinkAt(areas:ReadonlyMap<number,PathArea>,area:PathArea,slot:number,from:PathNode,closed:boolean){
+/** CCarGenerator::DoInternalProcessing (0x6f3bf4). A tractor or
+ * combine uses adjacency zero even on roads closed to random spawns.
+ * A missing first neighbour leaves it parked. Never skip to the next. */
+export function farmTrafficLink(areas:ReadonlyMap<number,PathArea>,point:{x:number;y:number;z:number}){
+ const node=findNthNodeClosestToCoors(areas,point,0,{kind:'vehicle',maxDistance:20});
+ if(!node?.linkCount)return;
+ const area=areas.get(node.address.area);
+ return area&&trafficLinkAt(areas,area,node.baseLink,node,true);
+}
+/** Shared autopilot junction choice for scripted drivers and marine patrols.
+ * Keep authored slots, including unloaded neighbours, for the random draws. */
+export function pickCruiseLink(areas:ReadonlyMap<number,PathArea>,from:TrafficLink,nextLane:number,random:()=>number,vehicle?:PickingVehicle,seededRandom?:()=>number){
+  const onFrom=pathDirection(from.from.address,from.to.address,from.navigation);
+  const candidates=trafficJunctionLinks(areas,from.to,!!from.to.water).map((link):NextCandidate<TrafficLink>|undefined=>{
+   if(!link)return;
+   const l=pathDirection(link.from.address,link.to.address,link.navigation);
+   return {value:link,node:{x:link.to.position[0],y:link.to.position[1]},uTurn:link.to.address.area===from.from.address.area&&link.to.address.node===from.from.address.node,
+    deadEnd:link.to.deadEnd,switchedOff:link.to.switchedOff,water:link.to.water,dontWander:link.to.dontWander,behaviour:link.to.behaviour,lanes:l.lanes,oppositeLanes:l.reverseLanes};});
+  return pickNextNodeRandomly({previous:{x:from.from.position[0],y:from.from.position[1]},current:{x:from.to.position[0],y:from.to.position[1]},candidates,
+   lanesOnCurrent:onFrom.lanes,onOneWayRoad:onFrom.reverseLanes===0,nextLane,junction:from.to,previousSwitchedOff:from.from.switchedOff,
+   vehicle,random:count=>Math.floor(random()*count),seededRandom});
+}
+function trafficLinkAt(areas:ReadonlyMap<number,PathArea>,area:PathArea,slot:number,from:PathNode,closed:boolean,water=false){
  const address=area.links[slot],to=address&&areas.get(address.area)?.nodes[address.node],ref=area.navigationLinks[slot],navigation=ref&&areas.get(ref.area)?.navigation[ref.node];
  // Mission cars may also drive against one-way lanes, keeping to the road centre.
- if(!to||!roadNodeAllowed(to,closed)||!ref||!navigation||!closed&&!pathDirection(from.address,to.address,navigation).lanes)return;
+ if(!to||!roadNodeAllowed(to,closed,water)||!ref||!navigation||!closed&&!pathDirection(from.address,to.address,navigation).lanes)return;
  // The native search charges link length alone, including short or steep roads such as the Glen Park flood channel
  // ramps used in INTRO1. A link with no planar length cannot supply a travel direction.
  const length=Math.hypot(to.position[0]-from.position[0],to.position[1]-from.position[1]);if(length<1e-3)return;
@@ -46,7 +68,7 @@ const planarLength=(x:number,y:number)=>f(Math.sqrt(f(f(x*x)+f(y*y))));
 const heightWeightedDistance=(x:number,y:number,z:number)=>f(f(Math.abs(x)+Math.abs(y))+f(Math.abs(z)*3));
 /** CPathFind::FindNodeClosestToCoorsFavourDirection (iOS 0x1001bc488) scans the vehicle nodes in area order.
  * A node behind the vehicle can cost up to 40 more than its height-weighted distance. */
-export function findNodeClosestToCoorsFavourDirection(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},forward:{x:number;y:number}){
+export function findNodeClosestToCoorsFavourDirection(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},forward:{x:number;y:number},waterOnly=false){
  const px=f(position.x),py=f(position.y),pz=f(position.z),x=f(forward.x),y=f(forward.y);
  const length=planarLength(x,y),fx=length?f(x/length):1,fy=length?f(y/length):y;
  let best:PathNode|undefined,score=10000;
@@ -63,6 +85,7 @@ export function findNodeClosestToCoorsFavourDirection(areas:ReadonlyMap<number,P
    const end=Math.min(area.vehicleCount,start+PATH_NODE_SEARCH_BLOCK);
    for(let i=start;i<end;i++){
     const node=area.nodes[i],p=node.position;
+    if(waterOnly&&!node.water)continue;
     const dx=f(f(p[0])-px),dy=f(f(p[1])-py),dz=f(f(p[2])-pz),base=heightWeightedDistance(dx,dy,dz);
     if(base>=score)continue;
     const length=planarLength(dx,dy),nx=length?f(dx/length):1,ny=length?f(dy/length):dy;
@@ -81,13 +104,13 @@ function roadJoinLink(areas:ReadonlyMap<number,PathArea>,area:PathArea,slot:numb
 }
 /** CCarCtrl::JoinCarWithRoadSystem (iOS 0x100192244) picks the closest loaded neighbour, then orders the pair by
  * the car's heading. The returned link is the staged next link. trafficApproachLink resolves the current link. */
-export function joinCarWithRoadSystem(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},forward:{x:number;y:number}):TrafficLink|undefined{
- const node=findNodeClosestToCoorsFavourDirection(areas,position,forward);if(!node)return undefined;
+export function joinCarWithRoadSystem(areas:ReadonlyMap<number,PathArea>,position:{x:number;y:number;z:number},forward:{x:number;y:number},waterOnly=false):TrafficLink|undefined{
+ const node=findNodeClosestToCoorsFavourDirection(areas,position,forward,waterOnly);if(!node)return undefined;
  const area=areas.get(node.address.area)!;
  let nearest:PathNode|undefined,limit=999999.875;
  for(let slot=node.baseLink;slot<node.baseLink+node.linkCount;slot++){
   const address=area.links[slot],other=address&&areas.get(address.area)?.nodes[address.node];
-  if(!other)continue;
+  if(!other||waterOnly&&!other.water)continue;
   const distance=planarLength(f(other.position[0]-node.position[0]),f(other.position[1]-node.position[1]));
   if(distance<limit){nearest=other;limit=distance;}
  }
@@ -96,6 +119,12 @@ export function joinCarWithRoadSystem(areas:ReadonlyMap<number,PathArea>,positio
  const dot=f(f(dx*(x===0&&y===0?1:x))+f(dy*y));
  const [from,to]=dot<0?[node,nearest]:[nearest,node],fromArea=areas.get(from.address.area)!;
  return roadJoinLink(areas,fromArea,roadSlot(fromArea,from,to.address),from,to);
+}
+/** A blocking boat searches only water nodes. A shore road can be nearer
+ * than the next channel marker. Only the first choice is held until the turn. */
+export function waterChaseLink(areas:ReadonlyMap<number,PathArea>,start:PathNode,goal:{x:number;y:number;z:number}){
+ const target=findNthNodeClosestToCoors(areas,goal,0,{kind:'vehicle',water:true,maxDistance:999999.875});
+ return target&&routeBetween(areas,start,target,Infinity,true,1,false,true)?.[0];
 }
 /** Pursuit route from a known link to the nearest goal node, weighted by height when supplied. */
 export function findTrafficRoute(areas:ReadonlyMap<number,PathArea>,start:PathNode,goal:{x:number;y?:number;z:number},maxExpanded=Infinity,closedRoads=true):TrafficLink[]|undefined{
@@ -243,10 +272,11 @@ function rememberTrafficRoute(cache:PathSearchCache,target:PathNode,nextLinks:Ma
 /** CPathFind::DoPathSearch: visit outward from the destination by the stored byte link lengths, then walk the
  * decreasing distances in authored link order. A lower bound from the least cost per unit steers the search towards
  * the origin. Continue through equal priorities so the same ordered choices are available on tied routes. */
-function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:PathNode,maxExpanded:number,closedRoads:boolean,maxLinks=Infinity,sameLaneOnly=false):TrafficLink[]|undefined{
- if(start.floodFill!==target.floodFill||!roadNodeAllowed(start,closedRoads)||!roadNodeAllowed(target,closedRoads))return;
+function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:PathNode,maxExpanded:number,closedRoads:boolean,maxLinks=Infinity,sameLaneOnly=false,water=false):TrafficLink[]|undefined{
+ if(start.floodFill!==target.floodFill||!roadNodeAllowed(start,closedRoads,water)||!roadNodeAllowed(target,closedRoads,water))return;
  if(start===target)return [];
- const search=pathSearchBounds(areas);
+ // The road lower bound excludes water links. Use their stored costs directly.
+ const search=water?0:pathSearchBounds(areas);
  // Only unrestricted mission routes can share suffixes with chase searches.
  const routeCache=closedRoads&&!sameLaneOnly&&maxExpanded===Infinity&&typeof search!=='number'?search:undefined;
  const nextLinks=routeCache?.routes.get(target);
@@ -280,7 +310,7 @@ function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:P
    const area=areas.get(node.address.area)!;
    for(let slot=node.baseLink;slot<node.baseLink+node.linkCount;slot++){
     const addr=area.links[slot],otherArea=addr&&areas.get(addr.area),other=otherArea?.nodes[addr.node];
-    if(!other||!roadNodeAllowed(other,closedRoads)||node.position[0]===other.position[0]&&node.position[1]===other.position[1])continue;
+    if(!other||!roadNodeAllowed(other,closedRoads,water)||node.position[0]===other.position[0]&&node.position[1]===other.position[1])continue;
     const navAddress=area.navigationLinks[slot],navigation=navAddress&&areas.get(navAddress.area)?.navigation[navAddress.node];
     if(!navigation)continue;
     // DoPathSearch (Android 0x3f9ad4–b08) expands from the destination.
@@ -312,7 +342,7 @@ function routeBetween(areas:ReadonlyMap<number,PathArea>,start:PathNode,target:P
   for(;slot<node.baseLink+node.linkCount;slot++){
    const address=area.links[slot],other=address&&areas.get(address.area)?.nodes[address.node];
    if(!other||distance-roadCost(area,roadSlot(area,node,address),node,other)!==distances.get(other))continue;
-   next=trafficLinkAt(areas,area,slot,node,closedRoads);
+   next=trafficLinkAt(areas,area,slot,node,closedRoads,water);
    if(next)break;
   }
   if(!next)return;

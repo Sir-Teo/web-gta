@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {expect,test,vi} from 'vitest';
 import {readPedsIde} from '../src/assets/pedGroups';
 import {readVehicleIde} from '../src/assets/vehicleIde';
-import {trafficPassengers,type TrafficPassengerOptions} from '../src/simulation/nativeTrafficPassengers';
+import {trafficPassengers,trafficWindows,type TrafficPassengerOptions} from '../src/simulation/nativeTrafficPassengers';
 import {maximumPassengersFromDoors} from '../src/simulation/nativeVehiclePassengers';
 
 const peds=readPedsIde(readFileSync('public/play/world/files/data/peds.ide','latin1'));
@@ -96,4 +96,20 @@ test.each([431,437])('model %i still rejects duplicates beyond the first three s
   return models.shift();
  }});
  expect(passengers.map(p=>[p.seat,p.model])).toEqual([[0,'wfyri'],[1,'wmyri'],[2,'bmyst'],[3,'wfyst'],[4,'male01']]);
+});
+
+test('traffic windows follow the occupied doors in dry weather and close together in rain',()=>{
+ const setWindowOpen=vi.fn(),car={occupied:false,car:{setWindowOpen}};
+ for(const seat of ['driver',0,1,2,3] as const)trafficWindows(car,seat,'CIVMALE',false,0);
+ expect(setWindowOpen.mock.calls).toEqual([[2,true],[3,true],[4,true],[5,true]]);
+ setWindowOpen.mockClear();
+ trafficWindows(car,1,'GANG1',false,.01);
+ expect(setWindowOpen.mock.calls).toEqual([[2,false],[3,false],[4,false],[5,false]]);
+ setWindowOpen.mockClear();
+ for(const rain of [0,.5]){
+  trafficWindows(car,'driver','COP',false,rain);
+  trafficWindows(car,2,'CIVFEMALE',true,rain);
+  trafficWindows({...car,occupied:true},0,'CIVMALE',false,rain);
+ }
+ expect(setWindowOpen).not.toHaveBeenCalled();
 });

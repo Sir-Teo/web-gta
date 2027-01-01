@@ -8,7 +8,7 @@ import {cullAirResistance} from '../../simulation/nativeAirResistance';
 /** eAEVehicleSoundType. */
 export const AE_VEHICLE={car:0,bike:1,bmx:2,boat:3,heli:4,plane:5,seaplane:6,oneGear:7,train:8,special:9,none:10} as const;
 /** eAudioEvents used by vehicles and weather. */
-export const AE={generalVehicleSound:77,carBonnetOpen:78,carBonnetClose:84,tyreBurst:90,windscreenShatter:91,lightSmash:92,carHorn:95,bikeBell:96,siren:97,nitroIgnition:102,startEngine:103,suspensionHydraulic:107,suspensionTrigger:109,suspensionOn:110,suspensionOff:111,pedCrunch:119,thunder:141,rainCollision:142,rain:143,cityNoise:144} as const;
+export const AE={generalVehicleSound:77,carBonnetOpen:78,carBonnetClose:84,tyreBurst:90,windscreenShatter:91,lightSmash:92,carHorn:95,bikeBell:96,siren:97,nitroIgnition:102,startEngine:103,suspensionHydraulic:107,suspensionTrigger:109,suspensionOn:110,suspensionOff:111,trailerAttach:113,trailerDetach:114,bodyHarvest:115,pedCrunch:119,thunder:141,rainCollision:142,rain:143,cityNoise:144} as const;
 /** eDummyEngineSoundType::AE_DUMMY_ID, used by the Caddy and Vortex loops. */
 const ENGINE_DUMMY_ID=1;
 const ENGINE={carRev:1,carId:2,playerCrz:3,playerAc:4,playerOff:5,nitro1:7,nitro2:8,steam:9,fucked:10} as const;
@@ -71,7 +71,7 @@ export interface NativeVehicleAudioInput {
  engineOn:boolean;gasPedal:number;brakePedal:number;handbrake:boolean;gear:number;
  /** CPad accelerate/brake as 0..1 for the player's vehicle. */
  padAccelerate:number;padBrake:number;
- health:number;drowning:boolean;underwater:boolean;towing:boolean;
+ health:number;drowning:boolean;underwater:boolean;towing:boolean;towSound?:'attach'|'detach';harvestSound?:boolean;
  /** handlingFlags.bNosInst with m_fTireTemperature below zero: the nitro is burning. */
  nitro?:boolean;
  /** m_HornCounter / m_HornPattern, written back by GetHornState. */
@@ -214,6 +214,24 @@ export class NativeVehicleAudio implements NativeAudioEntity {
   else if(event===AE.suspensionHydraulic){if(!this.manager.areSoundsOfThisEventPlayingForThisEntity(event,this))this.play(SLOT.vehicleGen,0x26,this.ctx.defaultVolume(event)-6,{rollOff:2,speedVariance:.05,event});}
   else if(event===AE.suspensionTrigger||event===AE.suspensionOn||event===AE.suspensionOff)
    this.play(SLOT.vehicleGen,event===AE.suspensionOff?0x26:0x2C,this.ctx.defaultVolume(event),{rollOff:2,flags:SOUND.startPercentage,speedVariance:.05,event});
+  // CAEVehicleAudioEntity::AddAudioEvent (PC 0x4F72CF, 0x4F64AC).
+  // Both sounds belong to the tractor and exclude one another on that vehicle.
+  else if(event===AE.trailerAttach||event===AE.trailerDetach){
+   if(!this.loaded(BANK.weapons,SLOT.weaponGen)||
+    this.manager.areSoundsOfThisEventPlayingForThisEntity(AE.trailerAttach,this)||
+    this.manager.areSoundsOfThisEventPlayingForThisEntity(AE.trailerDetach,this))return;
+   this.play(SLOT.weaponGen,70,this.ctx.defaultVolume(event),{
+    rollOff:2,speed:event===AE.trailerAttach?.56:.5,speedVariance:.05,event,
+    physical:{position:()=>this.initialized?this.vehicle.position:undefined},
+   });
+  }
+  // PC 0x4F7224. The sample shares the player's harvester engine bank.
+  else if(event===AE.bodyHarvest){
+   if(!this.loaded(BANK.harvesterP,SLOT.playerEngine)||this.manager.areSoundsOfThisEventPlayingForThisEntity(event,this))return;
+   this.play(SLOT.playerEngine,4,this.ctx.defaultVolume(event),{rollOff:2,speedVariance:.05,event,
+    physical:{position:()=>this.initialized?this.vehicle.position:undefined},
+   });
+  }
   else if(event===AE.nitroIgnition){
    if(!this.loaded(BANK.weapons,SLOT.weaponGen)||this.manager.areSoundsOfThisEventPlayingForThisEntity(AE.nitroIgnition,this)>0)return;
    this.play(SLOT.weaponGen,83,this.ctx.defaultVolume(AE.nitroIgnition),{rollOff:2,speed:.89,speedVariance:.03,event:AE.nitroIgnition});
@@ -223,6 +241,8 @@ export class NativeVehicleAudio implements NativeAudioEntity {
  /** Service (0x502280), from CAutomobile::ProcessControl. */
  service(vehicle:NativeVehicleAudioInput){
   if(!this.initialized)return;this.vehicle=vehicle;
+  if(vehicle.harvestSound)this.addAudioEvent(AE.bodyHarvest);
+  if(vehicle.towSound)this.addAudioEvent(vehicle.towSound==='attach'?AE.trailerAttach:AE.trailerDetach);
   if(this.isPlayerDriver&&!this.playerDriverAboutToExit&&!vehicle.playerAlive)this.playerAboutToExitVehicleAsDriver();
   const isWrecked=vehicle.status==='wrecked';if(!this.wrecked&&isWrecked)this.justWreckedVehicle();this.wrecked=isWrecked;
   const playerDriver=vehicle.playerDriver,playerPassenger=vehicle.playerInVehicle&&!playerDriver;

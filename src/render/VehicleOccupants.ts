@@ -1,3 +1,4 @@
+import type {WorldBoat} from '../simulation/WorldBoat';
 import {Vector3,type Scene,type Quaternion} from 'three';
 import {MODEL_FLAG,sitClip} from '../simulation/nativeDoor';
 import {openWorldPedestrians} from '../assets/worldPedestrians';
@@ -20,7 +21,9 @@ export function busOccupantHidden(vehicle:Pick<OccupantVehicle,'modelFlags'|'mod
  return !!((vehicle.modelFlags??0)&MODEL_FLAG.bus)&&!(driver&&vehicle.modelId===431);
 }
 /** One NPC riding, attached to, or leaving a vehicle, pinned in its native axes. */
-export interface OccupantPose {hands?:RiderHands;blend?:number;extractRoot?:boolean;carAim?:{x:number;y:number;z:number};key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
+export interface OccupantPose {passengerTorso?:import('../simulation/passengerDriveBy').PassengerTorso;hands?:RiderHands;blend?:number;extractRoot?:boolean;carAim?:{x:number;y:number;z:number};key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
+ /** The seated clip to fade back to after the last drive-by window. */
+ overlay?:{clip:string;amount:number;animation?:NativeAnimation};
  /** Seated motion beneath an upper-body script animation. */
  base?:{clip:string;seconds:number;animation?:NativeAnimation};
  /** The crawl-out clip stands up on the pavement, independent of the car's rotation. */
@@ -74,7 +77,11 @@ export class VehicleOccupants {
  private named=new Map<string,CharacterSource>();
  private disposed=false;
  error?:string;
- constructor(private scene:Scene,base:string){
+ constructor(private scene:Scene,base:string,ready?:Promise<void>){
+  if(ready)void ready.then(()=>{if(!this.disposed)this.load(base);});
+  else this.load(base);
+ }
+ private load(base:string){
   void openWorldPedestrians(base).then(c=>{
    // Occupants use the models and poses only. Drop the private path subscription even on a late load.
    pathAreaMaps.delete(c.areas);
@@ -88,12 +95,12 @@ export class VehicleOccupants {
  /** Kept for as long as the car itself lives: a map pruned to the cars with a pose this frame let a car whose driver
   * was between his seat and the street (the frame his jacked clip ended) choose a new driver, so the man CJ pulled
   * out stood up as someone else. */
- private assigned=new WeakMap<WorldCar|WorldBike,number|string>();
+ private assigned=new WeakMap<WorldCar|WorldBike|WorldBoat,number|string>();
  assignedDriverModel(car:WorldCar|WorldBike){return this.assigned.get(car);}
  setDriverModel(car:WorldCar,model:number|string){this.assigned.set(car,model);}
  /** The pedestrian model a car's driver uses, shared with the ped that leaves it: chosen from the zone roster when
   * the car first shows a driver, the packaged roster index by car model otherwise. */
- driverModel(car:WorldCar|WorldBike){
+ driverModel(car:WorldCar|WorldBike|WorldBoat){
   const known=this.assigned.get(car);if(known!==undefined)return known;
   const model=this.pickDriver?.(car)??(this.catalog?car.modelId%this.catalog.models.length:0);
   this.assigned.set(car,model);return model;
@@ -158,6 +165,7 @@ export class VehicleOccupants {
    };
    install(pose);
    if(pose.base)install(pose.base);
+   if(pose.overlay)install(pose.overlay);
    // A prop change should keep the seated skeleton, lighting and clip
    // bindings. The prop owns its model and detaches itself on disposal.
    if(entry.gun&&entry.gun.model!==pose.gun?.model){entry.gun.dispose();entry.gun=undefined;}
@@ -175,7 +183,7 @@ export class VehicleOccupants {
    const foot=pose.crawl?.position;
    const frame=foot?{position:{x:foot.x,y:foot.y+1,z:foot.z},heading:pose.crawl!.heading}:
     {vehicle:pose.car.car.root,local:pose.local,localRotation:pose.localRotation,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle};
-   view.updateVehicle(frame,{clip:pose.clip,seconds:pose.seconds,blend:pose.blend,base:pose.base,partials:pose.partials,carAim:pose.carAim,hands:pose.hands});
+   view.updateVehicle(frame,{clip:pose.clip,seconds:pose.seconds,blend:pose.blend,base:pose.base,overlay:pose.overlay,partials:pose.partials,carAim:pose.carAim,passengerTorso:pose.passengerTorso,hands:pose.hands});
    // CPed::Render (0x58fc00) skips drawing a seated bus occupant. The ped
    // still has its sampled bone transforms and can take a collision hit.
    entry.poseReady=view.root.visible;

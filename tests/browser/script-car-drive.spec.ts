@@ -107,6 +107,71 @@ for(const {kind,hz} of remoteDrives)test(kind==='van'
  }
 });
 
+test('a pursuing driver follows the ped through both road switches and releases the task',async({page})=>{
+ await page.goto('/models.html');
+ const sample=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{ScriptCarMissions},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/ScriptCarMissions.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const assets=await loadFixedWorldCar(catalog,{modelId:492,primaryColor:-1,secondaryColor:-1});
+  const sim=new Simulation(),missions=new ScriptCarMissions(()=>undefined);
+  const car=new WorldCar(sim,new THREE.Scene(),assets,{x:0,y:5,z:0},await loadWorldRoadMaterials(base),0);
+  try{
+   const ped={x:0,y:5,z:-40};
+   let active=true;
+   missions.pursuePedByCar(car,()=>active,()=>ped,()=>30);
+   const tick=()=>{missions.step(1/60);return missions.mission(car);};
+   const approach=[40,40,20,19.99].map(d=>{ped.z=-d;return tick();});
+   const steering=[9,-9].map(x=>{ped.x=x;ped.z=-12;tick();return car.autopilot.native.steerAngle;});
+   ped.x=0;ped.y=15;
+   const retreat=[25,25.01,26,26].map(d=>{ped.z=-d;return tick();});
+   active=false;tick();
+   return {approach,steering,retreat,released:!car.autopilot};
+  }finally{car.dispose();sim.dispose();}
+ });
+ expect(sample.approach).toEqual(['killPedFar','killPedFar','killPedFar','killPedClose']);
+ expect(sample.steering[0]*sample.steering[1]).toBeLessThan(0);
+ expect(sample.retreat).toEqual(['killPedClose','killPedFar','killPedFar','killPedFar']);
+ expect(sample.released).toBe(true);
+});
+
+test('a following driver measures the full gap but matches only horizontal speed',async({page})=>{
+ await page.goto('/models.html');
+ const samples=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{ScriptCarMissions},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/ScriptCarMissions.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const road=await loadWorldRoadMaterials(base),scene=new THREE.Scene(),sim=new Simulation(),missions=new ScriptCarMissions(()=>undefined);
+  const spawn=async(z:number)=>new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId:492,primaryColor:-1,secondaryColor:-1}),{x:0,y:5,z},road,0);
+  const follower=await spawn(0),leader=await spawn(-20);
+  try{
+   missions.followCar(follower,leader,10);
+   const sample=(gap:number,height=0,speed=5)=>{
+    leader.body.setTranslation({x:0,y:5+height,z:-gap},true);
+    leader.body.setLinvel({x:3,y:8,z:-4},true);
+    follower.body.setLinvel({x:0,y:0,z:-speed},true);
+    missions.step(1/60);
+    return {mission:missions.mission(follower),...follower.autopilot?.native};
+   };
+   return [sample(20),sample(12,5),sample(10),sample(10,0,7.5),sample(9),sample(25),sample(25.01)];
+  }finally{leader.dispose();follower.dispose();sim.dispose();}
+ });
+ const [far,uphill,level,closing,short,edge,rejoined]=samples;
+ expect(far.mission).toBe('followCarFar');
+ expect(uphill).toMatchObject({mission:'followCarClose',gas:Math.fround(.3),brake:0});
+ expect(level).toMatchObject({gas:0,brake:0});
+ expect(closing).toMatchObject({gas:0,brake:Math.fround(.3)});
+ expect(short).toMatchObject({gas:0,brake:.5});
+ expect(edge.mission).toBe('followCarClose');
+ expect(rejoined.mission).toBe('followCarFar');
+});
+
 test('a scripted motorbike applies the brake pressure sent by its autopilot',async({page})=>{
  await page.goto('/models.html');
  const brake=await page.evaluate(async()=>{
@@ -585,4 +650,40 @@ test('a script driver takes its car to a point',async({page})=>{
  },made);
  expect(released).toEqual({mission:false,locked:false,autopilot:null});
  expect(errors).toEqual([]);
+});
+
+test('reverse actions keep their pedals through expiry and return control to the mission',async({page})=>{
+ await page.goto('/models.html');
+ const samples=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldCar},{loadWorldRoadMaterials},{WorldCar},{Simulation},{ScriptCarMissions,TEMPACT},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldCar.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldCar.ts','/src/simulation/Simulation.ts','/src/simulation/ScriptCarMissions.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href,catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const road=await loadWorldRoadMaterials(base),sim=new Simulation(),missions=new ScriptCarMissions(()=>undefined);
+  const car=new WorldCar(sim,new THREE.Scene(),await loadFixedWorldCar(catalog,{modelId:492,primaryColor:-1,secondaryColor:-1}),{x:0,y:5,z:0},road,0);
+  try{
+   const run=(action:number,forward:number,vertical=0)=>{
+    car.body.setLinvel({x:0,y:vertical,z:-forward},true);
+    const task=missions.tempAction(car,action,1/8);
+    return Array.from({length:4},()=>{
+     missions.step(1/16);
+     return {running:task.running(),...car.autopilot?.native};
+    });
+   };
+   return [run(TEMPACT.reverseLeft,15,20),run(TEMPACT.reverseRight,15,20),
+    run(TEMPACT.reverseStraight,5),run(TEMPACT.reverseStraight,5.01),run(TEMPACT.reverse,5)];
+  }finally{car.dispose();sim.dispose();}
+ });
+ const angle=Math.fround(Math.fround(.9)-.5);
+ for(const [i,frames] of samples.entries()){
+  const steerAngle=i===0?angle:i===1?-angle:0;
+  const gas=i<2?-.75:i===2?-.5:0,brake=i>2?.5:0;
+  for(const [j,frame] of frames.slice(0,3).entries()){
+   expect(frame).toMatchObject({running:j<2,gas,brake,handbrake:false});
+   expect(frame.steerAngle).toBeCloseTo(steerAngle,7);
+  }
+  expect(frames[3]).toMatchObject({running:false,steerAngle:0,gas:0,brake:.5,handbrake:true});
+ }
 });

@@ -1,5 +1,6 @@
 import {expect,test} from 'vitest';
-import {insideCombineBlades,stepCombine} from '../src/vehicle/nativeCombine';
+import {MAX_SCRIPT_OBJECTS,OBJECT_TEMPORARY,ScmObjects} from '../src/engine/ScmObjects';
+import {COMBINE_FRAMES,CombineModelStream,insideCombineBlades,stepCombine,stepCombineDischarge} from '../src/vehicle/nativeCombine';
 
 const step=50/30,rest={reel:0,roll:0},front={x:1.5,y:2,z:-1};
 
@@ -35,4 +36,66 @@ test('only targets strictly within the combine strip qualify, including on uneve
   expect(insideCombineBlades(4.5,d,0)).toBe(false);
   expect(insideCombineBlades(4.5,0,d)).toBe(false);
  }
+});
+
+test('the discharge lasts 20 frames and spreads velocity in world XY, retaining the slope',()=>{
+ const models:number[][]=[],puffs:number[]=[];
+ let draws=0;
+ const random=()=>[0,1,0,.5,1][draws++%5];
+ const part=stepCombineDischarge(7,{x:0,y:.8,z:.6},random)!;
+ expect(part.part?.turnSpeed).toEqual({x:-.04,y:0,z:.04});
+ expect(part.velocity.x).toBe(-.05);
+ expect(part.velocity.y).toBeCloseTo(-.03,7);
+ expect(part.velocity.z).toBe(-.06);
+ draws=0;
+ for(let frame=COMBINE_FRAMES;frame>0;frame--){
+  const part=stepCombineDischarge(frame,{x:0,y:1,z:0},random);
+  if(part?.part)models.push([frame,part.part.model]);
+  if(part?.smoke)puffs.push(frame);
+ }
+ expect(models).toEqual([[7,2906],[6,2907],[4,2905],[3,2908],[2,2905],[1,2906]]);
+ expect(puffs).toEqual([19,16,13,10,7,4,1]);
+ expect(draws).toBe(20*2+6*3);
+});
+
+test('debris skips saves, uses slot batches, and leaves existing temporary map props alone',()=>{
+ const pool=new ScmObjects(),p={x:0,y:0,z:0};
+ const map=pool.adoptWorld(2906,p,0,'prop');
+ for(let i=1;i<9;i++)pool.create(100,p,{external:false,missionCleanup:true});
+ const a=pool.createDebris(2906,p)!,b=pool.createDebris(2907,p)!;
+ expect(a).toMatchObject({isStatic:false,missionCleanup:false,objectType:OBJECT_TEMPORARY});
+ expect(pool.checkpoint().rows).toHaveLength(8);
+ pool.manageDebris(31);
+ expect(pool.count).toBe(11);
+ pool.manageDebris(32);
+ expect(pool.handles).not.toContain(a.handle);
+ expect(pool.handles).toContain(b.handle);
+ pool.manageDebris(33);
+ expect(pool.handles).not.toContain(b.handle);
+ expect(pool.handles).toContain(map.handle);
+ while(pool.count<MAX_SCRIPT_OBJECTS)pool.create(100,p,{external:false,missionCleanup:true});
+ expect(pool.createDebris(2906,p)).toBeUndefined();
+});
+
+test('combine streaming holds one request per model and renews it on re-entry',async()=>{
+ const stream=new CombineModelStream(),held=new Map<number,object>();
+ const catalog={scriptObjectModel:(id:number)=>({
+  id,async retain(owner:object){held.set(id,owner);},
+  release(owner:object){if(held.get(id)===owner)held.delete(id);}
+ })};
+ stream.step(catalog,0);
+ await Promise.resolve();
+ expect([...held.keys()]).toEqual([2906,2905,2908,2907]);
+ const first=held.get(2906);
+ stream.step(catalog,33);
+ await Promise.resolve();
+ expect(held.get(2906)).toBe(first);
+ stream.step(undefined,66);
+ expect(held.size).toBe(0);
+ stream.step(catalog,100);
+ await Promise.resolve();
+ expect(held.size).toBe(4);
+ expect(held.get(2906)).not.toBe(first);
+ stream.step(undefined,133);
+ expect(held.size).toBe(0);
 });

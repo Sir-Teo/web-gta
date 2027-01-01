@@ -208,6 +208,11 @@ describe('the tasks a script gives a ped',()=>{
   expect(scriptedPedOrder(task(2500),world({}))).toMatchObject({seconds:2.5});
   const clip=task(-1);
   if(clip.kind!=='playAnim')throw Error('Expected a named animation');
+  const once={...clip,interruptable:false,keepLastFrame:false,time:0};
+  expect(scriptedPedOrder(once,world({}))).toMatchObject({finishFade:true,seconds:Infinity});
+  for(const change of [{keepLastFrame:true},{loop:true},{time:2500},{interruptable:true}]){
+   expect(scriptedPedOrder({...once,...change},world({}))).not.toHaveProperty('finishFade');
+  }
   for(const [lockX,lockY] of [[true,false],[false,true],[true,true]]){
    const order=scriptedPedOrder({...clip,lockX,lockY},world({}));
    expect(order?.kind==='playAnim'&&[!!order.lockX,!!order.lockY]).toEqual([lockX,lockY]);

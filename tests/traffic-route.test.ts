@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {chaseRoadContinuation,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,trafficLinks} from '../src/simulation/trafficRoute';
+import {chaseRoadContinuation,farmTrafficLink,findCoordinateTrafficJoin,findRuralChaseRoute,findTrafficRoute,trafficLinks} from '../src/simulation/trafficRoute';
 import {readPathNodes,type PathNode,type PathArea} from '../src/assets/pathNodes';
 import {publishedArchiveEntry} from './publishedArchiveEntry';
 const node=(id:number,x:number):PathNode=>({address:{area:0,node:id},position:[x,0,0],kind:'vehicle',baseLink:id,linkCount:1,width:5,floodFill:0,flags:0,deadEnd:false,switchedOff:false,switchedOffOriginal:false,water:false,dontWander:false,spawnProbability:15,behaviour:0});
@@ -21,6 +21,21 @@ function fork(longWayCost:number,shortWayCost:number){
  nodes.forEach((n,index)=>{n.baseLink=index*2;n.linkCount=2;});
  return {areas,nodes};
 }
+test('a farm vehicle uses the first neighbour even on a closed road and cannot skip an unloaded one',()=>{
+ const {areas,nodes}=fork(30,10),area=areas.get(0)!,point={x:0,y:0,z:0};
+ nodes[0].switchedOff=true;
+ expect(farmTrafficLink(areas,point)?.to).toBe(nodes[1]);
+ area.links[0]={area:1,node:0};
+ expect(farmTrafficLink(areas,point)).toBeUndefined();
+});
+
+test('the farm vehicle cutoff is a strict node score of 20',()=>{
+ const areas=graph();
+ // Beyond the end of this straight, both distance terms use the same gap.
+ expect(farmTrafficLink(areas,{x:-39.99,y:0,z:0})?.from.address.node).toBe(0);
+ expect(farmTrafficLink(areas,{x:-40,y:0,z:0})).toBeUndefined();
+});
+
 test('opposing traffic uses separate right-hand lanes and respects one-way permissions',()=>{
  const areas=graph(),area=areas.get(0)!;
  expect(trafficLinks(areas,area.nodes[0])[0].start.z).toBe(1.6);

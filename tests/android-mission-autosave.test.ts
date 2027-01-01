@@ -60,6 +60,31 @@ test('0417 → 03A4 → 004E publishes after cleanup and before the next thread 
  expect(log).toEqual(['cleanup','INTRO1']);
 });
 
+test.each([false,true])('CAT3 autosave samples the mission flag at its name (MAIN launcher %s)',viaMain=>{
+ const {runtime:r}=ScmRuntime.load(file);
+ r.game.onAMissionFlag=flag;
+ const save=vi.fn();r.onMissionAutosave=save;
+ if(viaMain){
+  // MAIN selects the third robbery after CATALIN. Preserve the ordering
+  // of the mission flag write and the 0417 launch.
+  const launcher=r.start(65688).thread;
+  single(launcher,65688);
+  single(launcher,65695);
+  launcher.ip=65699;r.scriptSpace.set(wait,65699);
+ }else r.loadAndLaunchMission(43);
+ const t=r.active[0].thread;
+ expect(r.playerOnAMission()).toBe(viaMain);
+ single(t,0);
+ expect(t.name.toUpperCase()).toBe('CAT3');
+ const base=header.missions[43].start;
+ single(t,1281232-base); // CAT3 body writes the flag again after SCRIPT_NAME.
+ expect(r.playerOnAMission()).toBe(true);
+ single(t,1297185-base);
+ expect(r.playerOnAMission()).toBe(false);
+ terminate(r,t,1279825-base);
+ expect(save.mock.calls).toEqual(viaMain?[['CAT3']]:[]);
+});
+
 test.each([0,2,-1])('INTRO sets the flag after its name, initial value %i cannot arm it',value=>{
  const {r,t,save}=launch(2,value);
  single(t,0);single(t,47);

@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {readCol} from '../src/assets/col';
 import {readHandling} from '../src/assets/handling';
 import {prepareHandling} from '../src/simulation/nativeHandling';
+import {shotgunBodyContacts} from '../src/weapons/shotgunObject';
 import {installNativeVehicleBody} from '../src/simulation/nativeVehicleBody';
 import {suspensionClearance} from '../src/simulation/nativeSuspensionRestPose';
 let world:RAPIER.World;
@@ -44,4 +45,21 @@ test('dynamic COL preserves source shapes while handling owns mass and converted
 test('partial invalid COL installation removes its body and colliders',()=>{
   world=new RAPIER.World({x:0,y:0,z:0});const source=model();source.boxes[0].max=[-100,-100,-100];
   expect(()=>installNativeVehicleBody(world,source,handling(),pose,response)).toThrow(/box/);expect(world.bodies.len()).toBe(0);expect(world.colliders.len()).toBe(0);
+});
+
+test.each([true,false])('shotgun lines count sibling vehicle shapes (present %s) and ignore suspension helpers',panel=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const source=model(),surface=source.spheres[0].surface;
+ source.mesh.indices=new Uint32Array();
+ source.spheres=[{center:[0,-.06,0],radius:.04,surface}];
+ source.boxes=panel?[{min:[-1,-.05,-1],max:[1,.05,1],surface}]:[];
+ const installed=installNativeVehicleBody(world,source,handling(),pose,response);
+ // A non-COL support intersects every spread line before the panel.
+ world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,.01).setTranslation(0,0,.07),installed.body);
+ world.step();
+ const ray=new RAPIER.Ray({x:10,y:3,z:-16},{x:0,y:0,z:-1});
+ const hit=world.castRayAndGetNormal(ray,6,true)!;
+ expect(installed.sources.get(hit.collider.handle)?.kind).toBe('sphere');
+ const contacts=shotgunBodyContacts(hit,ray.pointAt(hit.timeOfImpact),ray.dir,0,{type:25,accuracy:1.2},undefined,()=>.8)!;
+ expect(contacts.map(c=>installed.sources.get(c.collider)?.kind)).toEqual(['sphere',...Array(panel?14:0).fill('box')]);
 });

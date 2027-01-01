@@ -11,6 +11,19 @@ test('a car at speed kills a pedestrian through the native kill task and keeps g
  await expect.poll(async()=>(await state()).nativeCar.occupied,{timeout:15000}).toBe(true);
  await page.waitForTimeout(1500);
  await page.evaluate(()=>(window as any).__game.placeCar(2491,13.3,1680));await page.waitForTimeout(300);
+ // Polling the HUD can miss a single physics step. Observe the car's
+ // winning damage record while the controller and solver both run.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,car=g.carEntry().car??g.fleet().occupied;
+  const samples=g.pedestrianContacts=[] as {raw:number;recorded:number;piece:number}[];
+  const damage=car.collisionDamage.bind(car);
+  car.collisionDamage=(solid:any)=>{
+   const hit=car.pedestrianImpact;
+   damage(solid);
+   if(hit&&hit.intensity>(solid?.intensity??0))
+    samples.push({raw:hit.intensity,recorded:car.collisionIntensity,piece:hit.piece});
+  };
+ });
  const trace:{speed:number;health?:number}[]=[];let id:number|null=null;
  await page.keyboard.down('KeyW');
  for(let i=0;i<60;i++){
@@ -30,5 +43,12 @@ test('a car at speed kills a pedestrian through the native kill task and keeps g
  expect(trace[hit].speed).toBeGreaterThan(trace[hit-1].speed*.6);
  const ped=(await state()).pedestrians.people.find((p:any)=>p.id===id);
  expect(ped).toMatchObject({state:'dead',health:0});
+ const contacts=await page.evaluate(()=>(window as any).__game.pedestrianContacts);
+ expect(contacts.length).toBeGreaterThan(0);
+ for(const {raw,recorded,piece} of contacts){
+  expect(recorded).toBe(raw);
+  expect(raw).toBeGreaterThan(0);
+  expect(Number.isInteger(piece)).toBe(true);
+ }
  expect(errors).toEqual([]);
 });

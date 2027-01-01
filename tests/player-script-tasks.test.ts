@@ -616,3 +616,65 @@ test('scripted root motion reaches collision movement in actor space only on foo
   }else expect(action?.kind).toBe('hold');
  }
 });
+
+test('a kept launch frame bridges the script poll before a sequence starts its glide',async()=>{
+ let reaction:string|undefined;
+ const view={hasReaction:()=>true,installReactions:()=>{},playReaction:(name:string)=>{reaction=name;},
+  clearReaction:()=>{reaction=undefined;},get reactionName(){return reaction;},reactionDuration:()=>.2,reactionProgress:1};
+ const tasks=new PlayerScriptTasks(world),b={...body(),view};
+ const launch={kind:'playAnim',file:'PED',name:'launch',loop:false,keepLastFrame:true,seconds:Infinity} as const;
+ const start=()=>{
+  tasks.giveSequence([launch,{...launch,name:'glide'}],false,b);
+  tasks.step(1/30,b);
+  tasks.step(1/30,b);
+  tasks.releaseFinishedAnimation(view);
+  expect(tasks.progress).toBe(1);
+  expect(reaction).toBe('launch');
+ };
+ start();
+ tasks.step(1/30,b);
+ expect(reaction).toBe('glide');
+ start();
+ tasks.clear(b);
+ expect(reaction).toBeUndefined();
+ start();
+ tasks.give({kind:'standStill',seconds:1},b);
+ expect(reaction).toBeUndefined();
+ // A failed streamed replacement must release the held pose too.
+ tasks.giveSequence([launch,{...launch,name:'missing',file:'OTHER'}],false,b);
+ tasks.step(1/30,b);
+ tasks.step(1/30,b);
+ expect(reaction).toBe('launch');
+ await Promise.resolve();
+ tasks.step(1/30,b);
+ expect(reaction).toBeUndefined();
+ expect(tasks.active).toBe(false);
+});
+
+test('separate lift commands keep the grip through replacement and release it on cancellation',async()=>{
+ let reaction:string|undefined;
+ const view={hasReaction:()=>true,installReactions:()=>{},playReaction:(name:string)=>{reaction=name;},
+  clearReaction:()=>{reaction=undefined;},get reactionName(){return reaction;},reactionDuration:()=>1,reactionProgress:.9};
+ const tasks=new PlayerScriptTasks(world),b={...body(),view};
+ const up={kind:'playAnim',file:'PED',name:'up',loop:false,keepLastFrame:true,seconds:Infinity} as const;
+ const down={...up,name:'down'};
+ tasks.give(up,b);tasks.step(1/30,b);
+ tasks.give(down,b);
+ expect(reaction).toBe('up');
+ tasks.step(1/30,b);
+ expect(reaction).toBe('down');
+ view.reactionProgress=1;
+ tasks.step(1/30,b);
+ expect(tasks.active).toBe(false);
+ tasks.give(up,b);
+ expect(reaction).toBe('down');
+ tasks.step(1/30,b);
+ expect(reaction).toBe('up');
+ tasks.give({...down,file:'OTHER'},b);
+ tasks.step(1/30,b);
+ expect(reaction).toBe('up');
+ tasks.clear(b);
+ await Promise.resolve();
+ tasks.step(1/30,b);
+ expect(reaction).toBeUndefined();
+});
